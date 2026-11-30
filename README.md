@@ -1,2 +1,0 @@
-# SkyeAR
-ya'know
