@@ -1,4 +1,4 @@
-# SkyeARR
+# SkyeAR
 
 **Rust Workspace** — Multi-chain execution, risk management, and autonomous agent platform (Solana, Ethereum, Bitcoin) with hardened continuity, durable event journaling, and strict architectural boundaries.
 
@@ -10,7 +10,7 @@ Legacy root-level `.rs` modules are being migrated into workspace crates and bin
 
 ## System Purpose
 
-SkyeARR implements a safety-first, fail-closed platform where:
+SkyeAR implements a safety-first, fail-closed platform where:
 - **Intelligence** proposes
 - **Risk** constrains and authorizes
 - **Safety Authority** validates
@@ -32,36 +32,35 @@ Failure-closed guarantees are applied at every boundary.
 ## Workspace Layout
 
 ```text
-skye-arr/
-├── README.md                  # This file
-├── Cargo.toml
-├── .gitlab-ci.yml
-├── policies/                  # Workspace-wide operational policies
-│   ├── execution-authority.md
-│   ├── journal-durability.md
-│   ├── correlation-id.md
-│   ├── time-and-clocks.md
-│   ├── error-taxonomy.md
-│   └── lifecycle.md
-├── crates/                    # Core foundational crates
-│   ├── core-bounded/
-│   ├── core-error/
-│   ├── core-fixed/
-│   ├── core-integrity/
-│   ├── core-journal/
-│   ├── core-lifecycle/
-│   ├── core-observability/
-│   ├── core-policy/
-│   ├── core-resilience/
-│   └── core-store/
-├── ports/                     # Hexagonal port interfaces
-│   ├── chain-port/
-│   ├── market-port/
-│   ├── model-port/
-│   └── notification-port/
-├── domains/                   # Domain logic
-│   └── regime/
-└── *.rs                       # Legacy root modules (pending migration)
+skye-arr/  ├── README.md                 # This file
+          ├── Cargo.toml
+          ├── .gitlab-ci.yml
+          ├── policies/                  # Workspace-wide operational policies
+          ├── execution-authority.md
+          ├── journal-durability.md
+          ├── correlation-id.md
+          ├── time-and-clocks.md
+          ├── error-taxonomy.md
+          ├── lifecycle.md
+          ├── crates/                   # Core foundational crates
+          │   ├── core-bounded/
+          │   ├── core-error/
+          │   ├── core-fixed/
+          │   ├── core-integrity/
+          │   ├── core-journal/
+          │   ├── core-lifecycle/
+          │   ├── core-observability/
+          │   ├── core-policy/
+          │   ├── core-resilience/
+          │   ├── core-store/
+          ├── ports/                    # Hexagonal port interfaces
+          │   ├── chain-port/
+          │   ├── market-port/
+          │   ├── model-port/
+          │   ├── notification-port/
+          ├── domains/                  # Domain logic
+          ├── regime/
+          ├── *.rs                      # Legacy root modules (pending migration)
 ```
 
 ## Runtime Containers
@@ -120,17 +119,17 @@ Refer to those files for subsystem-specific details.
 ## Contributing
 
 1. Ensure Rust 1.85+ and the latest `stable` toolchain are installed.
-2. Run `cargo fmt` and `cargo clippy --fix --allow-dirty --allow-staged`.
+2. Run `cargo fmt` and `cargo clippy --fix --all-targets --allow-dirty --allow-staged`.
 3. Add new crates under `crates/`, ports under `ports/`, or domains under `domains/`.
 4. Update `.gitlab-ci.yml` when adding CI jobs.
 5. Document new public APIs in the corresponding `README.md`.
 
 ## License
 
-This project doesn't have a licensed., but it's got the keys!! under the terms defined in the root. 
+This project doesn't have a license., but it's got the keys!! under the terms defined in the root. 
 Please consult the file(s) in the repository root for the exact license text.
 
 ---
 
 **Built with love for secure, deterministic, multi-chain autonomy.**  
-SkyeARR — where risk is never traded away.
+SkyeAR — where risk is never traded away.
