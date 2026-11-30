@@ -1,0 +1,685 @@
+//! Chain- and venue-neutral autonomous signal generator.
+//!
+//! Converts filtered pipeline candidates into journaled execution intents. The
+//! generator owns policy, deduplication, cooldowns, capital limits, and serialized
+//! execution. Discovery, enrichment, filtering, sizing, gating, execution, portfolio
+//! accounting, and persistence are injected ports.
+//!
+//! This rewrite intentionally separates signal generation from venue-specific swap
+//! construction. It never embeds asset addresses, RPC error strings, decimal scales,
+//! or protocol names.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::error::Error;
+use std::fmt;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const VERSION: &str = "2.0-rust";
+pub const PPM_SCALE: i64 = 1_000_000;
+
+#[derive(Clone, Debug)]
+pub struct SignalPolicy {
+    pub signal_cooldown: Duration,
+    pub post_trade_cooldown: Duration,
+    pub attempt_cooldown: Duration,
+    pub recently_sold_cooldown: Duration,
+    pub unprofitable_cooldown: Duration,
+    pub execution_lock_timeout: Duration,
+    pub minimum_confidence_ppm: i64,
+    pub minimum_convergence_ppm: i64,
+    pub minimum_capital_reserve_atomic: u128,
+    pub maximum_daily_sold_ppm: i64,
+    pub maximum_position_ppm: i64,
+    pub guard_capacity: usize,
+    pub journal_timeout: Duration,
+    pub persistence_timeout: Duration,
+    pub emergency_capacity: usize,
+    pub max_identifier_len: usize,
+}
+impl Default for SignalPolicy {
+    fn default() -> Self {
+        Self {
+            signal_cooldown: Duration::from_secs(10),
+            post_trade_cooldown: Duration::from_secs(10 * 60),
+            attempt_cooldown: Duration::from_secs(5 * 60),
+            recently_sold_cooldown: Duration::from_secs(30 * 60),
+            unprofitable_cooldown: Duration::from_secs(24 * 60 * 60),
+            execution_lock_timeout: Duration::from_secs(30),
+            minimum_confidence_ppm: 500_000,
+            minimum_convergence_ppm: 300_000,
+            minimum_capital_reserve_atomic: 100_000,
+            maximum_daily_sold_ppm: 500_000,
+            maximum_position_ppm: 100_000,
+            guard_capacity: 4_096,
+            journal_timeout: Duration::from_secs(2),
+            persistence_timeout: Duration::from_secs(5),
+            emergency_capacity: 512,
+            max_identifier_len: 256,
+        }
+    }
+}
+impl SignalPolicy {
+    fn validate(mut self) -> Result<Self, SignalError> {
+        let rates = [self.minimum_confidence_ppm, self.minimum_convergence_ppm,
+            self.maximum_daily_sold_ppm, self.maximum_position_ppm];
+        if self.signal_cooldown.is_zero() || self.post_trade_cooldown.is_zero()
+            || self.attempt_cooldown.is_zero() || self.recently_sold_cooldown.is_zero()
+            || self.unprofitable_cooldown.is_zero() || self.execution_lock_timeout.is_zero()
+            || rates.iter().any(|value| !(0..=PPM_SCALE).contains(value))
+            || self.maximum_position_ppm == 0 || self.journal_timeout.is_zero()
+            || self.persistence_timeout.is_zero()
+        {
+            return Err(SignalError::invalid("invalid autonomous-signal policy"));
+        }
+        self.guard_capacity = self.guard_capacity.clamp(1, 1_000_000);
+        self.emergency_capacity = self.emergency_capacity.clamp(1, 100_000);
+        self.max_identifier_len = self.max_identifier_len.clamp(8, 4_096);
+        Ok(self)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ErrorKind {
+    InvalidInput, PolicyRejected, Conflict, Capacity, Arithmetic,
+    Dependency, Persistence, ShuttingDown, Poisoned,
+}
+#[derive(Clone, Debug)]
+pub struct SignalError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+impl SignalError {
+    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+        let mut message = message.into();
+        if message.len() > 512 { message.truncate(boundary(&message, 512)); }
+        Self { kind, message, retryable }
+    }
+    fn invalid(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::InvalidInput, message, false)
+    }
+}
+impl fmt::Display for SignalError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}: {}", self.kind, self.message)
+    }
+}
+impl Error for SignalError {}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Side { Buy, Sell }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Regime { Favorable, Neutral, Unfavorable, Unknown }
+#[derive(Clone, Debug)]
+pub struct Candidate {
+    pub candidate_id: String,
+    pub asset_id: String,
+    pub side: Side,
+    pub confidence_ppm: i64,
+    pub convergence_ppm: i64,
+    pub observed_wall_ms: u64,
+    pub source: String,
+}
+#[derive(Clone, Debug, Default)]
+pub struct Enrichment {
+    pub quality_ppm: Option<i64>,
+    pub liquidity_atomic: Option<u128>,
+    pub volume_atomic: Option<u128>,
+    pub buy_count: Option<u64>,
+    pub sell_count: Option<u64>,
+}
+#[derive(Clone, Debug)]
+pub struct FilterResult {
+    pub passed: bool,
+    pub score_ppm: i64,
+    pub reasons: Vec<String>,
+}
+#[derive(Clone, Debug)]
+pub struct GateDecision {
+    pub approved: bool,
+    pub reason: String,
+    pub maximum_position_atomic: Option<u128>,
+}
+#[derive(Clone, Debug)]
+pub struct CapitalSnapshot {
+    pub available_atomic: u128,
+    pub starting_day_atomic: u128,
+    pub in_use_atomic: u128,
+}
+#[derive(Clone, Debug)]
+pub struct ExecutionIntent {
+    pub operation_id: String,
+    pub candidate_id: String,
+    pub asset_id: String,
+    pub side: Side,
+    pub amount_atomic: u128,
+    pub confidence_ppm: i64,
+    pub source: String,
+}
+#[derive(Clone, Debug)]
+pub struct ExecutionReceipt {
+    pub transaction_id: String,
+    pub input_atomic: u128,
+    pub output_atomic: u128,
+    pub fee_atomic: u128,
+    pub confirmed: bool,
+}
+
+pub trait CandidateSource: Send + Sync + 'static {
+    fn next_candidates(&self, limit: usize) -> Result<Vec<Candidate>, SignalError>;
+}
+pub trait CandidateEnricher: Send + Sync + 'static {
+    fn enrich(&self, candidate: &Candidate) -> Result<Enrichment, SignalError>;
+}
+pub trait CandidateFilter: Send + Sync + 'static {
+    fn evaluate(&self, candidate: &Candidate, enrichment: &Enrichment)
+        -> Result<FilterResult, SignalError>;
+}
+pub trait ExecutionGate: Send + Sync + 'static {
+    fn evaluate(&self, candidate: &Candidate, enrichment: &Enrichment,
+        filter: &FilterResult, regime: Regime, capital: &CapitalSnapshot)
+        -> Result<GateDecision, SignalError>;
+}
+pub trait RegimeSource: Send + Sync + 'static {
+    fn regime(&self) -> Result<Regime, SignalError>;
+}
+pub trait CapitalSource: Send + Sync + 'static {
+    fn snapshot(&self) -> Result<CapitalSnapshot, SignalError>;
+    fn apply_execution(&self, intent: &ExecutionIntent, receipt: &ExecutionReceipt)
+        -> Result<(), SignalError>;
+}
+pub trait PositionSizer: Send + Sync + 'static {
+    fn size(&self, candidate: &Candidate, enrichment: &Enrichment,
+        filter: &FilterResult, gate: &GateDecision, capital: &CapitalSnapshot,
+        policy_limit_atomic: u128) -> Result<u128, SignalError>;
+}
+pub trait TradeExecutor: Send + Sync + 'static {
+    fn execute(&self, intent: &ExecutionIntent) -> Result<ExecutionReceipt, SignalError>;
+}
+pub trait PositionSink: Send + Sync + 'static {
+    fn opened(&self, intent: &ExecutionIntent, receipt: &ExecutionReceipt)
+        -> Result<(), SignalError>;
+}
+
+#[derive(Clone, Debug)]
+pub struct GuardEntry { pub asset_id: String, pub remaining_ms: u64 }
+#[derive(Clone, Debug)]
+pub struct StoredSignalState {
+    pub version: &'static str,
+    pub recently_sold: Vec<GuardEntry>,
+    pub attempted: Vec<GuardEntry>,
+    pub unprofitable: Vec<GuardEntry>,
+    pub daily_sold_atomic: u128,
+    pub day_key: String,
+    pub saved_wall_ms: u64,
+}
+pub trait SignalStateStore: Send + Sync + 'static {
+    fn load(&self, timeout: Duration) -> Result<Option<StoredSignalState>, SignalError>;
+    fn save_atomic(&self, state: &StoredSignalState, timeout: Duration)
+        -> Result<(), SignalError>;
+}
+
+#[derive(Clone, Debug)]
+pub enum JournalEvent {
+    Initialized { wall_ms: u64, mono_ms: u64 },
+    Decision { candidate_id: String, asset_id: String, approved: bool,
+        reason: String, wall_ms: u64, mono_ms: u64 },
+    IntentRecorded { intent: ExecutionIntent, wall_ms: u64, mono_ms: u64 },
+    ExecutionCompleted { intent: ExecutionIntent, receipt: ExecutionReceipt,
+        latency_ms: u64, wall_ms: u64, mono_ms: u64 },
+    ExecutionFailed { operation_id: String, asset_id: String, error_kind: ErrorKind,
+        latency_ms: u64, wall_ms: u64, mono_ms: u64 },
+    Flushed { stats: SignalStats, wall_ms: u64, mono_ms: u64 },
+}
+pub trait Journal: Send + Sync + 'static {
+    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), SignalError>;
+    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
+        -> Result<(), SignalError>;
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SignalStats {
+    pub candidates_seen: u64,
+    pub signals_generated: u64,
+    pub executions_succeeded: u64,
+    pub executions_failed: u64,
+    pub rejected: u64,
+    pub duplicate_or_cooldown: u64,
+}
+#[derive(Clone, Debug)]
+pub enum ProcessOutcome {
+    Executed(ExecutionReceipt),
+    Rejected(String),
+    Cooldown,
+}
+#[derive(Clone, Debug)]
+pub struct SignalGeneratorStatus {
+    pub component: &'static str,
+    pub version: &'static str,
+    pub healthy: bool,
+    pub shutting_down: bool,
+    pub executing: bool,
+    pub guard_entries: usize,
+    pub daily_sold_atomic: u128,
+    pub stats: SignalStats,
+    pub emergency_depth: usize,
+    pub uptime_ms: u64,
+    pub wall_ms: u64,
+}
+
+struct ExpiringSet {
+    values: HashMap<String, Instant>,
+    order: VecDeque<String>,
+    capacity: usize,
+}
+impl ExpiringSet {
+    fn new(capacity: usize) -> Self {
+        Self { values: HashMap::with_capacity(capacity),
+            order: VecDeque::with_capacity(capacity), capacity }
+    }
+    fn contains(&mut self, key: &str) -> bool {
+        self.prune();
+        self.values.get(key).map(|expiry| *expiry > Instant::now()).unwrap_or(false)
+    }
+    fn insert(&mut self, key: String, ttl: Duration) {
+        self.prune();
+        if !self.values.contains_key(&key) { self.order.push_back(key.clone()); }
+        self.values.insert(key, Instant::now() + ttl);
+        while self.values.len() > self.capacity {
+            if let Some(oldest) = self.order.pop_front() { self.values.remove(&oldest); }
+        }
+    }
+    fn remove(&mut self, key: &str) { self.values.remove(key); }
+    fn prune(&mut self) {
+        let now = Instant::now();
+        self.values.retain(|_, expiry| *expiry > now);
+        self.order.retain(|key| self.values.contains_key(key));
+    }
+    fn snapshot(&mut self) -> Vec<GuardEntry> {
+        self.prune();
+        let now = Instant::now();
+        self.values.iter().map(|(asset, expiry)| GuardEntry {
+            asset_id: asset.clone(),
+            remaining_ms: millis(expiry.saturating_duration_since(now)),
+        }).collect()
+    }
+    fn restore(&mut self, entries: Vec<GuardEntry>, max_identifier_len: usize)
+        -> Result<(), SignalError> {
+        for entry in entries.into_iter().take(self.capacity) {
+            let asset = validated(&entry.asset_id, max_identifier_len)?;
+            if entry.remaining_ms > 0 {
+                self.insert(asset, Duration::from_millis(entry.remaining_ms));
+            }
+        }
+        Ok(())
+    }
+    fn len(&mut self) -> usize { self.prune(); self.values.len() }
+}
+
+struct State {
+    signal_cooldown: ExpiringSet,
+    post_trade: ExpiringSet,
+    attempted: ExpiringSet,
+    recently_sold: ExpiringSet,
+    unprofitable: ExpiringSet,
+    execution_locks: ExpiringSet,
+    daily_sold_atomic: u128,
+    day_key: String,
+    stats: SignalStats,
+    emergency: VecDeque<JournalEvent>,
+    healthy: bool,
+    shutting_down: bool,
+    executing: bool,
+    flush_in_progress: bool,
+    flush_result: Option<Result<(), SignalError>>,
+}
+
+pub struct AutonomousSignalGenerator {
+    candidates: Arc<dyn CandidateSource>,
+    enricher: Arc<dyn CandidateEnricher>,
+    filter: Arc<dyn CandidateFilter>,
+    gate: Arc<dyn ExecutionGate>,
+    regime: Arc<dyn RegimeSource>,
+    capital: Arc<dyn CapitalSource>,
+    sizer: Arc<dyn PositionSizer>,
+    executor: Arc<dyn TradeExecutor>,
+    positions: Arc<dyn PositionSink>,
+    store: Arc<dyn SignalStateStore>,
+    journal: Arc<dyn Journal>,
+    policy: SignalPolicy,
+    state: Mutex<State>,
+    execution_cv: Condvar,
+    flush_cv: Condvar,
+    started: Instant,
+}
+impl AutonomousSignalGenerator {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(candidates: Arc<dyn CandidateSource>, enricher: Arc<dyn CandidateEnricher>,
+        filter: Arc<dyn CandidateFilter>, gate: Arc<dyn ExecutionGate>,
+        regime: Arc<dyn RegimeSource>, capital: Arc<dyn CapitalSource>,
+        sizer: Arc<dyn PositionSizer>, executor: Arc<dyn TradeExecutor>,
+        positions: Arc<dyn PositionSink>, store: Arc<dyn SignalStateStore>,
+        journal: Arc<dyn Journal>, policy: SignalPolicy)
+        -> Result<Self, SignalError> {
+        let policy = policy.validate()?;
+        let capacity = policy.guard_capacity;
+        let mut state = State {
+            signal_cooldown: ExpiringSet::new(capacity),
+            post_trade: ExpiringSet::new(capacity),
+            attempted: ExpiringSet::new(capacity),
+            recently_sold: ExpiringSet::new(capacity),
+            unprofitable: ExpiringSet::new(capacity),
+            execution_locks: ExpiringSet::new(capacity),
+            daily_sold_atomic: 0,
+            day_key: utc_day_key(),
+            stats: SignalStats::default(), emergency: VecDeque::new(),
+            healthy: true, shutting_down: false, executing: false,
+            flush_in_progress: false, flush_result: None,
+        };
+        if let Some(saved) = store.load(policy.persistence_timeout)? {
+            if saved.day_key == utc_day_key() {
+                state.daily_sold_atomic = saved.daily_sold_atomic;
+                state.day_key = saved.day_key;
+            }
+            state.recently_sold.restore(saved.recently_sold, policy.max_identifier_len)?;
+            state.attempted.restore(saved.attempted, policy.max_identifier_len)?;
+            state.unprofitable.restore(saved.unprofitable, policy.max_identifier_len)?;
+        }
+        let engine = Self { candidates, enricher, filter, gate, regime, capital,
+            sizer, executor, positions, store, journal, policy,
+            state: Mutex::new(state), execution_cv: Condvar::new(),
+            flush_cv: Condvar::new(), started: Instant::now() };
+        engine.journal_or_buffer(JournalEvent::Initialized {
+            wall_ms: unix_ms(), mono_ms: millis(engine.started.elapsed()) })?;
+        Ok(engine)
+    }
+
+    pub fn poll_once(&self, limit: usize) -> Result<Vec<ProcessOutcome>, SignalError> {
+        self.ensure_running()?;
+        let candidates = self.candidates.next_candidates(limit.clamp(1, 10_000))?;
+        candidates.into_iter().map(|candidate| self.process(candidate)).collect()
+    }
+
+    pub fn process(&self, candidate: Candidate) -> Result<ProcessOutcome, SignalError> {
+        self.ensure_running()?;
+        validate_candidate(&candidate, &self.policy)?;
+        self.roll_day();
+        {
+            let mut state = self.state.lock().map_err(poison)?;
+            state.stats.candidates_seen = state.stats.candidates_seen.saturating_add(1);
+            let blocked = state.signal_cooldown.contains(&candidate.asset_id)
+                || state.post_trade.contains(&candidate.asset_id)
+                || state.attempted.contains(&candidate.asset_id)
+                || state.recently_sold.contains(&candidate.asset_id)
+                || state.unprofitable.contains(&candidate.asset_id)
+                || state.execution_locks.contains(&candidate.asset_id);
+            if blocked {
+                state.stats.duplicate_or_cooldown = state.stats.duplicate_or_cooldown.saturating_add(1);
+                return Ok(ProcessOutcome::Cooldown);
+            }
+            state.execution_locks.insert(candidate.asset_id.clone(),
+                self.policy.execution_lock_timeout);
+            state.signal_cooldown.insert(candidate.asset_id.clone(),
+                self.policy.signal_cooldown);
+        }
+        let result = self.process_locked(&candidate);
+        if result.is_err() {
+            if let Ok(mut state) = self.state.lock() {
+                state.execution_locks.remove(&candidate.asset_id);
+            }
+        }
+        result
+    }
+
+    fn process_locked(&self, candidate: &Candidate) -> Result<ProcessOutcome, SignalError> {
+        if candidate.confidence_ppm < self.policy.minimum_confidence_ppm {
+            return self.reject(candidate, "confidence_below_threshold");
+        }
+        if candidate.convergence_ppm < self.policy.minimum_convergence_ppm {
+            return self.reject(candidate, "convergence_below_threshold");
+        }
+        let enrichment = self.enricher.enrich(candidate)?;
+        let filter = self.filter.evaluate(candidate, &enrichment)?;
+        if !filter.passed { return self.reject(candidate, "candidate_filter_rejected"); }
+        let regime = self.regime.regime()?;
+        let capital = self.capital.snapshot()?;
+        let available = capital.available_atomic.saturating_sub(capital.in_use_atomic);
+        if available <= self.policy.minimum_capital_reserve_atomic {
+            return self.reject(candidate, "capital_reserve_guard");
+        }
+        let daily_limit = apply_ppm(capital.starting_day_atomic,
+            self.policy.maximum_daily_sold_ppm)?;
+        {
+            let state = self.state.lock().map_err(poison)?;
+            if state.daily_sold_atomic >= daily_limit {
+                drop(state);
+                return self.reject(candidate, "daily_sold_limit");
+            }
+        }
+        let gate = self.gate.evaluate(candidate, &enrichment, &filter, regime, &capital)?;
+        if !gate.approved { return self.reject(candidate, &gate.reason); }
+        let policy_limit = apply_ppm(available,
+            self.policy.maximum_position_ppm)?
+            .min(gate.maximum_position_atomic.unwrap_or(u128::MAX))
+            .min(daily_limit.saturating_sub(
+                self.state.lock().map_err(poison)?.daily_sold_atomic));
+        let amount = self.sizer.size(candidate, &enrichment, &filter,
+            &gate, &capital, policy_limit)?.min(policy_limit);
+        if amount == 0 { return self.reject(candidate, "position_size_zero"); }
+        let intent = ExecutionIntent {
+            operation_id: format!("{}-{}", candidate.candidate_id, unix_ms()),
+            candidate_id: candidate.candidate_id.clone(),
+            asset_id: candidate.asset_id.clone(), side: candidate.side,
+            amount_atomic: amount, confidence_ppm: candidate.confidence_ppm,
+            source: candidate.source.clone(),
+        };
+        self.journal_or_buffer(JournalEvent::Decision {
+            candidate_id: candidate.candidate_id.clone(), asset_id: candidate.asset_id.clone(),
+            approved: true, reason: "approved".into(), wall_ms: unix_ms(),
+            mono_ms: millis(self.started.elapsed()) })?;
+        self.journal_or_buffer(JournalEvent::IntentRecorded { intent: intent.clone(),
+            wall_ms: unix_ms(), mono_ms: millis(self.started.elapsed()) })?;
+        self.execute_serialized(intent)
+    }
+
+    fn execute_serialized(&self, intent: ExecutionIntent)
+        -> Result<ProcessOutcome, SignalError> {
+        {
+            let mut state = self.state.lock().map_err(poison)?;
+            while state.executing && !state.shutting_down {
+                state = self.execution_cv.wait(state).map_err(poison)?;
+            }
+            if state.shutting_down {
+                return Err(SignalError::new(ErrorKind::ShuttingDown,
+                    "signal generator is shutting down", false));
+            }
+            state.executing = true;
+            state.attempted.insert(intent.asset_id.clone(), self.policy.attempt_cooldown);
+        }
+        let started = Instant::now();
+        let receipt = self.executor.execute(&intent);
+        let mut state = self.state.lock().map_err(poison)?;
+        state.executing = false;
+        state.execution_locks.remove(&intent.asset_id);
+        self.execution_cv.notify_all();
+        match receipt {
+            Ok(receipt) => {
+                state.stats.signals_generated = state.stats.signals_generated.saturating_add(1);
+                state.stats.executions_succeeded = state.stats.executions_succeeded.saturating_add(1);
+                state.daily_sold_atomic = state.daily_sold_atomic.checked_add(intent.amount_atomic)
+                    .ok_or_else(|| SignalError::new(ErrorKind::Arithmetic,
+                        "daily sold amount overflow", false))?;
+                state.post_trade.insert(intent.asset_id.clone(), self.policy.post_trade_cooldown);
+                drop(state);
+                self.capital.apply_execution(&intent, &receipt)?;
+                self.positions.opened(&intent, &receipt)?;
+                self.journal_or_buffer(JournalEvent::ExecutionCompleted {
+                    intent: intent.clone(), receipt: receipt.clone(),
+                    latency_ms: millis(started.elapsed()), wall_ms: unix_ms(),
+                    mono_ms: millis(self.started.elapsed()) })?;
+                self.persist()?;
+                Ok(ProcessOutcome::Executed(receipt))
+            }
+            Err(error) => {
+                state.stats.executions_failed = state.stats.executions_failed.saturating_add(1);
+                drop(state);
+                self.journal_or_buffer(JournalEvent::ExecutionFailed {
+                    operation_id: intent.operation_id, asset_id: intent.asset_id,
+                    error_kind: error.kind, latency_ms: millis(started.elapsed()),
+                    wall_ms: unix_ms(), mono_ms: millis(self.started.elapsed()) })?;
+                self.persist()?;
+                Err(error)
+            }
+        }
+    }
+
+    fn reject(&self, candidate: &Candidate, reason: &str)
+        -> Result<ProcessOutcome, SignalError> {
+        let reason = validated(reason, self.policy.max_identifier_len)?;
+        {
+            let mut state = self.state.lock().map_err(poison)?;
+            state.stats.rejected = state.stats.rejected.saturating_add(1);
+            state.execution_locks.remove(&candidate.asset_id);
+        }
+        self.journal_or_buffer(JournalEvent::Decision {
+            candidate_id: candidate.candidate_id.clone(), asset_id: candidate.asset_id.clone(),
+            approved: false, reason: reason.clone(), wall_ms: unix_ms(),
+            mono_ms: millis(self.started.elapsed()) })?;
+        Ok(ProcessOutcome::Rejected(reason))
+    }
+
+    pub fn mark_recently_sold(&self, asset_id: &str) -> Result<(), SignalError> {
+        self.ensure_running()?;
+        let asset = validated(asset_id, self.policy.max_identifier_len)?;
+        self.state.lock().map_err(poison)?.recently_sold
+            .insert(asset, self.policy.recently_sold_cooldown);
+        self.persist()
+    }
+    pub fn blacklist_unprofitable(&self, asset_id: &str) -> Result<(), SignalError> {
+        self.ensure_running()?;
+        let asset = validated(asset_id, self.policy.max_identifier_len)?;
+        self.state.lock().map_err(poison)?.unprofitable
+            .insert(asset, self.policy.unprofitable_cooldown);
+        self.persist()
+    }
+    pub fn status(&self) -> SignalGeneratorStatus {
+        let mut state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
+        let guards = state.signal_cooldown.len() + state.post_trade.len()
+            + state.attempted.len() + state.recently_sold.len()
+            + state.unprofitable.len() + state.execution_locks.len();
+        SignalGeneratorStatus { component: "AutonomousSignalGenerator", version: VERSION,
+            healthy: state.healthy && !state.shutting_down,
+            shutting_down: state.shutting_down, executing: state.executing,
+            guard_entries: guards, daily_sold_atomic: state.daily_sold_atomic,
+            stats: state.stats.clone(), emergency_depth: state.emergency.len(),
+            uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
+    }
+
+    pub fn flush(&self) -> Result<(), SignalError> {
+        let mut state = self.state.lock().map_err(poison)?;
+        if let Some(result) = &state.flush_result { return result.clone(); }
+        while state.flush_in_progress {
+            state = self.flush_cv.wait(state).map_err(poison)?;
+            if let Some(result) = &state.flush_result { return result.clone(); }
+        }
+        state.shutting_down = true;
+        state.flush_in_progress = true;
+        while state.executing { state = self.execution_cv.wait(state).map_err(poison)?; }
+        drop(state);
+        let result = self.persist().and_then(|_| self.persist_emergency()).and_then(|_| {
+            self.journal.log(&JournalEvent::Flushed { stats: self.status().stats,
+                wall_ms: unix_ms(), mono_ms: millis(self.started.elapsed()) },
+                self.policy.journal_timeout)
+        });
+        let mut state = self.state.lock().map_err(poison)?;
+        state.flush_in_progress = false;
+        if result.is_err() { state.healthy = false; }
+        state.flush_result = Some(result.clone());
+        self.flush_cv.notify_all();
+        result
+    }
+
+    fn roll_day(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            let today = utc_day_key();
+            if state.day_key != today { state.day_key = today; state.daily_sold_atomic = 0; }
+        }
+    }
+    fn persist(&self) -> Result<(), SignalError> {
+        let snapshot = {
+            let mut state = self.state.lock().map_err(poison)?;
+            StoredSignalState { version: VERSION,
+                recently_sold: state.recently_sold.snapshot(),
+                attempted: state.attempted.snapshot(),
+                unprofitable: state.unprofitable.snapshot(),
+                daily_sold_atomic: state.daily_sold_atomic,
+                day_key: state.day_key.clone(), saved_wall_ms: unix_ms() }
+        };
+        self.store.save_atomic(&snapshot, self.policy.persistence_timeout)
+    }
+    fn persist_emergency(&self) -> Result<(), SignalError> {
+        let batch: Vec<_> = self.state.lock().map_err(poison)?.emergency.iter().cloned().collect();
+        if batch.is_empty() { return Ok(()); }
+        self.journal.persist_emergency_atomic(&batch, self.policy.journal_timeout)?;
+        self.state.lock().map_err(poison)?.emergency.clear();
+        Ok(())
+    }
+    fn journal_or_buffer(&self, event: JournalEvent) -> Result<(), SignalError> {
+        match self.journal.log(&event, self.policy.journal_timeout) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let mut state = self.state.lock().map_err(poison)?;
+                if state.emergency.len() == self.policy.emergency_capacity {
+                    state.healthy = false;
+                    return Err(SignalError::new(ErrorKind::Capacity,
+                        "emergency journal full; operation blocked", false));
+                }
+                state.emergency.push_back(event);
+                Err(error)
+            }
+        }
+    }
+    fn ensure_running(&self) -> Result<(), SignalError> {
+        if self.state.lock().map_err(poison)?.shutting_down {
+            Err(SignalError::new(ErrorKind::ShuttingDown,
+                "autonomous signal generator is shut down", false))
+        } else { Ok(()) }
+    }
+}
+
+fn validate_candidate(candidate: &Candidate, policy: &SignalPolicy) -> Result<(), SignalError> {
+    validated(&candidate.candidate_id, policy.max_identifier_len)?;
+    validated(&candidate.asset_id, policy.max_identifier_len)?;
+    validated(&candidate.source, policy.max_identifier_len)?;
+    if !(0..=PPM_SCALE).contains(&candidate.confidence_ppm)
+        || !(0..=PPM_SCALE).contains(&candidate.convergence_ppm)
+        || candidate.observed_wall_ms == 0
+        || candidate.observed_wall_ms > unix_ms().saturating_add(5 * 60 * 1_000)
+    {
+        return Err(SignalError::invalid("candidate values or timestamp are invalid"));
+    }
+    Ok(())
+}
+fn apply_ppm(value: u128, ppm: i64) -> Result<u128, SignalError> {
+    let ppm = u128::try_from(ppm).map_err(|_| SignalError::invalid("negative rate"))?;
+    value.checked_mul(ppm).map(|scaled| scaled / PPM_SCALE as u128)
+        .ok_or_else(|| SignalError::new(ErrorKind::Arithmetic,
+            "scaled amount overflow", false))
+}
+fn validated(value: &str, max: usize) -> Result<String, SignalError> {
+    let value = value.trim();
+    if value.is_empty() || value.len() > max || value.bytes().any(|b| b.is_ascii_control()) {
+        Err(SignalError::invalid("identifier is empty, oversized, or contains controls"))
+    } else { Ok(value.to_owned()) }
+}
+fn utc_day_key() -> String {
+    // Day number is sufficient as a stable UTC rollover key and avoids a date library.
+    (unix_ms() / 86_400_000).to_string()
+}
+fn boundary(value: &str, max: usize) -> usize {
+    let mut end = max.min(value.len());
+    while !value.is_char_boundary(end) { end = end.saturating_sub(1); }
+    end
+}
+fn poison<T>(_error: std::sync::PoisonError<T>) -> SignalError {
+    SignalError::new(ErrorKind::Poisoned, "autonomous-signal-generator lock poisoned", false)
+}
+fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
+fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }

@@ -1,0 +1,17 @@
+//! Chain-neutral serialized-transaction reconstructor.
+use std::sync::Arc;use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
+pub const VERSION:&str="1.0-rust";
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]pub enum Encoding{Versioned,Legacy}
+#[derive(Clone,Debug)]pub enum ReconstructionInput{Bytes(Vec<u8>),Identifier(String)}
+#[derive(Clone,Debug)]pub struct ParsedTransaction{pub encoding:Encoding,pub bytes:Vec<u8>,pub signature_count:usize}
+#[derive(Clone,Debug)]pub struct Reconstruction{pub transaction:ParsedTransaction,pub identifier:Option<String>,pub source:String,pub provider_tier:String,pub latency_micros:u64,pub wall_ms:u64,pub mono_ms:u64,pub version:&'static str}
+#[derive(Clone,Debug)]pub struct ReconstructorError(pub String);pub trait TransactionCodec:Send+Sync+'static{fn decode_versioned(&self,bytes:&[u8])->Result<ParsedTransaction,ReconstructorError>;fn decode_legacy(&self,bytes:&[u8])->Result<ParsedTransaction,ReconstructorError>;fn serialized_len(&self,transaction:&ParsedTransaction)->Option<usize>;}
+pub trait TransactionSource:Send+Sync+'static{fn fetch_serialized(&self,identifier:&str,commitment:&str,timeout:Duration)->Result<(Vec<u8>,String),ReconstructorError>;}
+pub struct TransactionReconstructor{codec:Arc<dyn TransactionCodec>,source:Arc<dyn TransactionSource>,timeout:Duration,started:Instant}
+impl TransactionReconstructor{
+ pub fn new(codec:Arc<dyn TransactionCodec>,source:Arc<dyn TransactionSource>)->Self{Self{codec,source,timeout:Duration::from_secs(15),started:Instant::now()}}
+ fn decode(&self,bytes:&[u8])->Result<ParsedTransaction,ReconstructorError>{self.codec.decode_versioned(bytes).or_else(|_|self.codec.decode_legacy(bytes)).and_then(|tx|if tx.signature_count>0{Ok(tx)}else{Err(ReconstructorError("transaction has no signatures".into()))})}
+ pub fn reconstruct_from_bytes(&self,bytes:&[u8],return_all:bool)->Vec<ParsedTransaction>{if bytes.is_empty(){return vec![]}if bytes.len()==1228{let payload=&bytes[88..];let mut pos=32usize;let mut results=Vec::new();for _ in 0..8{if pos+64>=payload.len(){break}match self.decode(&payload[pos..]){Ok(tx)=>{let advance=self.codec.serialized_len(&tx).unwrap_or(1+tx.signature_count*64+128).max(1);results.push(tx);pos=pos.saturating_add(advance);if !return_all{break}},Err(_)=>pos+=1}}if !results.is_empty(){return results}}self.decode(bytes).map(|v|vec![v]).unwrap_or_default()}
+ pub fn reconstruct(&self,input:ReconstructionInput,commitment:Option<&str>)->Result<Reconstruction,ReconstructorError>{let started=Instant::now();let wall_ms=wall();let mono_ms=ms(self.started.elapsed());let(identifier,bytes,source,tier)=match input{ReconstructionInput::Bytes(bytes)=>(None,bytes,"local-bytes".into(),"local".into()),ReconstructionInput::Identifier(id)=>{if id.trim().is_empty(){return Err(ReconstructorError("empty identifier".into()))}let(bytes,tier)=self.source.fetch_serialized(&id,commitment.unwrap_or("confirmed"),self.timeout)?;(Some(id),bytes,"remote".into(),tier)}};let transaction=self.decode(&bytes)?;Ok(Reconstruction{transaction,identifier,source,provider_tier:tier,latency_micros:us(started.elapsed()),wall_ms,mono_ms,version:VERSION})}
+ pub fn status(&self)->(bool,u64,u64,u64){(true,ms(self.started.elapsed()),wall(),ms(self.started.elapsed()))}}
+fn ms(d:Duration)->u64{d.as_millis().try_into().unwrap_or(u64::MAX)}fn us(d:Duration)->u64{d.as_micros().try_into().unwrap_or(u64::MAX)}fn wall()->u64{SystemTime::now().duration_since(UNIX_EPOCH).map(ms).unwrap_or(0)}

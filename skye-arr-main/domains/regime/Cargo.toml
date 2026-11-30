@@ -1,0 +1,29 @@
+[package]
+name = "regime"
+version = "0.1.0"
+readme = "README.md"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+core-bounded.workspace = true
+core-error.workspace = true
+core-fixed.workspace = true
+core-journal.workspace = true
+core-lifecycle.workspace = true
+core-observability.workspace = true
+core-policy.workspace = true
+core-resilience.workspace = true
+core-store.workspace = true
+core-time.workspace = true
+core-types.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+
+[lints]
+workspace = true

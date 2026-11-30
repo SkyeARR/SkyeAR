@@ -1,0 +1,18 @@
+//! Injected high-quality chain connection with fail-closed read semantics.
+use std::sync::{Arc,Mutex};use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
+pub const VERSION:&str="1.0-rust";
+#[derive(Clone,Debug)]pub struct ConnectionError(pub String);#[derive(Clone,Debug)]pub struct BlockReference{pub value:String,pub valid_until:u64}#[derive(Clone,Debug)]pub struct Confirmation{pub confirmed:bool,pub detail:String}#[derive(Clone,Debug)]pub struct SignatureStatus{pub confirmation_status:Option<String>,pub error:Option<String>}
+pub trait ChainTransport:Send+Sync+'static{fn latest_block_reference(&self,commitment:&str,timeout:Duration)->Result<BlockReference,ConnectionError>;fn balance(&self,account:&str,commitment:&str,timeout:Duration)->Result<u64,ConnectionError>;fn send_raw(&self,bytes:&[u8],timeout:Duration)->Result<String,ConnectionError>;fn confirm(&self,signature:&str,commitment:&str,timeout:Duration)->Result<Confirmation,ConnectionError>;fn signature_status(&self,signature:&str,timeout:Duration)->Result<Option<SignatureStatus>,ConnectionError>;fn endpoint_label(&self)->String;}
+#[derive(Clone,Debug)]pub struct ConnectionStatus{pub component:&'static str,pub version:&'static str,pub endpoint:String,pub healthy:bool,pub shutting_down:bool,pub uptime_ms:u64,pub wall_ms:u64,pub mono_ms:u64}
+struct State{healthy:bool,shutting_down:bool}pub struct HighQualityChainConnection{transport:Arc<dyn ChainTransport>,timeout:Duration,state:Mutex<State>,started:Instant}
+impl HighQualityChainConnection{
+ pub fn new(transport:Arc<dyn ChainTransport>)->Self{Self{transport,timeout:Duration::from_secs(15),state:Mutex::new(State{healthy:true,shutting_down:false}),started:Instant::now()}}
+ pub fn ready(&self)->bool{!self.state.lock().unwrap().shutting_down}
+ pub fn latest_block_reference(&self,commitment:Option<&str>)->Result<BlockReference,ConnectionError>{match self.transport.latest_block_reference(commitment.unwrap_or("confirmed"),self.timeout){Ok(v)=>{self.state.lock().unwrap().healthy=true;Ok(v)},Err(e)=>{self.state.lock().unwrap().healthy=false;Err(e)}}}
+ pub fn balance(&self,account:&str,commitment:Option<&str>)->u64{match self.transport.balance(account,commitment.unwrap_or("confirmed"),self.timeout){Ok(v)=>{self.state.lock().unwrap().healthy=true;v},Err(_)=>{self.state.lock().unwrap().healthy=false;0}}}
+ pub fn send_raw_transaction(&self,bytes:&[u8])->Result<String,ConnectionError>{self.transport.send_raw(bytes,self.timeout)}
+ pub fn confirm_transaction(&self,signature:&str,commitment:Option<&str>)->Result<Confirmation,ConnectionError>{self.transport.confirm(signature,commitment.unwrap_or("confirmed"),self.timeout)}
+ pub fn signature_status(&self,signature:&str)->Result<Option<SignatureStatus>,ConnectionError>{self.transport.signature_status(signature,self.timeout)}
+ pub fn status(&self)->ConnectionStatus{let s=self.state.lock().unwrap();ConnectionStatus{component:"HighQualityChainConnection",version:VERSION,endpoint:redact(&self.transport.endpoint_label()),healthy:s.healthy&&!s.shutting_down,shutting_down:s.shutting_down,uptime_ms:ms(self.started.elapsed()),wall_ms:wall(),mono_ms:ms(self.started.elapsed())}}
+ pub fn flush(&self){let mut s=self.state.lock().unwrap();s.healthy=false;s.shutting_down=true;}}
+fn redact(v:&str)->String{let mut out=v.to_string();if let Some(i)=out.find("/v2/"){out.truncate(i+4);out.push_str("***")}if let Some(i)=out.find('?'){out.truncate(i);out.push_str("?***")}out}fn ms(d:Duration)->u64{d.as_millis().try_into().unwrap_or(u64::MAX)}fn wall()->u64{SystemTime::now().duration_since(UNIX_EPOCH).map(ms).unwrap_or(0)}
