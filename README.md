@@ -4,9 +4,9 @@
 
 ## Status
 
-Active workspace migration.  
-Core foundational crates (`crates/*`), hexagonal ports (`ports/*`), and the `regime` domain (`domains/regime`) are already structured in the Cargo workspace.  
-Legacy root-level `.rs` modules are being migrated into workspace crates and binaries.
+Active workspace migration.
+Core foundational crates (`crates/*`), hexagonal ports (`ports/*`), the `regime` domain (`domains/*`), and the staged `chain-adapters` package (`adapters/chain`) are structured in the Cargo workspace.
+Legacy root-level `.rs` modules continue to migrate into workspace crates and binaries.
 
 ## System Purpose
 
@@ -20,7 +20,7 @@ Every execution boundary enforces fail-closed behavior when required safety evid
 
 ## Safety Model
 
-```
+```text
 Intelligence proposes.
 Risk constrains.
 The safety authority authorizes.
@@ -32,73 +32,88 @@ Failure-closed guarantees are applied at every boundary.
 ## Workspace Layout
 
 ```text
-skye-arr/  ├── README.md                 # This file
-          ├── Cargo.toml
-          ├── .gitlab-ci.yml
-          ├── policies/                  # Workspace-wide operational policies
-          ├── execution-authority.md
-          ├── journal-durability.md
-          ├── correlation-id.md
-          ├── time-and-clocks.md
-          ├── error-taxonomy.md
-          ├── lifecycle.md
-          ├── crates/                   # Core foundational crates
-          │   ├── core-bounded/
-          │   ├── core-error/
-          │   ├── core-fixed/
-          │   ├── core-integrity/
-          │   ├── core-journal/
-          │   ├── core-lifecycle/
-          │   ├── core-observability/
-          │   ├── core-policy/
-          │   ├── core-resilience/
-          │   ├── core-store/
-          ├── ports/                    # Hexagonal port interfaces
-          │   ├── chain-port/
-          │   ├── market-port/
-          │   ├── model-port/
-          │   ├── notification-port/
-          ├── domains/                  # Domain logic
-          ├── regime/
-          ├── *.rs                      # Legacy root modules (pending migration)
+skye-arr-main/
+├── README.md
+├── Cargo.toml
+├── .gitlab-ci.yml
+├── policies/
+├── adapters/
+│   └── chain/             staged Bitcoin, Ethereum, and generic chain adapters
+├── crates/                core primitives and infrastructure
+├── ports/                 hexagonal port interfaces
+├── domains/               domain logic
+└── *.rs                   remaining legacy modules pending migration
 ```
+
+## Migration Dashboard
+
+| Legacy area | Status | Workspace location | Notes |
+|---|---|---|---|
+| `Bitcoinchainadapter.rs` | In progress | `adapters/chain` | Included through workspace crate; physical source relocation pending |
+| `ChainExecutionAdapter.rs` | In progress | `adapters/chain` | Included through workspace crate; physical source relocation pending |
+| `EthChainAdapter.rs` | In progress | `adapters/chain` | Included through workspace crate; physical source relocation pending |
+| Core crates, ports, and `domains/regime` | Migrated | `crates/*`, `ports/*`, `domains/regime` | Included in Cargo workspace |
+| Runtime binaries | Pending | `bins/*` | Not yet extracted |
+| Remaining root modules | Pending | To be assigned per domain or adapter crate | Migration in progress |
 
 ## Runtime Containers
 
-Containerized binaries (`bins/*`) are not yet extracted.  
-Each future binary will declare its own `POLICY.md` separating production chain workers from simulation/sandbox runners.
+Containerized binaries (`bins/*`) are not yet extracted.
+Each future binary must declare its own `POLICY.md` separating production chain workers from simulation/sandbox runners.
 
 ## Quick Start
 
-**Prerequisites**  
+**Prerequisites**
 - Rust 1.85+ (Edition `2024`)
 
-**Build the workspace**
+**Build and test the workspace**
 
 ```bash
+cd skye-arr-main
 cargo build --workspace
-```
-
-## Configuration
-
-- Workspace-wide compiler and Clippy lints are enforced in `Cargo.toml`:
-  - `unsafe_code = "forbid"`
-  - `deny` on `unwrap_used`, `expect_used`, `panic`, `float_cmp`
-- All policy documents are validated and versioned via `core-policy` (`PolicyDocument`, `PolicyVersion`)
-
-## Testing & Linting
-
-```bash
 cargo test --workspace
 cargo clippy --workspace
 ```
 
+## Adversarial Integration Tests
+
+The chain-adapter package includes a fail-closed pipeline integration suite:
+
+```bash
+cd skye-arr-main
+cargo test -p chain-adapters
+```
+
+It verifies that risk rejection and safety denial stop before journal writes and chain calls, and that journal failure prevents chain execution.
+
+## Configuration
+
+- Workspace compiler and Clippy lints are inherited by member crates:
+  - `unsafe_code = "forbid"`
+  - `deny` on `unwrap_used`, `expect_used`, `panic`, `float_cmp`
+- All policy documents are validated and versioned through `core-policy`.
+
+## CI Strategy
+
+GitHub Actions is not currently configured. The repository uses the GitLab mirror configuration in [`skye-arr-main/.gitlab-ci.yml`](skye-arr-main/.gitlab-ci.yml). The current mirror enables GitLab SAST but does not yet run the full Rust format, test, and Clippy matrix.
+
+Until parity is added, CI is validated locally with:
+
+```bash
+cargo fmt --check
+cargo test --workspace
+cargo clippy --workspace
+```
+
+See [`CI.md`](CI.md) for the intended strategy.
+
 ## Security & Compliance
 
-- `unsafe_code` is forbidden across the entire workspace
-- GitLab SAST enabled in `.gitlab-ci.yml`
-- Cryptographic digests and domain-separated commitment chains provided by `core-integrity`
-- Durable state transitions and atomic snapshot replacement governed by `core-journal` and `core-store`
+- `unsafe_code` is forbidden across the workspace
+- GitLab SAST is configured in `.gitlab-ci.yml`
+- Cryptographic digests and domain-separated commitment chains are provided by `core-integrity`
+- Durable state transitions and atomic snapshot replacement are governed by `core-journal` and `core-store`
+- Report concerns through [`SECURITY.md`](SECURITY.md)
 
 ## Documentation
 
@@ -113,23 +128,17 @@ cargo clippy --workspace
 
 ### Crate & Domain Documentation
 
-Each crate and domain directory contains its own `README.md` and (where applicable) `POLICY.md`.  
-Refer to those files for subsystem-specific details.
+Each crate and domain directory contains its own `README.md` and, where applicable, `POLICY.md`. Refer to them for subsystem-specific details.
 
 ## Contributing
 
-1. Ensure Rust 1.85+ and the latest `stable` toolchain are installed.
-2. Run `cargo fmt` and `cargo clippy --fix --all-targets --allow-dirty --allow-staged`.
-3. Add new crates under `crates/`, ports under `ports/`, or domains under `domains/`.
-4. Update `.gitlab-ci.yml` when adding CI jobs.
-5. Document new public APIs in the corresponding `README.md`.
+See [`CONTRIBUTING.md`](CONTRIBUTING.md). Proposed migrations must preserve fail-closed ordering and add adversarial tests.
 
 ## License
 
-This project doesn't have a license., but it's got the keys!! under the terms defined in the root. 
-Please consult the file(s) in the repository root for the exact license text.
+The workspace manifest intentionally declares `Proprietary`, and the repository currently has no open-source license. The public source is therefore not granted a permissive or copyleft license for reuse; it may be viewed and researched on GitHub unless a separate written grant is provided. If open research distribution is intended, the owner should add an approved license file and update `license =` in `Cargo.toml` consistently.
 
 ---
 
-**Built with love for secure, deterministic, multi-chain autonomy.**  
+**Built with love for secure, deterministic, multi-chain autonomy.**
 SkyeAR — where risk is never traded away.
