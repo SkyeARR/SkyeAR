@@ -136,8 +136,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md). Proposed migrations must preserve fail
 
 ## License
 
-The workspace manifest intentionally declares `Proprietary`, and the repository currently has no open-source license. The public source is therefore not granted a permissive or copyleft license for reuse; it may be viewed and researched on GitHub unless a separate written grant is provided. If open research distribution is intended, the owner should add an approved license file and update `license =` in `Cargo.toml` consistently.
-
+*cough*
 ---
 
 **Built with love for secure, deterministic, multi-chain autonomy.**
