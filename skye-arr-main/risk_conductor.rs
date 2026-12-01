@@ -1,0 +1,494 @@
+//! Chain-neutral global risk conductor.
+//!
+//! Aggregates fail-safe equity snapshots from registered execution ports, enforces
+//! global drawdown protection and per-domain exposure limits, journals before halt,
+//! broadcasts idempotent halt commands, and persists state atomically through ports.
+
+use std::collections::{BTreeMap, HashMap};
+use std::error::Error;
+use std::fmt;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const VERSION: &str = "2.0-rust";
+pub const PPM_SCALE: i64 = 1_000_000;
+
+#[derive(Clone, Debug)]
+pub struct RiskPolicy {
+    pub initial_capital_atomic: u128,
+    pub global_drawdown_limit_ppm: i64,
+    pub maximum_domain_exposure_ppm: i64,
+    pub minimum_snapshots_before_halt: u64,
+    pub snapshot_timeout: Duration,
+    pub journal_timeout: Duration,
+    pub persistence_timeout: Duration,
+    pub maximum_ports: usize,
+    pub max_identifier_len: usize,
+}
+impl Default for RiskPolicy {
+    fn default() -> Self {
+        Self {
+            initial_capital_atomic: 1,
+            global_drawdown_limit_ppm: 200_000,
+            maximum_domain_exposure_ppm: 600_000,
+            minimum_snapshots_before_halt: 3,
+            snapshot_timeout: Duration::from_secs(4),
+            journal_timeout: Duration::from_secs(2),
+            persistence_timeout: Duration::from_secs(5),
+            maximum_ports: 128,
+            max_identifier_len: 256,
+        }
+    }
+}
+impl RiskPolicy {
+    fn validate(mut self) -> Result<Self, RiskError> {
+        if self.initial_capital_atomic == 0
+            || !(1..PPM_SCALE).contains(&self.global_drawdown_limit_ppm)
+            || !(1..=PPM_SCALE).contains(&self.maximum_domain_exposure_ppm)
+            || self.minimum_snapshots_before_halt == 0
+            || self.snapshot_timeout.is_zero()
+            || self.journal_timeout.is_zero()
+            || self.persistence_timeout.is_zero()
+        {
+            return Err(RiskError::invalid("invalid global-risk policy"));
+        }
+        self.maximum_ports = self.maximum_ports.clamp(1, 100_000);
+        self.max_identifier_len = self.max_identifier_len.clamp(8, 4_096);
+        Ok(self)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ErrorKind {
+    InvalidInput, Snapshot, GlobalHalt, Exposure, Persistence,
+    Capacity, ShuttingDown, Poisoned,
+}
+#[derive(Clone, Debug)]
+pub struct RiskError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+impl RiskError {
+    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+        Self { kind, message: bounded(message.into(), 512), retryable }
+    }
+    fn invalid(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::InvalidInput, message, false)
+    }
+}
+impl fmt::Display for RiskError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}: {}", self.kind, self.message)
+    }
+}
+impl Error for RiskError {}
+
+#[derive(Clone, Debug)]
+pub struct EquitySnapshot {
+    pub domain_id: String,
+    pub equity_atomic: u128,
+    pub observed_wall_ms: u64,
+}
+pub trait RiskPort: Send + Sync + 'static {
+    fn snapshot(&self, timeout: Duration) -> Result<EquitySnapshot, RiskError>;
+    fn halt(&self, reason: &str) -> Result<(), RiskError>;
+}
+pub trait TradeInvariantPort: Send + Sync + 'static {
+    fn set_global_halt(&self, halted: bool, reason: &str) -> Result<(), RiskError>;
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct OnlineMoments {
+    pub count: u64,
+    pub mean_atomic: i128,
+    pub m2_atomic_squared: u128,
+}
+impl OnlineMoments {
+    fn push(&mut self, value: u128) {
+        let Ok(value) = i128::try_from(value) else { return; };
+        self.count = self.count.saturating_add(1);
+        let delta = value.saturating_sub(self.mean_atomic);
+        self.mean_atomic = self.mean_atomic.saturating_add(
+            delta / i128::from(self.count));
+        let delta2 = value.saturating_sub(self.mean_atomic);
+        self.m2_atomic_squared = self.m2_atomic_squared.saturating_add(
+            delta.saturating_mul(delta2).unsigned_abs());
+    }
+    pub fn variance_atomic_squared(&self) -> u128 {
+        if self.count < 2 { 0 } else { self.m2_atomic_squared / u128::from(self.count - 1) }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct StoredRiskState {
+    pub version: &'static str,
+    pub halted: bool,
+    pub halted_wall_ms: Option<u64>,
+    pub halt_drawdown_ppm: i64,
+    pub peak_equity_atomic: u128,
+    pub initial_capital_atomic: u128,
+    pub snapshot_count: u64,
+    pub saved_wall_ms: u64,
+}
+pub trait RiskStateStore: Send + Sync + 'static {
+    fn load(&self, timeout: Duration) -> Result<Option<StoredRiskState>, RiskError>;
+    fn save_atomic(&self, state: &StoredRiskState, timeout: Duration)
+        -> Result<(), RiskError>;
+}
+#[derive(Clone, Debug)]
+pub enum JournalEvent {
+    Initialized { restored_halt: bool, wall_ms: u64, mono_ms: u64 },
+    Evaluation { total_equity_atomic: u128, peak_equity_atomic: u128,
+        drawdown_ppm: i64, snapshots: u64, evaluation_ms: u64,
+        wall_ms: u64, mono_ms: u64 },
+    ExposureExceeded { domain_id: String, exposure_ppm: i64,
+        limit_ppm: i64, equity_atomic: u128, total_equity_atomic: u128,
+        wall_ms: u64, mono_ms: u64 },
+    GlobalHaltActivated { total_equity_atomic: u128, drawdown_ppm: i64,
+        limit_ppm: i64, peak_equity_atomic: u128, ports: Vec<String>,
+        wall_ms: u64, mono_ms: u64 },
+    HaltBroadcastFailed { port_id: String, detail: String,
+        wall_ms: u64, mono_ms: u64 },
+    GlobalHaltCleared { reason: String, wall_ms: u64, mono_ms: u64 },
+    Flushed { halted: bool, snapshot_count: u64, wall_ms: u64, mono_ms: u64 },
+}
+pub trait Journal: Send + Sync + 'static {
+    fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), RiskError>;
+}
+
+#[derive(Clone, Debug)]
+pub struct EvaluationReport {
+    pub total_equity_atomic: u128,
+    pub peak_equity_atomic: u128,
+    pub drawdown_ppm: i64,
+    pub halted: bool,
+    pub domain_exposure_ppm: BTreeMap<String, i64>,
+    pub exposure_violations: Vec<String>,
+    pub snapshot_failures: Vec<String>,
+    pub evaluation_ms: u64,
+}
+#[derive(Clone, Debug)]
+pub struct RiskStatus {
+    pub component: &'static str,
+    pub version: &'static str,
+    pub healthy: bool,
+    pub halted: bool,
+    pub shutting_down: bool,
+    pub evaluating: bool,
+    pub halted_wall_ms: Option<u64>,
+    pub halt_drawdown_ppm: i64,
+    pub total_equity_atomic: u128,
+    pub peak_equity_atomic: u128,
+    pub snapshot_count: u64,
+    pub registered_ports: usize,
+    pub equity_moments: OnlineMoments,
+    pub last_evaluation_wall_ms: Option<u64>,
+    pub uptime_ms: u64,
+    pub wall_ms: u64,
+}
+
+struct State {
+    ports: HashMap<String, Arc<dyn RiskPort>>,
+    domain_equity: HashMap<String, u128>,
+    halted: bool,
+    halted_wall_ms: Option<u64>,
+    halt_drawdown_ppm: i64,
+    snapshot_count: u64,
+    last_evaluation_wall_ms: Option<u64>,
+    last_total_equity_atomic: u128,
+    peak_equity_atomic: u128,
+    moments: OnlineMoments,
+    evaluating: bool,
+    shutting_down: bool,
+    flush_in_progress: bool,
+    flush_result: Option<Result<(), RiskError>>,
+}
+
+pub struct RiskConductor {
+    invariant: Arc<dyn TradeInvariantPort>,
+    store: Arc<dyn RiskStateStore>,
+    journal: Arc<dyn Journal>,
+    policy: RiskPolicy,
+    state: Mutex<State>,
+    state_cv: Condvar,
+    flush_cv: Condvar,
+    started: Instant,
+}
+impl RiskConductor {
+    pub fn new(invariant: Arc<dyn TradeInvariantPort>, store: Arc<dyn RiskStateStore>,
+        journal: Arc<dyn Journal>, policy: RiskPolicy) -> Result<Self, RiskError> {
+        let policy = policy.validate()?;
+        let restored = store.load(policy.persistence_timeout)?;
+        let halted = restored.as_ref().map(|value| value.halted).unwrap_or(false);
+        let conductor = Self { invariant, store, journal, policy: policy.clone(),
+            state: Mutex::new(State { ports: HashMap::new(), domain_equity: HashMap::new(),
+                halted, halted_wall_ms: restored.as_ref().and_then(|value| value.halted_wall_ms),
+                halt_drawdown_ppm: restored.as_ref().map(|value| value.halt_drawdown_ppm).unwrap_or(0),
+                snapshot_count: restored.as_ref().map(|value| value.snapshot_count).unwrap_or(0),
+                last_evaluation_wall_ms: None, last_total_equity_atomic: 0,
+                peak_equity_atomic: restored.as_ref().map(|value| value.peak_equity_atomic)
+                    .unwrap_or(policy.initial_capital_atomic),
+                moments: OnlineMoments::default(), evaluating: false,
+                shutting_down: false, flush_in_progress: false, flush_result: None }),
+            state_cv: Condvar::new(), flush_cv: Condvar::new(), started: Instant::now() };
+        conductor.invariant.set_global_halt(halted,
+            if halted { "restored_global_halt" } else { "initialized" })?;
+        conductor.journal.append(&JournalEvent::Initialized { restored_halt: halted,
+            wall_ms: unix_ms(), mono_ms: millis(conductor.started.elapsed()) },
+            conductor.policy.journal_timeout)?;
+        Ok(conductor)
+    }
+
+    pub fn register_port(&self, id: impl Into<String>, port: Arc<dyn RiskPort>)
+        -> Result<(), RiskError> {
+        let id = validated(&id.into(), self.policy.max_identifier_len)?;
+        let mut state = self.state.lock().map_err(poison)?;
+        if state.shutting_down {
+            return Err(RiskError::new(ErrorKind::ShuttingDown,
+                "risk conductor is shutting down", false));
+        }
+        if !state.ports.contains_key(&id) && state.ports.len() >= self.policy.maximum_ports {
+            return Err(RiskError::new(ErrorKind::Capacity,
+                "risk port capacity exceeded", false));
+        }
+        state.ports.insert(id, port);
+        Ok(())
+    }
+
+    pub fn deregister_port(&self, id: &str) {
+        if let Ok(mut state) = self.state.lock() {
+            state.ports.remove(id);
+            state.domain_equity.remove(id);
+        }
+    }
+
+    /// Scheduling belongs to the application runtime. Call this at the desired cadence.
+    pub fn evaluate_once(&self) -> Result<EvaluationReport, RiskError> {
+        {
+            let mut state = self.state.lock().map_err(poison)?;
+            if state.shutting_down {
+                return Err(RiskError::new(ErrorKind::ShuttingDown,
+                    "risk conductor is shut down", false));
+            }
+            if state.evaluating {
+                return Err(RiskError::new(ErrorKind::Capacity,
+                    "risk evaluation already running", true));
+            }
+            state.evaluating = true;
+        }
+        let _guard = EvaluationGuard { state: &self.state, cv: &self.state_cv };
+        let started = Instant::now();
+        let ports: Vec<_> = self.state.lock().map_err(poison)?
+            .ports.iter().map(|(id, port)| (id.clone(), port.clone())).collect();
+        let mut total = 0u128;
+        let mut domain_totals = BTreeMap::<String, u128>::new();
+        let mut failures = Vec::new();
+        let mut latest_by_port = HashMap::new();
+        for (id, port) in &ports {
+            match port.snapshot(self.policy.snapshot_timeout) {
+                Ok(snapshot) => {
+                    let domain = validated(&snapshot.domain_id, self.policy.max_identifier_len)
+                        .unwrap_or_else(|_| id.clone());
+                    let equity = snapshot.equity_atomic;
+                    total = total.checked_add(equity).ok_or_else(|| RiskError::new(
+                        ErrorKind::Snapshot, "aggregate equity overflow", false))?;
+                    let value = domain_totals.entry(domain).or_default();
+                    *value = value.checked_add(equity).ok_or_else(|| RiskError::new(
+                        ErrorKind::Snapshot, "domain equity overflow", false))?;
+                    latest_by_port.insert(id.clone(), equity);
+                }
+                Err(error) => {
+                    // Fail-safe: corrupt, timed-out, or missing snapshots contribute zero.
+                    failures.push(format!("{}: {}", id, error));
+                    latest_by_port.insert(id.clone(), 0);
+                }
+            }
+        }
+        let (peak, drawdown, snapshots, already_halted) = {
+            let mut state = self.state.lock().map_err(poison)?;
+            state.domain_equity = latest_by_port;
+            state.snapshot_count = state.snapshot_count.saturating_add(1);
+            state.last_evaluation_wall_ms = Some(unix_ms());
+            state.last_total_equity_atomic = total;
+            state.peak_equity_atomic = state.peak_equity_atomic.max(total);
+            state.moments.push(total);
+            let drawdown = drawdown_ppm(state.peak_equity_atomic, total);
+            (state.peak_equity_atomic, drawdown, state.snapshot_count, state.halted)
+        };
+        let mut exposures = BTreeMap::new();
+        let mut violations = Vec::new();
+        if total > 0 {
+            for (domain, equity) in domain_totals {
+                let ppm = ratio_ppm(equity, total);
+                exposures.insert(domain.clone(), ppm);
+                if ppm > self.policy.maximum_domain_exposure_ppm {
+                    violations.push(domain.clone());
+                    self.journal.append(&JournalEvent::ExposureExceeded {
+                        domain_id: domain, exposure_ppm: ppm,
+                        limit_ppm: self.policy.maximum_domain_exposure_ppm,
+                        equity_atomic: equity, total_equity_atomic: total,
+                        wall_ms: unix_ms(), mono_ms: millis(self.started.elapsed()) },
+                        self.policy.journal_timeout)?;
+                }
+            }
+        }
+        if !already_halted && snapshots >= self.policy.minimum_snapshots_before_halt
+            && drawdown >= self.policy.global_drawdown_limit_ppm {
+            self.activate_halt(total, peak, drawdown, &ports)?;
+        }
+        self.persist()?;
+        let report = EvaluationReport { total_equity_atomic: total,
+            peak_equity_atomic: peak, drawdown_ppm: drawdown,
+            halted: self.state.lock().map_err(poison)?.halted,
+            domain_exposure_ppm: exposures, exposure_violations: violations,
+            snapshot_failures: failures, evaluation_ms: millis(started.elapsed()) };
+        self.journal.append(&JournalEvent::Evaluation {
+            total_equity_atomic: total, peak_equity_atomic: peak,
+            drawdown_ppm: drawdown, snapshots,
+            evaluation_ms: report.evaluation_ms, wall_ms: unix_ms(),
+            mono_ms: millis(self.started.elapsed()) }, self.policy.journal_timeout)?;
+        Ok(report)
+    }
+
+    fn activate_halt(&self, total: u128, peak: u128, drawdown: i64,
+        ports: &[(String, Arc<dyn RiskPort>)]) -> Result<(), RiskError> {
+        {
+            let mut state = self.state.lock().map_err(poison)?;
+            if state.halted { return Ok(()); }
+            state.halted = true;
+            state.halted_wall_ms = Some(unix_ms());
+            state.halt_drawdown_ppm = drawdown;
+        }
+        let names = ports.iter().map(|(id, _)| id.clone()).collect();
+        // Journal first, before invariant activation or port broadcast.
+        self.journal.append(&JournalEvent::GlobalHaltActivated {
+            total_equity_atomic: total, drawdown_ppm: drawdown,
+            limit_ppm: self.policy.global_drawdown_limit_ppm,
+            peak_equity_atomic: peak, ports: names,
+            wall_ms: unix_ms(), mono_ms: millis(self.started.elapsed()) },
+            self.policy.journal_timeout)?;
+        self.invariant.set_global_halt(true, "global_drawdown_limit")?;
+        for (id, port) in ports {
+            if let Err(error) = port.halt("global_risk_conductor_halt") {
+                let _ = self.journal.append(&JournalEvent::HaltBroadcastFailed {
+                    port_id: id.clone(), detail: error.to_string(),
+                    wall_ms: unix_ms(), mono_ms: millis(self.started.elapsed()) },
+                    self.policy.journal_timeout);
+            }
+        }
+        self.persist()
+    }
+
+    pub fn assert_trade_allowed(&self) -> Result<(), RiskError> {
+        let state = self.state.lock().map_err(poison)?;
+        if state.halted {
+            Err(RiskError::new(ErrorKind::GlobalHalt,
+                format!("global halt active at {} PPM drawdown", state.halt_drawdown_ppm),
+                false))
+        } else { Ok(()) }
+    }
+
+    pub fn clear_halt(&self, reason: &str) -> Result<(), RiskError> {
+        let reason = validated(reason, self.policy.max_identifier_len)?;
+        let was_halted = {
+            let mut state = self.state.lock().map_err(poison)?;
+            let was = state.halted;
+            state.halted = false;
+            state.halt_drawdown_ppm = 0;
+            state.halted_wall_ms = None;
+            was
+        };
+        self.invariant.set_global_halt(false, &reason)?;
+        if was_halted {
+            self.journal.append(&JournalEvent::GlobalHaltCleared {
+                reason, wall_ms: unix_ms(), mono_ms: millis(self.started.elapsed()) },
+                self.policy.journal_timeout)?;
+        }
+        self.persist()
+    }
+
+    pub fn status(&self) -> RiskStatus {
+        let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
+        RiskStatus { component: "RiskConductor", version: VERSION,
+            healthy: !state.halted && !state.shutting_down,
+            halted: state.halted, shutting_down: state.shutting_down,
+            evaluating: state.evaluating, halted_wall_ms: state.halted_wall_ms,
+            halt_drawdown_ppm: state.halt_drawdown_ppm,
+            total_equity_atomic: state.last_total_equity_atomic,
+            peak_equity_atomic: state.peak_equity_atomic,
+            snapshot_count: state.snapshot_count,
+            registered_ports: state.ports.len(),
+            equity_moments: state.moments.clone(),
+            last_evaluation_wall_ms: state.last_evaluation_wall_ms,
+            uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
+    }
+
+    pub fn flush(&self) -> Result<(), RiskError> {
+        let mut state = self.state.lock().map_err(poison)?;
+        if let Some(result) = &state.flush_result { return result.clone(); }
+        while state.flush_in_progress {
+            state = self.flush_cv.wait(state).map_err(poison)?;
+            if let Some(result) = &state.flush_result { return result.clone(); }
+        }
+        state.shutting_down = true;
+        state.flush_in_progress = true;
+        while state.evaluating { state = self.state_cv.wait(state).map_err(poison)?; }
+        let halted = state.halted;
+        let snapshots = state.snapshot_count;
+        drop(state);
+        let result = self.persist().and_then(|_| self.journal.append(
+            &JournalEvent::Flushed { halted, snapshot_count: snapshots,
+                wall_ms: unix_ms(), mono_ms: millis(self.started.elapsed()) },
+            self.policy.journal_timeout));
+        let mut state = self.state.lock().map_err(poison)?;
+        state.flush_in_progress = false;
+        state.flush_result = Some(result.clone());
+        self.flush_cv.notify_all();
+        result
+    }
+
+    fn persist(&self) -> Result<(), RiskError> {
+        let snapshot = {
+            let state = self.state.lock().map_err(poison)?;
+            StoredRiskState { version: VERSION, halted: state.halted,
+                halted_wall_ms: state.halted_wall_ms,
+                halt_drawdown_ppm: state.halt_drawdown_ppm,
+                peak_equity_atomic: state.peak_equity_atomic,
+                initial_capital_atomic: self.policy.initial_capital_atomic,
+                snapshot_count: state.snapshot_count, saved_wall_ms: unix_ms() }
+        };
+        self.store.save_atomic(&snapshot, self.policy.persistence_timeout)
+    }
+}
+
+struct EvaluationGuard<'a> { state: &'a Mutex<State>, cv: &'a Condvar }
+impl Drop for EvaluationGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.evaluating = false;
+            self.cv.notify_all();
+        }
+    }
+}
+fn ratio_ppm(value: u128, total: u128) -> i64 {
+    if total == 0 { return 0; }
+    i64::try_from(value.saturating_mul(PPM_SCALE as u128) / total).unwrap_or(i64::MAX)
+}
+fn drawdown_ppm(peak: u128, current: u128) -> i64 {
+    if peak == 0 || current >= peak { 0 } else { ratio_ppm(peak - current, peak) }
+}
+fn validated(value: &str, max: usize) -> Result<String, RiskError> {
+    let value = value.trim();
+    if value.is_empty() || value.len() > max || value.bytes().any(|byte| byte.is_ascii_control()) {
+        Err(RiskError::invalid("identifier is empty, oversized, or contains controls"))
+    } else { Ok(value.to_owned()) }
+}
+fn bounded(mut value: String, max: usize) -> String {
+    if value.len() <= max { return value; }
+    let mut end = max;
+    while !value.is_char_boundary(end) { end = end.saturating_sub(1); }
+    value.truncate(end);
+    value
+}
+fn poison<T>(_error: std::sync::PoisonError<T>) -> RiskError {
+    RiskError::new(ErrorKind::Poisoned, "risk-conductor lock poisoned", false)
+}
+fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
+fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }

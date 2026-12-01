@@ -1,0 +1,304 @@
+//! Runtime-neutral global halt coordinator.
+//!
+//! Once triggered, the coordinator atomically blocks new work, journals the halt
+//! before cleanup, runs every registered cleanup handler, records failures, and
+//! returns a typed report. The application runtime owns process termination.
+
+use std::collections::{HashSet, VecDeque};
+use std::error::Error;
+use std::fmt;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const VERSION: &str = "2.0-rust";
+
+#[derive(Clone, Debug)]
+pub struct HaltPolicy {
+    pub cleanup_timeout: Duration,
+    pub journal_timeout: Duration,
+    pub maximum_handlers: usize,
+    pub history_capacity: usize,
+    pub max_identifier_len: usize,
+}
+impl Default for HaltPolicy {
+    fn default() -> Self {
+        Self { cleanup_timeout: Duration::from_secs(10),
+            journal_timeout: Duration::from_secs(2), maximum_handlers: 128,
+            history_capacity: 256, max_identifier_len: 256 }
+    }
+}
+impl HaltPolicy {
+    fn validate(mut self) -> Result<Self, HaltError> {
+        if self.cleanup_timeout.is_zero() || self.journal_timeout.is_zero()
+            || self.maximum_handlers == 0 {
+            return Err(HaltError::invalid("invalid global-halt policy"));
+        }
+        self.maximum_handlers = self.maximum_handlers.clamp(1, 10_000);
+        self.history_capacity = self.history_capacity.clamp(1, 100_000);
+        self.max_identifier_len = self.max_identifier_len.clamp(8, 4_096);
+        Ok(self)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ErrorKind {
+    InvalidInput, Capacity, Persistence, Cleanup, ShuttingDown, Poisoned,
+}
+#[derive(Clone, Debug)]
+pub struct HaltError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+impl HaltError {
+    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+        Self { kind, message: bounded(message.into(), 512), retryable }
+    }
+    fn invalid(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::InvalidInput, message, false)
+    }
+}
+impl fmt::Display for HaltError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}: {}", self.kind, self.message)
+    }
+}
+impl Error for HaltError {}
+
+#[derive(Clone, Debug)]
+pub struct HaltRequest {
+    pub reason: String,
+    pub cumulative_pnl_atomic: i128,
+    pub context: Vec<(String, String)>,
+}
+#[derive(Clone, Debug)]
+pub struct CleanupResult {
+    pub name: String,
+    pub succeeded: bool,
+    pub detail: String,
+    pub elapsed_ms: u64,
+}
+#[derive(Clone, Debug)]
+pub struct HaltReport {
+    pub reason: String,
+    pub first_trigger: bool,
+    pub cleanup_total: usize,
+    pub cleanup_failures: usize,
+    pub cleanup_results: Vec<CleanupResult>,
+    pub halted_wall_ms: u64,
+    pub elapsed_ms: u64,
+}
+
+pub trait CleanupHandler: Send + Sync + 'static {
+    fn name(&self) -> &'static str;
+    fn cleanup(&self, timeout: Duration) -> Result<(), HaltError>;
+}
+#[derive(Clone, Debug)]
+pub enum JournalEvent {
+    HaltTriggered { reason: String, cumulative_pnl_atomic: i128,
+        context: Vec<(String, String)>, wall_ms: u64, mono_ms: u64 },
+    CleanupCompleted { result: CleanupResult, wall_ms: u64, mono_ms: u64 },
+    HaltCompleted { report: HaltReport, wall_ms: u64, mono_ms: u64 },
+    Flushed { halted: bool, wall_ms: u64, mono_ms: u64 },
+}
+pub trait Journal: Send + Sync + 'static {
+    fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), HaltError>;
+    fn flush(&self, timeout: Duration) -> Result<(), HaltError>;
+}
+
+#[derive(Clone, Debug)]
+pub struct HaltStatus {
+    pub component: &'static str,
+    pub version: &'static str,
+    pub ready: bool,
+    pub halted: bool,
+    pub halt_reason: Option<String>,
+    pub halted_wall_ms: Option<u64>,
+    pub cleanup_handlers: usize,
+    pub cleanup_running: bool,
+    pub cleanup_failures: usize,
+    pub uptime_ms: u64,
+    pub wall_ms: u64,
+}
+
+struct State {
+    handlers: Vec<Arc<dyn CleanupHandler>>,
+    names: HashSet<String>,
+    halted: bool,
+    halt_reason: Option<String>,
+    halted_wall_ms: Option<u64>,
+    cleanup_running: bool,
+    cleanup_failures: usize,
+    history: VecDeque<CleanupResult>,
+    report: Option<HaltReport>,
+    shutting_down: bool,
+    flush_in_progress: bool,
+    flush_result: Option<Result<(), HaltError>>,
+}
+
+pub struct SystemHalt {
+    journal: Arc<dyn Journal>,
+    policy: HaltPolicy,
+    state: Mutex<State>,
+    state_cv: Condvar,
+    flush_cv: Condvar,
+    started: Instant,
+}
+impl SystemHalt {
+    pub fn new(journal: Arc<dyn Journal>, policy: HaltPolicy)
+        -> Result<Self, HaltError> {
+        let policy = policy.validate()?;
+        Ok(Self { journal, policy: policy.clone(), state: Mutex::new(State {
+            handlers: Vec::with_capacity(policy.maximum_handlers),
+            names: HashSet::with_capacity(policy.maximum_handlers), halted: false,
+            halt_reason: None, halted_wall_ms: None, cleanup_running: false,
+            cleanup_failures: 0,
+            history: VecDeque::with_capacity(policy.history_capacity),
+            report: None, shutting_down: false, flush_in_progress: false,
+            flush_result: None }), state_cv: Condvar::new(),
+            flush_cv: Condvar::new(), started: Instant::now() })
+    }
+
+    pub fn register_cleanup(&self, handler: Arc<dyn CleanupHandler>)
+        -> Result<(), HaltError> {
+        let name = validated(handler.name(), self.policy.max_identifier_len)?;
+        let mut state = self.state.lock().map_err(poison)?;
+        if state.halted || state.shutting_down {
+            return Err(HaltError::new(ErrorKind::ShuttingDown,
+                "cannot register cleanup after halt", false));
+        }
+        if state.handlers.len() >= self.policy.maximum_handlers {
+            return Err(HaltError::new(ErrorKind::Capacity,
+                "cleanup handler capacity exceeded", false));
+        }
+        if !state.names.insert(name) {
+            return Err(HaltError::invalid("duplicate cleanup handler name"));
+        }
+        state.handlers.push(handler);
+        Ok(())
+    }
+
+    pub fn trigger(&self, request: HaltRequest) -> Result<HaltReport, HaltError> {
+        let reason = validated(&request.reason, self.policy.max_identifier_len)?;
+        let (handlers, halted_wall_ms) = {
+            let mut state = self.state.lock().map_err(poison)?;
+            if state.halted {
+                while state.cleanup_running {
+                    state = self.state_cv.wait(state).map_err(poison)?;
+                }
+                return state.report.clone().ok_or_else(|| HaltError::new(
+                    ErrorKind::Cleanup, "halt completed without report", false));
+            }
+            state.halted = true;
+            state.shutting_down = true;
+            state.cleanup_running = true;
+            state.halt_reason = Some(reason.clone());
+            let wall = unix_ms();
+            state.halted_wall_ms = Some(wall);
+            (state.handlers.clone(), wall)
+        };
+        let started = Instant::now();
+        self.journal.append(&JournalEvent::HaltTriggered {
+            reason: reason.clone(), cumulative_pnl_atomic: request.cumulative_pnl_atomic,
+            context: request.context, wall_ms: halted_wall_ms,
+            mono_ms: millis(self.started.elapsed()) }, self.policy.journal_timeout)?;
+
+        let mut joins = Vec::with_capacity(handlers.len());
+        for handler in handlers {
+            let timeout = self.policy.cleanup_timeout;
+            joins.push(thread::spawn(move || {
+                let name = handler.name().to_owned();
+                let started = Instant::now();
+                let outcome = handler.cleanup(timeout);
+                CleanupResult { name, succeeded: outcome.is_ok(),
+                    detail: outcome.err().map(|error| error.to_string()).unwrap_or_default(),
+                    elapsed_ms: millis(started.elapsed()) }
+            }));
+        }
+        let mut results = Vec::with_capacity(joins.len());
+        for join in joins {
+            results.push(join.join().unwrap_or_else(|_| CleanupResult {
+                name: "unknown".into(), succeeded: false,
+                detail: "cleanup handler panicked".into(), elapsed_ms: 0 }));
+        }
+        for result in &results {
+            let _ = self.journal.append(&JournalEvent::CleanupCompleted {
+                result: result.clone(), wall_ms: unix_ms(),
+                mono_ms: millis(self.started.elapsed()) }, self.policy.journal_timeout);
+        }
+        let failures = results.iter().filter(|result| !result.succeeded).count();
+        let report = HaltReport { reason, first_trigger: true,
+            cleanup_total: results.len(), cleanup_failures: failures,
+            cleanup_results: results.clone(), halted_wall_ms,
+            elapsed_ms: millis(started.elapsed()) };
+        self.journal.append(&JournalEvent::HaltCompleted { report: report.clone(),
+            wall_ms: unix_ms(), mono_ms: millis(self.started.elapsed()) },
+            self.policy.journal_timeout)?;
+        self.journal.flush(self.policy.journal_timeout)?;
+        let mut state = self.state.lock().map_err(poison)?;
+        state.cleanup_running = false;
+        state.cleanup_failures = failures;
+        for result in results {
+            if state.history.len() == self.policy.history_capacity { state.history.pop_front(); }
+            state.history.push_back(result);
+        }
+        state.report = Some(report.clone());
+        self.state_cv.notify_all();
+        Ok(report)
+    }
+
+    pub fn is_halted(&self) -> bool {
+        self.state.lock().map(|state| state.halted).unwrap_or(true)
+    }
+    pub fn halt_reason(&self) -> Option<String> {
+        self.state.lock().ok().and_then(|state| state.halt_reason.clone())
+    }
+    pub fn status(&self) -> HaltStatus {
+        let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
+        HaltStatus { component: "SystemHalt", version: VERSION,
+            ready: !state.shutting_down, halted: state.halted,
+            halt_reason: state.halt_reason.clone(), halted_wall_ms: state.halted_wall_ms,
+            cleanup_handlers: state.handlers.len(), cleanup_running: state.cleanup_running,
+            cleanup_failures: state.cleanup_failures,
+            uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
+    }
+
+    pub fn flush(&self) -> Result<(), HaltError> {
+        let mut state = self.state.lock().map_err(poison)?;
+        if let Some(result) = &state.flush_result { return result.clone(); }
+        while state.flush_in_progress {
+            state = self.flush_cv.wait(state).map_err(poison)?;
+            if let Some(result) = &state.flush_result { return result.clone(); }
+        }
+        state.shutting_down = true;
+        state.flush_in_progress = true;
+        while state.cleanup_running { state = self.state_cv.wait(state).map_err(poison)?; }
+        let halted = state.halted;
+        drop(state);
+        let result = self.journal.append(&JournalEvent::Flushed { halted,
+            wall_ms: unix_ms(), mono_ms: millis(self.started.elapsed()) },
+            self.policy.journal_timeout)
+            .and_then(|_| self.journal.flush(self.policy.journal_timeout));
+        let mut state = self.state.lock().map_err(poison)?;
+        state.flush_in_progress = false;
+        state.flush_result = Some(result.clone());
+        self.flush_cv.notify_all();
+        result
+    }
+}
+
+fn validated(value: &str, max: usize) -> Result<String, HaltError> {
+    let value = value.trim();
+    if value.is_empty() || value.len() > max || value.bytes().any(|byte| byte.is_ascii_control()) {
+        Err(HaltError::invalid("identifier is empty, oversized, or contains controls"))
+    } else { Ok(value.to_owned()) }
+}
+fn bounded(mut value: String, max: usize) -> String {
+    if value.len() <= max { return value; }
+    let mut end = max;
+    while !value.is_char_boundary(end) { end = end.saturating_sub(1); }
+    value.truncate(end);
+    value
+}
+fn poison<T>(_error: std::sync::PoisonError<T>) -> HaltError {
+    HaltError::new(ErrorKind::Poisoned, "global-halt lock poisoned", false)
+}
+fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
+fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }

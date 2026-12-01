@@ -1,0 +1,163 @@
+//! Chain-agnostic dynamic reserve-buffer calculator.
+//!
+//! Converts a fixed quote-currency target to native atomic units using an injected
+//! price source, with per-asset request coalescing, fresh/stale caching, and fallback.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const VERSION: &str = "2.1-rust";
+pub const PPM_SCALE: u128 = 1_000_000;
+
+#[derive(Clone, Debug)]
+pub struct BufferPolicy {
+    pub cache_ttl: Duration,
+    pub stale_ttl: Duration,
+    pub fetch_timeout: Duration,
+    pub journal_timeout: Duration,
+    pub maximum_assets: usize,
+}
+impl Default for BufferPolicy {
+    fn default() -> Self {
+        Self { cache_ttl: Duration::from_secs(60), stale_ttl: Duration::from_secs(300),
+            fetch_timeout: Duration::from_secs(8), journal_timeout: Duration::from_secs(2),
+            maximum_assets: 4_096 }
+    }
+}
+#[derive(Clone, Debug)]
+pub struct AssetConfig {
+    pub price_asset_id: String,
+    pub target_quote_atomic: u128,
+    pub native_scale: u128,
+    pub quote_scale: u128,
+    pub floor_native_atomic: u128,
+    pub ceiling_native_atomic: u128,
+    pub fallback_price_quote_atomic: u128,
+}
+#[derive(Clone, Debug)]
+pub struct BufferResult {
+    pub symbol: String,
+    pub buffer_native_atomic: u128,
+    pub buffer_quote_atomic: u128,
+    pub price_quote_atomic: u128,
+    pub cached: bool,
+    pub stale: bool,
+    pub fallback: bool,
+}
+#[derive(Clone, Debug)]pub struct BufferError(pub String);
+pub trait PriceSource: Send + Sync + 'static {
+    fn price_quote_atomic(&self, asset_id: &str, quote_scale: u128,
+        timeout: Duration) -> Result<u128, BufferError>;
+}
+pub trait Journal: Send + Sync + 'static {
+    fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), BufferError>;
+}
+#[derive(Clone, Debug)]pub enum JournalEvent {
+    AssetRegistered { symbol: String, asset_id: String, wall_ms: u64, mono_ms: u64 },
+    Flushed { stats: BufferStats, wall_ms: u64, mono_ms: u64 },
+}
+#[derive(Clone, Debug, Default)]pub struct BufferStats {
+    pub registered_assets: usize, pub cache_size: usize, pub fetch_hits: u64,
+    pub fetch_misses: u64, pub fetch_errors: u64, pub stale_uses: u64,
+    pub fallbacks_used: u64, pub uptime_ms: u64,
+}
+#[derive(Clone, Debug)]pub struct BufferStatus {
+    pub component: &'static str, pub version: &'static str, pub healthy: bool,
+    pub shutting_down: bool, pub stats: BufferStats, pub wall_ms: u64,
+}
+#[derive(Clone)]struct CacheEntry { price: u128, inserted: Instant }
+struct Flight { done: bool, result: Option<Result<(u128,bool,bool),BufferError>> }
+struct State {
+    assets: HashMap<String,AssetConfig>, cache: HashMap<String,CacheEntry>,
+    flights: HashMap<String,Arc<(Mutex<Flight>,Condvar)>>, stats: BufferStats,
+    shutting_down: bool, flush: Option<Result<(),BufferError>>,
+}
+pub struct DynamicBufferCalculator {
+    source: Arc<dyn PriceSource>, journal: Arc<dyn Journal>, policy: BufferPolicy,
+    state: Mutex<State>, started: Instant,
+}
+impl DynamicBufferCalculator {
+    pub fn new(source: Arc<dyn PriceSource>, journal: Arc<dyn Journal>,
+        policy: BufferPolicy) -> Result<Self,BufferError> {
+        if policy.cache_ttl.is_zero() || policy.stale_ttl < policy.cache_ttl
+            || policy.fetch_timeout.is_zero() || policy.maximum_assets == 0 {
+            return Err(BufferError("invalid buffer policy".into()));
+        }
+        Ok(Self { source, journal, policy, state: Mutex::new(State {
+            assets: HashMap::new(), cache: HashMap::new(), flights: HashMap::new(),
+            stats: BufferStats::default(), shutting_down: false, flush: None }),
+            started: Instant::now() })
+    }
+    pub fn register_asset(&self, symbol: &str, config: AssetConfig) -> Result<(),BufferError> {
+        let symbol = symbol.trim().to_ascii_uppercase();
+        if symbol.is_empty() || config.price_asset_id.trim().is_empty()
+            || config.target_quote_atomic == 0 || config.native_scale == 0
+            || config.quote_scale == 0 || config.fallback_price_quote_atomic == 0
+            || config.floor_native_atomic > config.ceiling_native_atomic {
+            return Err(BufferError("invalid asset configuration".into()));
+        }
+        let mut state = self.state.lock().map_err(|_|BufferError("lock poisoned".into()))?;
+        if !state.assets.contains_key(&symbol) && state.assets.len() >= self.policy.maximum_assets {
+            return Err(BufferError("asset capacity exceeded".into()));
+        }
+        let asset_id = config.price_asset_id.clone();
+        state.assets.insert(symbol.clone(),config);
+        state.stats.registered_assets = state.assets.len();
+        drop(state);
+        let _ = self.journal.append(&JournalEvent::AssetRegistered { symbol,
+            asset_id, wall_ms: wall(), mono_ms: ms(self.started.elapsed()) },
+            self.policy.journal_timeout);
+        Ok(())
+    }
+    pub fn calculate(&self, symbol: &str) -> Result<BufferResult,BufferError> {
+        let symbol = symbol.trim().to_ascii_uppercase();
+        let cfg = self.state.lock().map_err(|_|BufferError("lock poisoned".into()))?
+            .assets.get(&symbol).cloned().ok_or_else(||BufferError(format!("unknown asset: {symbol}")))?;
+        let (price,cached,stale,fallback) = self.get_price(&cfg)?;
+        let numerator = cfg.target_quote_atomic.checked_mul(cfg.native_scale)
+            .ok_or_else(||BufferError("buffer calculation overflow".into()))?;
+        let mut native = numerator / price;
+        native = native.clamp(cfg.floor_native_atomic,cfg.ceiling_native_atomic);
+        let quote = native.checked_mul(price).map(|v|v/cfg.native_scale)
+            .ok_or_else(||BufferError("quote calculation overflow".into()))?;
+        Ok(BufferResult { symbol, buffer_native_atomic: native,
+            buffer_quote_atomic: quote, price_quote_atomic: price,
+            cached, stale, fallback })
+    }
+    pub fn to_quote(&self, symbol: &str, native_atomic: u128) -> Result<u128,BufferError> {
+        let symbol = symbol.trim().to_ascii_uppercase();
+        let cfg = self.state.lock().unwrap().assets.get(&symbol).cloned()
+            .ok_or_else(||BufferError(format!("unknown asset: {symbol}")))?;
+        let (price,_,_,_) = self.get_price(&cfg)?;
+        native_atomic.checked_mul(price).map(|v|v/cfg.native_scale)
+            .ok_or_else(||BufferError("conversion overflow".into()))
+    }
+    pub fn all_prices(&self) -> HashMap<String,u128> {
+        let assets = self.state.lock().unwrap().assets.clone();
+        assets.into_iter().filter_map(|(symbol,cfg)|self.get_price(&cfg).ok()
+            .map(|(price,_,_,_)|(symbol,price))).collect()
+    }
+    fn get_price(&self,cfg:&AssetConfig)->Result<(u128,bool,bool,bool),BufferError>{
+        let (slot,owner,stale_value)={let mut s=self.state.lock().unwrap();
+            if s.shutting_down{return Err(BufferError("calculator shut down".into()))}
+            if let Some(c)=s.cache.get(&cfg.price_asset_id).cloned(){
+                let age=c.inserted.elapsed();if age<self.policy.cache_ttl{s.stats.fetch_hits+=1;return Ok((c.price,true,false,false))}
+            }
+            let stale=s.cache.get(&cfg.price_asset_id).cloned();
+            if let Some(v)=s.flights.get(&cfg.price_asset_id){(v.clone(),false,stale)}else{
+                let v=Arc::new((Mutex::new(Flight{done:false,result:None}),Condvar::new()));
+                s.flights.insert(cfg.price_asset_id.clone(),v.clone());s.stats.fetch_misses+=1;(v,true,stale)}};
+        if !owner{let(m,c)=&*slot;let mut f=m.lock().unwrap();while !f.done{f=c.wait(f).unwrap();}return f.result.clone().unwrap().map(|(p,s,b)|(p,true,s,b));}
+        let fetched=self.source.price_quote_atomic(&cfg.price_asset_id,cfg.quote_scale,self.policy.fetch_timeout);
+        let result=match fetched{Ok(price)if price>0=>{self.state.lock().unwrap().cache.insert(cfg.price_asset_id.clone(),CacheEntry{price,inserted:Instant::now()});Ok((price,false,false))},_
+        =>{let mut s=self.state.lock().unwrap();s.stats.fetch_errors+=1;if let Some(c)=stale_value{if c.inserted.elapsed()<=self.policy.stale_ttl{s.stats.stale_uses+=1;Ok((c.price,true,false))}else{s.stats.fallbacks_used+=1;Ok((cfg.fallback_price_quote_atomic,false,true))}}else{s.stats.fallbacks_used+=1;Ok((cfg.fallback_price_quote_atomic,false,true))}}};
+        {let(m,c)=&*slot;let mut f=m.lock().unwrap();f.done=true;f.result=Some(result.clone());c.notify_all();}
+        self.state.lock().unwrap().flights.remove(&cfg.price_asset_id);
+        result.map(|(price,stale,fallback)|(price,false,stale,fallback))
+    }
+    pub fn stats(&self)->BufferStats{let mut s=self.state.lock().unwrap();s.stats.cache_size=s.cache.len();s.stats.uptime_ms=ms(self.started.elapsed());s.stats.clone()}
+    pub fn status(&self)->BufferStatus{let s=self.state.lock().unwrap();BufferStatus{component:"DynamicBufferCalculator",version:VERSION,healthy:!s.shutting_down,shutting_down:s.shutting_down,stats:self.stats(),wall_ms:wall()}}
+    pub fn flush(&self)->Result<(),BufferError>{let mut s=self.state.lock().unwrap();if let Some(r)=&s.flush{return r.clone()}s.shutting_down=true;let stats=s.stats.clone();drop(s);let r=self.journal.append(&JournalEvent::Flushed{stats,wall_ms:wall(),mono_ms:ms(self.started.elapsed())},self.policy.journal_timeout);self.state.lock().unwrap().flush=Some(r.clone());r}
+}
+fn ms(d:Duration)->u64{d.as_millis().try_into().unwrap_or(u64::MAX)}fn wall()->u64{SystemTime::now().duration_since(UNIX_EPOCH).map(ms).unwrap_or(0)}
