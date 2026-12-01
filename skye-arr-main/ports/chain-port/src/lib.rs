@@ -85,6 +85,23 @@ pub struct Confirmation {
     pub height: Option<u64>,
 }
 
+/// Parameters required to prepare an unsigned transaction.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PrepareRequest {
+    /// Operation identifier for idempotency and journaling.
+    pub operation_id: OperationId,
+    /// Target chain.
+    pub chain: ChainId,
+    /// Source address.
+    pub from: ChainAddress,
+    /// Destination address.
+    pub to: ChainAddress,
+    /// Asset to transfer.
+    pub asset: AssetId,
+    /// Native amount to transfer.
+    pub amount: NativeAmount,
+}
+
 /// Fee quote in native smallest units.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct FeeQuote {
@@ -141,7 +158,12 @@ impl ClassifiedError for ChainError {
 
 /// Staged blockchain execution port.
 pub trait ChainExecution: Send + Sync + 'static {
-    /// Prepares an unsigned transaction for `chain` and `operation_id`.
+    /// Prepares an unsigned transaction for `chain` and `operation_id`.    fn prepare(
+        &self,
+        request: PrepareRequest,
+        deadline: Deadline,
+        cancellation: &Cancellation,
+    ) -> BoxFuture<'_, Result<UnsignedTransaction, ChainError>>;
     fn prepare<'a>(
         &'a self,
         operation_id: OperationId,

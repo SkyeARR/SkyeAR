@@ -4,6 +4,7 @@ use core_error::{ClassifiedError, FailureClass};
 use core_journal::JournalError;
 use core_lifecycle::LifecycleError;
 use core_policy::PolicyError;
+use core_store::{SnapshotError, StoreError};
 use core_store::StoreError;
 use thiserror::Error;
 
@@ -28,6 +29,12 @@ pub enum RegimeError {
     /// Operation exceeded its deadline.
     #[error("regime operation timed out")]
     Timeout,
+}
+
+impl From<SnapshotError> for RegimeError {
+    fn from(error: SnapshotError) -> Self {
+        Self::Persistence(StoreError::Validation(error))
+    }
 }
 
 impl ClassifiedError for RegimeError {

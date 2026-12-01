@@ -146,7 +146,7 @@ pub trait Migration: Send + Sync {
     /// Target schema identifier.
     fn schema(&self) -> &'static str;
     /// Source version.
-    fn from_version(&self) -> u32;
+    fn source_version(&self) -> u32;
     /// Destination version.
     fn to_version(&self) -> u32;
     /// Transforms a JSON snapshot payload from `from_version` to `to_version`.
@@ -167,7 +167,7 @@ impl MigrationRegistry {
 
     /// Registers a migration step.
     pub fn register(&mut self, migration: Box<dyn Migration>) {
-        let key = (migration.schema(), migration.from_version());
+        let key = (migration.schema(), migration.source_version());
         self.steps.insert(key, migration);
     }
 
@@ -213,7 +213,7 @@ mod tests {
             "regime"
         }
 
-        fn from_version(&self) -> u32 {
+        fn source_version(&self) -> u32 {
             1
         }
 

@@ -5,6 +5,7 @@ use crate::config::RegimeConfig;
 use crate::error::RegimeError;
 use crate::event::RegimeEvent;
 use crate::policy::RegimeRules;
+use crate::projection::{RegimeContext, RegimeState, RegimeTransition};
 use crate::projection::{RegimeContext, RegimeKind, RegimeState, RegimeTransition};
 use crate::snapshot::RegimeSnapshot;
 use crate::status::build_status;
@@ -202,6 +203,10 @@ where
         })
     }
 
+    fn shutdown(
+        &self,
+        request: ShutdownRequest,
+    ) -> BoxFuture<'_, Result<ShutdownReport, LifecycleError>> {
     fn shutdown<'a>(
         &'a self,
         request: ShutdownRequest,
@@ -218,6 +223,7 @@ where
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::projection::RegimeKind;
     use core_fixed::Ppm;
     use core_journal::{BatchReceipt, JournalError, JournalQuery, JournalReceipt};
     use core_policy::{PolicyVersion, RegimePolicy};

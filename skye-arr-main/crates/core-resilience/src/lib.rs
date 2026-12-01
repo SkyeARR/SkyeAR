@@ -1,6 +1,37 @@
-    /// Underlying monotonic instant.
+//! Resilience primitives for deadlines, cancellation, and command contexts.
+
+#![forbid(unsafe_code)]
+
+use core_time::{Clock, MonotonicInstant};
+use core_types::{CorrelationId, OperationId};
+use std::time::Duration;
+
+pub use core_time::Cancellation;
+
+/// Monotonic deadline for a bounded command or port operation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Deadline {
+    instant: MonotonicInstant,
+}
+
+impl Deadline {
+    /// Creates a deadline at an exact monotonic instant.
+    pub const fn at(instant: MonotonicInstant) -> Self {
+        Self { instant }
+    }
+
+    /// Creates a deadline relative to a clock's current monotonic time.
+    pub fn after(clock: &dyn Clock, duration: Duration) -> Self {
+        let now = clock.now().mono;
+        let instant = now
+            .checked_add(duration)
+            .unwrap_or(MonotonicInstant::from_nanos(u128::MAX));
+        Self { instant }
+    }
+
+    /// Returns the underlying monotonic instant.
     pub const fn as_instant(self) -> MonotonicInstant {
-        self.0
+        self.instant
     }
 
     /// Returns `true` if `now` is at or past the deadline.
@@ -18,9 +49,9 @@
 #[derive(Clone, Debug)]
 pub struct CommandContext {
     /// Unique operation identifier for tracing, journaling, and idempotency.
-    pub operation_id: core_types::OperationId,
+    pub operation_id: OperationId,
     /// Optional correlation identifier linking related operations.
-    pub correlation_id: Option<core_types::CorrelationId>,
+    pub correlation_id: Option<CorrelationId>,
     /// Monotonic deadline bounding the command.
     pub deadline: Deadline,
     /// Cooperative cancellation handle.
