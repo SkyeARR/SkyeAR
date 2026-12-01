@@ -74,6 +74,7 @@ impl Default for RegimeState {
 
 impl RegimeState {
     pub(crate) fn context(&self) -> RegimeContext {
+    pub fn context(&self) -> RegimeContext {
         RegimeContext {
             current: self.current,
             pending: self.pending,

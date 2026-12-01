@@ -146,10 +146,10 @@ impl<T: Eq + Hash + Clone> BoundedSet<T> {
         if self.set.contains(&value) {
             return false;
         }
-        if self.set.len() == self.capacity {
-            if let Some(oldest) = self.order.pop_front() {
-                self.set.remove(&oldest);
-            }
+        if self.set.len() == self.capacity
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.set.remove(&oldest);
         }
         self.order.push_back(value.clone());
         self.set.insert(value)

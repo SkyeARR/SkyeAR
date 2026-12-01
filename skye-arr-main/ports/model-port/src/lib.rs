@@ -141,10 +141,10 @@ pub trait ModelProvider: Send + Sync + 'static {
     fn capabilities(&self) -> ProviderCapabilities;
 
     /// Executes an inference request within `deadline` and `cancellation`.
-    fn infer(
-        &self,
+    fn infer<'a>(
+        &'a self,
         request: InferenceRequest,
         deadline: Deadline,
         cancellation: Cancellation,
-    ) -> BoxFuture<'_, Result<InferenceResponse, ModelError>>;
+    ) -> BoxFuture<'a, Result<InferenceResponse, ModelError>>;
 }

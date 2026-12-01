@@ -6,6 +6,7 @@ use crate::error::RegimeError;
 use crate::event::RegimeEvent;
 use crate::policy::RegimeRules;
 use crate::projection::{RegimeContext, RegimeState, RegimeTransition};
+use crate::projection::{RegimeContext, RegimeKind, RegimeState, RegimeTransition};
 use crate::snapshot::RegimeSnapshot;
 use crate::status::build_status;
 use core_journal::{EventEnvelope, Journal, SchemaId};
@@ -206,6 +207,10 @@ where
         &self,
         request: ShutdownRequest,
     ) -> BoxFuture<'_, Result<ShutdownReport, LifecycleError>> {
+    fn shutdown<'a>(
+        &'a self,
+        request: ShutdownRequest,
+    ) -> BoxFuture<'a, Result<ShutdownReport, LifecycleError>> {
         Box::pin(async move {
             self.lifecycle
                 .shutdown_with(request, || async { Ok(()) })

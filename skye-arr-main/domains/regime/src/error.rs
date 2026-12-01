@@ -5,6 +5,7 @@ use core_journal::JournalError;
 use core_lifecycle::LifecycleError;
 use core_policy::PolicyError;
 use core_store::{SnapshotError, StoreError};
+use core_store::StoreError;
 use thiserror::Error;
 
 /// Errors returned by [`crate::RegimeService`] operations.

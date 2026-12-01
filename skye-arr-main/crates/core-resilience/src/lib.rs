@@ -36,12 +36,12 @@ impl Deadline {
 
     /// Returns `true` if `now` is at or past the deadline.
     pub fn is_expired(self, now: MonotonicInstant) -> bool {
-        now >= self.instant
+        now >= self.0
     }
 
     /// Returns the remaining duration until the deadline, or zero if expired.
     pub fn remaining(self, now: MonotonicInstant) -> Duration {
-        self.instant.saturating_duration_since(now)
+        self.0.saturating_duration_since(now)
     }
 }
 

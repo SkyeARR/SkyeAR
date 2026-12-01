@@ -158,13 +158,23 @@ impl ClassifiedError for ChainError {
 
 /// Staged blockchain execution port.
 pub trait ChainExecution: Send + Sync + 'static {
-    /// Prepares an unsigned transaction for `chain` and `operation_id`.
-    fn prepare(
+    /// Prepares an unsigned transaction for `chain` and `operation_id`.    fn prepare(
         &self,
         request: PrepareRequest,
         deadline: Deadline,
         cancellation: &Cancellation,
     ) -> BoxFuture<'_, Result<UnsignedTransaction, ChainError>>;
+    fn prepare<'a>(
+        &'a self,
+        operation_id: OperationId,
+        chain: ChainId,
+        from: ChainAddress,
+        to: ChainAddress,
+        asset: AssetId,
+        amount: NativeAmount,
+        deadline: Deadline,
+        cancellation: &'a Cancellation,
+    ) -> BoxFuture<'a, Result<UnsignedTransaction, ChainError>>;
 
     /// Simulates a signed transaction prior to broadcast.
     fn simulate<'a>(

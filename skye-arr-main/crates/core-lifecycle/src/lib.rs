@@ -9,10 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::{Notify, watch};
-use serde::{Deserialize, Serialize};
 
 /// Lifecycle state of a managed component.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum LifecycleState {
     /// Constructed, not yet started.
     Created,
@@ -94,10 +93,10 @@ pub trait Lifecycle: Send + Sync {
     ) -> BoxFuture<'a, Result<(), LifecycleError>>;
 
     /// Performs idempotent coordinated shutdown, awaiting active operations.
-    fn shutdown(
-        &self,
+    fn shutdown<'a>(
+        &'a self,
         request: ShutdownRequest,
-    ) -> BoxFuture<'_, Result<ShutdownReport, LifecycleError>>;
+    ) -> BoxFuture<'a, Result<ShutdownReport, LifecycleError>>;
 }
 
 /// Coordinates operation admission, active-operation counting, and idempotent shutdown.
