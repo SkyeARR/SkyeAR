@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod sealed;
+pub use sealed::{Seal, SealError, SealedChain, SealedOutput};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
