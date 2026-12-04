@@ -16,6 +16,7 @@ publish = false
 
 [workspace.dependencies]
 core-pq = { path = "crates/core-pq" }
+core-channel = { path = "crates/core-channel" }
 core-types = { path = "crates/core-types" }
 core-fixed = { path = "crates/core-fixed" }
 core-error = { path = "crates/core-error" }
