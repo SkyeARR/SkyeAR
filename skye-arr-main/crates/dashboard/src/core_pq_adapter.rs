@@ -13,7 +13,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::sync::Mutex;
 
-use crate::domain::dashboard::sky_ar_dashboard::{
+use crate::skye_ar_dashboard::{
     DepError, PqcVerificationReport, PqcVerifier,
 };
 
