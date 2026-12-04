@@ -134,3 +134,13 @@ mod tests {
         assert_eq!(chain.root(), r2);
     }
 }
+
+impl Digest32 {
+    /// All-zero digest, used as the initial commitment root.
+    pub const ZERO: Self = Self([0u8; 32]);
+
+    /// Construct a digest from raw bytes (useful in tests and adapters).
+    pub const fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+}
