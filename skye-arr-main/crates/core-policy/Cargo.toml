@@ -13,6 +13,8 @@ core-fixed.workspace = true
 core-types.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+core-pq      = { path = "crates/core-pq" }
+core-channel = { path = "crates/core-channel" }
 
 [lints]
 workspace = true
