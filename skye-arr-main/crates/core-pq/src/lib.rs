@@ -114,7 +114,10 @@ impl SignedProvenance {
     /// `SignedChain::append_signed` — it seals the per-append root.
     pub fn seal(chain: &CommitmentChain, keypair: &SigningKeypair) -> Self {
         let root = chain.root();
-        let signature = keypair.sign(root.as_ref());
+        // `Digest32::as_bytes()` returns `&[u8]` (confirmed by
+        // `CommitmentChain::append`, which passes it as `&[&[u8]]` to the
+        // hasher).
+        let signature = keypair.sign(root.as_bytes());
         Self {
             root,
             public_key: keypair.public_key_bytes(),
@@ -124,7 +127,7 @@ impl SignedProvenance {
 
     /// Verify the seal. Callers MUST treat `Err` as fail-closed.
     pub fn verify(&self) -> Result<(), PqError> {
-        verify(&self.public_key, self.root.as_ref(), &self.signature)
+        verify(&self.public_key, self.root.as_bytes(), &self.signature)
     }
 }
 
@@ -134,19 +137,19 @@ impl Seal for SigningKeypair {
     type Error = PqError;
 
     fn public_key_bytes(&self) -> Vec<u8> {
-        // Inherent method wins at the call site; use the fully-qualified path
-        // here so the compiler picks the inherent impl, not the trait one.
+        // Fully-qualified so the compiler picks the inherent impl, not this
+        // trait method (avoids any recursion ambiguity).
         SigningKeypair::public_key_bytes(self)
     }
 
     fn sign_root(&self, root: &Digest32) -> Result<Vec<u8>, PqError> {
-        Ok(self.sign(root.as_ref()))
+        Ok(self.sign(root.as_bytes()))
     }
 
     fn verify_root(&self, root: &Digest32, signature: &[u8]) -> Result<(), PqError> {
         verify(
             &SigningKeypair::public_key_bytes(self),
-            root.as_ref(),
+            root.as_bytes(),
             signature,
         )
     }
@@ -266,8 +269,12 @@ mod tests {
         let kp = SigningKeypair::generate();
         let mut chain = SignedChain::new(kp);
         let hasher = Sha256Hasher;
-        let p1 = chain.append_signed(&hasher, "test.domain", b"payload-1").unwrap();
-        let p2 = chain.append_signed(&hasher, "test.domain", b"payload-2").unwrap();
+        let p1 = chain
+            .append_signed(&hasher, "test.domain", b"payload-1")
+            .unwrap();
+        let p2 = chain
+            .append_signed(&hasher, "test.domain", b"payload-2")
+            .unwrap();
         p1.verify().unwrap();
         p2.verify().unwrap();
         chain.verify_all().unwrap();
@@ -279,8 +286,10 @@ mod tests {
         let kp = SigningKeypair::generate();
         let mut chain = SignedChain::new(kp);
         let hasher = Sha256Hasher;
-        chain.append_signed(&hasher, "test.domain", b"payload").unwrap();
+        chain
+            .append_signed(&hasher, "test.domain", b"payload")
+            .unwrap();
         chain.tamper_for_test(0, 0);
         assert!(chain.verify_all().is_err());
     }
-  }
+    }
