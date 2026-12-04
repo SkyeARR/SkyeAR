@@ -92,6 +92,10 @@ impl CommitmentChain {
     }
 
     /// Appends a canonical payload under `domain` and updates the chain root.
+  #[deprecated(
+    since = "0.2.0",
+    note = "Use `SealedChain::append` at output boundaries — see policies/post-quantum-mandate.md §3.1"
+)]  
     pub fn append(
         &mut self,
         hasher: &dyn Hasher,
