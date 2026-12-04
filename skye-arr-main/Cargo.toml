@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "adapters/*",
+    "bins/*",
     "crates/*",
     "ports/*",
     "domains/*",
@@ -14,6 +15,7 @@ license = "Proprietary"
 publish = false
 
 [workspace.dependencies]
+core-pq = { path = "crates/core-pq" }
 core-types = { path = "crates/core-types" }
 core-fixed = { path = "crates/core-fixed" }
 core-error = { path = "crates/core-error" }
