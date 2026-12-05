@@ -1,4 +1,4 @@
-//! crates/dashboard/src/core_pq_adapter.rs — `core_pq::SignedChain` → `PqcVerifier`.
+//! crates/core_pq_adapter.rs — `core_pq::SignedChain` → `PqcVerifier`.
 //!
 //! Bridges the ML-DSA-backed provenance chain in `core_pq` into the dashboard's
 //! `PqcVerifier` trait, so the dashboard can consume the real cryptographic
