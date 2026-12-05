@@ -1,4 +1,4 @@
-//! crates/dashboard/src/skye_ar_dashboard.rs — SkyeAR Dashboard Aggregator v1.5
+//! crates/skye_ar_dashboard.rs — SkyeAR Dashboard Aggregator v1.5
 //!
 //! Port of the v1.5 JavaScript implementation. Pulls live state from dual filters,
 //! integrity module, journal, symbiotes and the PQC verifier. Serves four logical
