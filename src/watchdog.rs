@@ -1,0 +1,917 @@
+//! Signed file-integrity snapshot and later comparison.
+//!
+//! `snapshot` records regular files, symlinks, and non-regular files under
+//! the root, then signs that map. It does not run file contents.
+//! `check_once` and `watch` report differences from that signed map.
+//!
+//! Not signed, by directory name, anywhere except the root itself:
+//! `.git` (other than `<root>/.git/hooks`), `node_modules`, `__pycache__`,
+//! `.venv`, `venv`, `target`, `dist`, `build`, `.next`, `.mypy_cache`,
+//! `.pytest_cache`.
+//! `<root>/.quarantine` is not signed. `.quarantine` elsewhere is signed.
+//! These root files are not signed: `.watchdog_baseline.json`,
+//! `.watchdog_baseline.json.tmp`, `.watchdog_alerts.log`, `.watchdog.lock`.
+//! The same names in a subdirectory are signed.
+//!
+//! `--fast` compares size and whole-second mtime for ordinary files.
+//! It does not hash those files. Decoys, dependency manifests, and
+//! `<root>/.git/hooks` are still hashed. `--fast` cannot be combined
+//! with quarantine.
+//!
+//! Quarantine renames the directory entry into `<root>/.quarantine`.
+//! It does not write a replacement at the original path and it does not
+//! follow a symlink. A missing path is reported once per distinct
+//! message. Watch repeats a path only when its message changes.
+//! Messages for a content or type difference include both hash prefixes,
+//! so a later write is not suppressed.
+//!
+//! Any path that is not in the baseline is critical, including a benign
+//! new file. A missing ordinary file is medium. A missing decoy is
+//! critical. Permission bits other than the execute bit are stored and
+//! not compared.
+
+use anyhow::{anyhow, bail, Context, Result};
+use chrono::Utc;
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+use sha3::{Digest, Sha3_256, Sha3_512};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashSet};
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+use walkdir::{DirEntry, WalkDir};
+
+use crate::crypto::{self, ALGO_ID, BASELINE_VERSION};
+use crate::crypto::{HybridSignature, PrivateBundle, PublicBundle};
+use crate::scan;
+use crate::trap;
+use crate::{Alert, Severity};
+
+const SKIP_DIR_NAMES: &[&str] = &[
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    "target",
+    "dist",
+    "build",
+    ".next",
+    ".mypy_cache",
+    ".pytest_cache",
+];
+
+const ROOT_FILES: &[&str] = &[
+    ".watchdog_baseline.json",
+    ".watchdog_baseline.json.tmp",
+    ".watchdog_alerts.log",
+    ".watchdog.lock",
+];
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileEntry {
+    /// SHA3-256 of the file bytes. For a symlink, the hash is of the
+    /// target path's raw bytes, not of the target file. For a fifo,
+    /// socket, or device, the hash is of a fixed type tag and the file
+    /// is not opened.
+    pub sha3_256: String,
+    pub size: u64,
+    pub exec: bool,
+    pub mode: Option<u32>,
+    pub mtime: Option<i64>,
+    pub symlink_target: Option<String>,
+    #[serde(default)]
+    pub trap: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BaselineFile {
+    version: u32,
+    created: String,
+    algorithm: String,
+    key_id: String,
+    files_sha3_512: String,
+    signature: HybridSignature,
+    files: BTreeMap<String, FileEntry>,
+}
+
+struct Observed {
+    entry: FileEntry,
+    /// True only when `sha3_256` is the hash of bytes read from a
+    /// regular file opened with `O_NOFOLLOW`.
+    hashed_file: bool,
+}
+
+pub struct Watchdog {
+    root: PathBuf,
+    quarantine: bool,
+    trusted_pubs: Vec<PublicBundle>,
+    baseline_path: PathBuf,
+    alert_path: PathBuf,
+    quar_dir: PathBuf,
+    quarantined: RefCell<HashSet<String>>,
+}
+
+impl Watchdog {
+    pub fn new(root: PathBuf, quarantine: bool, trusted_pubs: Vec<PublicBundle>) -> Result<Self> {
+        let root = fs::canonicalize(&root)
+            .with_context(|| format!("cannot canonicalize {}", root.display()))?;
+        Ok(Self {
+            baseline_path: root.join(".watchdog_baseline.json"),
+            alert_path: root.join(".watchdog_alerts.log"),
+            quar_dir: root.join(".quarantine"),
+            quarantined: RefCell::new(HashSet::new()),
+            root,
+            quarantine,
+            trusted_pubs,
+        })
+    }
+
+    pub fn snapshot(&self, signing_key: &PrivateBundle, signing_pub: &PublicBundle) -> Result<()> {
+        let derived = signing_key.to_public()?;
+        if derived.key_id != signing_pub.key_id {
+            bail!("signing private key does not match the public key");
+        }
+        if !self.trusted_pubs.iter().any(|k| k.key_id == signing_pub.key_id) {
+            bail!("signing public key is not in this process's trusted set");
+        }
+
+        let walked = self.walk_all()?;
+        let hashed: Vec<Result<(String, Observed)>> = walked
+            .par_iter()
+            .map(|(rel, abs)| {
+                fingerprint(abs, None, false, trap::is_trap(rel), rel, Path::new(rel))
+                    .map(|obs| (rel.clone(), obs))
+            })
+            .collect();
+
+        let mut map = BTreeMap::new();
+        let mut failures = 0usize;
+        let mut first_failure: Option<String> = None;
+        for item in hashed {
+            match item {
+                Ok((rel, obs)) => {
+                    if let Some(target) = &obs.entry.symlink_target {
+                        if symlink_escapes(target) {
+                            eprintln!(
+                                "[baseline] warning: {rel} symlink target is absolute or contains .."
+                            );
+                        }
+                    }
+                    map.insert(rel, obs.entry);
+                }
+                Err(err) => {
+                    failures += 1;
+                    if first_failure.is_none() {
+                        first_failure = Some(format!("{err:#}"));
+                    }
+                }
+            }
+        }
+        if let Some(msg) = first_failure {
+            bail!("{msg} ({failures} paths could not be recorded)");
+        }
+
+        let files_hash = files_digest(&map)?;
+        let created = Utc::now().to_rfc3339();
+        let msg = crypto::build_sign_message(&created, ALGO_ID, &signing_pub.key_id, &files_hash);
+        let signature = crypto::sign_hybrid(signing_key, &msg)?;
+        let bf = BaselineFile {
+            version: BASELINE_VERSION,
+            created,
+            algorithm: ALGO_ID.into(),
+            key_id: signing_pub.key_id.clone(),
+            files_sha3_512: files_hash,
+            signature,
+            files: map,
+        };
+        let bytes = serde_json::to_vec_pretty(&bf)?;
+        let parsed: BaselineFile = serde_json::from_slice(&bytes)?;
+        let n = parsed.files.len();
+        self.verify_parsed(&parsed)?;
+        write_baseline_atomic(&self.baseline_path, &bytes)?;
+        self.load_and_verify_baseline()
+            .context("baseline failed verification after it was written")?;
+        println!(
+            "[baseline] recorded {n} paths; key_id={} -> {}",
+            signing_pub.key_id,
+            self.baseline_path.display()
+        );
+        Ok(())
+    }
+
+    fn load_and_verify_baseline(&self) -> Result<BTreeMap<String, FileEntry>> {
+        let data = fs::read(&self.baseline_path).with_context(|| {
+            format!(
+                "no baseline at {} — run `baseline` on a tree you trust first",
+                self.baseline_path.display()
+            )
+        })?;
+        let bf: BaselineFile = serde_json::from_slice(&data)?;
+        self.verify_parsed(&bf)
+    }
+
+    fn verify_parsed(&self, bf: &BaselineFile) -> Result<BTreeMap<String, FileEntry>> {
+        if bf.version != BASELINE_VERSION {
+            bail!("baseline version {} is not {BASELINE_VERSION}", bf.version);
+        }
+        if bf.algorithm != ALGO_ID {
+            bail!("baseline algorithm {} is not {ALGO_ID}", bf.algorithm);
+        }
+        let pk = self
+            .trusted_pubs
+            .iter()
+            .find(|k| k.key_id == bf.key_id)
+            .ok_or_else(|| {
+                anyhow!(
+                    "baseline key_id {} is not in the trusted set ({})",
+                    bf.key_id,
+                    self.trusted_pubs
+                        .iter()
+                        .map(|k| k.key_id.as_str())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )
+            })?;
+        let computed = files_digest(&bf.files)?;
+        if computed != bf.files_sha3_512 {
+            bail!("baseline file map does not match files_sha3_512");
+        }
+        let msg = crypto::build_sign_message(
+            &bf.created,
+            &bf.algorithm,
+            &bf.key_id,
+            &bf.files_sha3_512,
+        );
+        crypto::verify_hybrid(pk, &msg, &bf.signature)
+            .context("baseline signature did not verify")?;
+        Ok(bf.files.clone())
+    }
+
+    fn emit(&self, a: &Alert) {
+        let line = format!(
+            "[{}] {:<4} {} :: {}",
+            Utc::now().format("%Y-%m-%d %H:%M:%S"),
+            a.sev.as_str(),
+            one_line(&a.rel),
+            one_line(&a.why)
+        );
+        println!("{line}");
+        if let Ok(mut f) = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.alert_path)
+        {
+            let _ = writeln!(f, "{line}");
+            let _ = f.flush();
+        }
+        if self.quarantine && matches!(a.sev, Severity::High | Severity::Crit) {
+            self.move_to_quarantine(&a.rel);
+        }
+    }
+
+    fn move_to_quarantine(&self, rel: &str) {
+        if !safe_rel(rel) || is_excluded_rel(rel) || self.quarantined.borrow().contains(rel) {
+            return;
+        }
+        let src = self.root.join(rel);
+        if src.symlink_metadata().is_err() {
+            return;
+        }
+        let flat = rel.replace('/', "__").replace('\\', "__");
+        for i in 0..1_000u32 {
+            let name = if i == 0 {
+                flat.clone()
+            } else {
+                format!("{flat}.{i}")
+            };
+            let dst = self.quar_dir.join(name);
+            if dst.symlink_metadata().is_ok() {
+                continue;
+            }
+            match fs::rename(&src, &dst) {
+                Ok(()) => {
+                    self.quarantined.borrow_mut().insert(rel.to_string());
+                    match make_readonly_file(&dst) {
+                        Ok(()) => println!("           -> moved to {}", dst.display()),
+                        Err(err) => println!(
+                            "           -> moved to {} (mode 0400 not set: {err})",
+                            dst.display()
+                        ),
+                    }
+                }
+                Err(err) => println!("           -> move to quarantine failed: {err}"),
+            }
+            return;
+        }
+        println!("           -> move to quarantine failed: destination names exhausted");
+    }
+
+    pub fn collect_alerts(&self, fast: bool) -> Result<Vec<Alert>> {
+        if fast && self.quarantine {
+            bail!("--fast cannot be combined with --quarantine");
+        }
+        let baseline = self.load_and_verify_baseline()?;
+        let mut alerts = Vec::new();
+        let mut seen = HashSet::new();
+        let root = self.root.clone();
+
+        for entry in WalkDir::new(&self.root)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|e| !is_skipped_dir(&root, e))
+        {
+            let entry = match entry {
+                Ok(e) => e,
+                Err(err) => {
+                    let rel = err
+                        .path()
+                        .map(|p| display_rel(&self.root, p))
+                        .unwrap_or_else(|| "?".into());
+                    alerts.push(alert(
+                        Severity::High,
+                        rel,
+                        format!("directory entry could not be read: {err}"),
+                    ));
+                    continue;
+                }
+            };
+            if entry.file_type().is_dir() {
+                continue;
+            }
+            let abs = entry.path();
+            let rel = match abs.strip_prefix(&self.root) {
+                Ok(r) => rel_key(r),
+                Err(_) => continue,
+            };
+            if !safe_rel(&rel) || is_excluded_rel(&rel) {
+                continue;
+            }
+            seen.insert(rel.clone());
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_trap = trap::is_trap(&rel);
+            match baseline.get(&rel) {
+                None => self.note_new(&mut alerts, abs, &rel, &name, is_trap),
+                Some(prev) => self.note_known(&mut alerts, abs, &rel, &name, prev, fast, is_trap),
+            }
+        }
+
+        for (rel, entry) in &baseline {
+            if !safe_rel(rel) {
+                alerts.push(alert(
+                    Severity::Crit,
+                    rel.clone(),
+                    "baseline path is not a relative path under the root".into(),
+                ));
+                continue;
+            }
+            if is_excluded_rel(rel) || seen.contains(rel) {
+                continue;
+            }
+            let (sev, why) = if entry.trap || trap::is_trap(rel) {
+                (Severity::Crit, "decoy file is missing from the tree".into())
+            } else {
+                (Severity::Med, "file is missing from the tree".into())
+            };
+            alerts.push(alert(sev, rel.clone(), why));
+        }
+        Ok(alerts)
+    }
+
+    fn note_new(&self, alerts: &mut Vec<Alert>, abs: &Path, rel: &str, name: &str, is_trap: bool) {
+        let obs = match fingerprint(abs, None, false, is_trap, rel, Path::new(name)) {
+            Ok(obs) => obs,
+            Err(err) => {
+                alerts.push(alert(
+                    Severity::High,
+                    rel.to_string(),
+                    format!("path is not in the baseline and could not be read: {err}"),
+                ));
+                return;
+            }
+        };
+        let why = if is_trap {
+            format!(
+                "decoy path is not in the baseline ({})",
+                prefix(&obs.entry.sha3_256)
+            )
+        } else if !obs.hashed_file && obs.entry.symlink_target.is_none() {
+            format!(
+                "path is not in the baseline and is not a regular file ({})",
+                prefix(&obs.entry.sha3_256)
+            )
+        } else {
+            format!(
+                "path is not in the baseline ({})",
+                prefix(&obs.entry.sha3_256)
+            )
+        };
+        alerts.push(alert(Severity::Crit, rel.to_string(), why));
+        self.note_symlink_and_scan(alerts, abs, rel, name, None, &obs);
+    }
+
+    fn note_known(
+        &self,
+        alerts: &mut Vec<Alert>,
+        abs: &Path,
+        rel: &str,
+        name: &str,
+        prev: &FileEntry,
+        fast: bool,
+        is_trap: bool,
+    ) {
+        let obs = match fingerprint(abs, Some(prev), fast, is_trap, rel, Path::new(name)) {
+            Ok(obs) => obs,
+            Err(err) => {
+                alerts.push(alert(
+                    Severity::High,
+                    rel.to_string(),
+                    format!("baseline path could not be read: {err}"),
+                ));
+                return;
+            }
+        };
+        let cur = &obs.entry;
+        if cur.sha3_256 != prev.sha3_256 {
+            let why = if prev.trap || is_trap {
+                format!(
+                    "decoy file differs from the baseline ({} -> {})",
+                    prefix(&prev.sha3_256),
+                    prefix(&cur.sha3_256)
+                )
+            } else if prev.symlink_target.is_none() && cur.symlink_target.is_some() {
+                format!(
+                    "regular file replaced by a symlink ({} -> {})",
+                    prefix(&prev.sha3_256),
+                    prefix(&cur.sha3_256)
+                )
+            } else if prev.symlink_target.is_some() && cur.symlink_target.is_none() {
+                format!(
+                    "symlink replaced by a non-symlink ({} -> {})",
+                    prefix(&prev.sha3_256),
+                    prefix(&cur.sha3_256)
+                )
+            } else if cur.symlink_target.is_some() {
+                format!(
+                    "symlink target differs from the baseline ({} -> {})",
+                    prefix(&prev.sha3_256),
+                    prefix(&cur.sha3_256)
+                )
+            } else if !obs.hashed_file {
+                format!(
+                    "non-regular file differs from the baseline ({} -> {}); contents were not read",
+                    prefix(&prev.sha3_256),
+                    prefix(&cur.sha3_256)
+                )
+            } else {
+                format!(
+                    "content differs from the baseline ({} -> {})",
+                    prefix(&prev.sha3_256),
+                    prefix(&cur.sha3_256)
+                )
+            };
+            let sev = if prev.trap || is_trap {
+                Severity::Crit
+            } else {
+                Severity::High
+            };
+            alerts.push(alert(sev, rel.to_string(), why));
+            if obs.hashed_file && scan::is_dependency_manifest(name) {
+                alerts.push(alert(
+                    Severity::Crit,
+                    rel.to_string(),
+                    format!(
+                        "dependency manifest bytes differ from the baseline ({} -> {})",
+                        prefix(&prev.sha3_256),
+                        prefix(&cur.sha3_256)
+                    ),
+                ));
+            }
+        }
+        if cur.exec && !prev.exec {
+            alerts.push(alert(
+                Severity::Med,
+                rel.to_string(),
+                "execute permission was added".into(),
+            ));
+        }
+        self.note_symlink_and_scan(alerts, abs, rel, name, Some(prev), &obs);
+    }
+
+    fn note_symlink_and_scan(
+        &self,
+        alerts: &mut Vec<Alert>,
+        abs: &Path,
+        rel: &str,
+        name: &str,
+        prev: Option<&FileEntry>,
+        obs: &Observed,
+    ) {
+        if let Some(target) = &obs.entry.symlink_target {
+            let changed = prev.map(|p| p.symlink_target.as_deref() != Some(target.as_str()));
+            if prev.is_none() || changed == Some(true) {
+                if symlink_escapes(target) {
+                    alerts.push(alert(
+                        Severity::High,
+                        rel.to_string(),
+                        format!(
+                            "symlink target is absolute or contains .. ({})",
+                            prefix(&obs.entry.sha3_256)
+                        ),
+                    ));
+                }
+            }
+        }
+        if obs.hashed_file && (prev.is_none() || obs.entry.sha3_256 != prev.unwrap().sha3_256) {
+            if prev.is_none() && !obs.entry.exec && !scan::has_scan_ext(name) {
+                return;
+            }
+            if prev.is_some() && !scan::has_scan_ext(name) {
+                return;
+            }
+            for (sev, why) in scan::scan_content(abs) {
+                alerts.push(alert(sev, rel.to_string(), why.into()));
+            }
+        }
+    }
+
+    pub fn check_once(&self, fast: bool) -> Result<usize> {
+        let alerts = self.collect_alerts(fast)?;
+        for a in &alerts {
+            self.emit(a);
+        }
+        Ok(alerts.len())
+    }
+
+    pub fn watch(&self, interval: Duration, fast: bool) -> Result<()> {
+        println!(
+            "[watchdog] comparing {} every {:?} (stop with SIGINT or SIGTERM)",
+            self.root.display(),
+            interval
+        );
+        let mut active: HashSet<(String, String)> = HashSet::new();
+        loop {
+            let alerts = self.collect_alerts(fast)?;
+            let mut now = HashSet::new();
+            for a in &alerts {
+                let key = (a.rel.clone(), a.why.clone());
+                now.insert(key.clone());
+                if !active.contains(&key) {
+                    self.emit(a);
+                }
+            }
+            active = now;
+            std::thread::sleep(interval);
+        }
+    }
+
+    fn walk_all(&self) -> Result<Vec<(String, PathBuf)>> {
+        let mut out = Vec::new();
+        let root = self.root.clone();
+        for entry in WalkDir::new(&self.root)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|e| !is_skipped_dir(&root, e))
+        {
+            let entry = entry?;
+            if entry.file_type().is_dir() {
+                continue;
+            }
+            let abs = entry.path().to_path_buf();
+            let rel = match abs.strip_prefix(&self.root) {
+                Ok(r) => rel_key(r),
+                Err(_) => continue,
+            };
+            if !safe_rel(&rel) || is_excluded_rel(&rel) {
+                continue;
+            }
+            out.push((rel, abs));
+        }
+        Ok(out)
+    }
+}
+
+fn files_digest(map: &BTreeMap<String, FileEntry>) -> Result<String> {
+    Ok(hex::encode(Sha3_512::digest(serde_json::to_vec(map)?)))
+}
+
+fn fingerprint(
+    path: &Path,
+    prev: Option<&FileEntry>,
+    fast: bool,
+    is_trap: bool,
+    rel: &str,
+    name: &Path,
+) -> Result<Observed> {
+    let meta = fs::symlink_metadata(path)
+        .with_context(|| format!("metadata {}", path.display()))?;
+    if meta.file_type().is_symlink() {
+        let target = fs::read_link(path)
+            .with_context(|| format!("readlink {}", path.display()))?
+            .to_string_lossy()
+            .into_owned();
+        return Ok(Observed {
+            entry: FileEntry {
+                sha3_256: sha3_256_bytes(target.as_bytes()),
+                size: 0,
+                exec: false,
+                mode: None,
+                mtime: None,
+                symlink_target: Some(target),
+                trap: is_trap,
+            },
+            hashed_file: false,
+        });
+    }
+    if let Some(kind) = special_kind(&meta) {
+        return Ok(Observed {
+            entry: FileEntry {
+                sha3_256: sha3_256_bytes(format!("codebase-watchdog/type/{kind}").as_bytes()),
+                size: 0,
+                exec: is_exec_meta(&meta),
+                mode: Some(mode_of(&meta)),
+                mtime: Some(mtime_secs(&meta)),
+                symlink_target: None,
+                trap: is_trap,
+            },
+            hashed_file: false,
+        });
+    }
+    if !meta.is_file() {
+        bail!("{} is not a regular file or a symlink", path.display());
+    }
+
+    let size = meta.len();
+    let exec = is_exec_meta(&meta);
+    let mode = Some(mode_of(&meta));
+    let mtime = mtime_secs(&meta);
+    let name_str = name.to_string_lossy();
+    if let Some(prev) = prev {
+        if fast
+            && !is_trap
+            && !prev.trap
+            && !scan::is_dependency_manifest(&name_str)
+            && !rel.starts_with(".git/hooks/")
+            && prev.symlink_target.is_none()
+            && prev.size == size
+            && prev.mtime == Some(mtime)
+        {
+            return Ok(Observed {
+                entry: FileEntry {
+                    sha3_256: prev.sha3_256.clone(),
+                    size,
+                    exec,
+                    mode,
+                    mtime: Some(mtime),
+                    symlink_target: None,
+                    trap: is_trap,
+                },
+                hashed_file: false,
+            });
+        }
+    }
+
+    let (hash, nbytes) = hash_regular_file(path)?;
+    if nbytes != size {
+        bail!(
+            "{} changed size while it was read (metadata {size}, read {nbytes})",
+            path.display()
+        );
+    }
+    Ok(Observed {
+        entry: FileEntry {
+            sha3_256: hash,
+            size,
+            exec,
+            mode,
+            mtime: Some(mtime),
+            symlink_target: None,
+            trap: is_trap,
+        },
+        hashed_file: true,
+    })
+}
+
+fn hash_regular_file(path: &Path) -> Result<(String, u64)> {
+    let mut file = open_nofollow(path)
+        .with_context(|| format!("open {}", path.display()))?;
+    let mut hasher = Sha3_256::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = file
+            .read(&mut buf)
+            .with_context(|| format!("read {}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        total = total
+            .checked_add(n as u64)
+            .ok_or_else(|| anyhow!("{} is larger than u64::MAX", path.display()))?;
+        hasher.update(&buf[..n]);
+    }
+    Ok((hex::encode(hasher.finalize()), total))
+}
+
+fn sha3_256_bytes(bytes: &[u8]) -> String {
+    hex::encode(Sha3_256::digest(bytes))
+}
+
+#[cfg(unix)]
+fn open_nofollow(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn open_nofollow(path: &Path) -> std::io::Result<File> {
+    File::open(path)
+}
+
+#[cfg(unix)]
+fn special_kind(meta: &fs::Metadata) -> Option<&'static str> {
+    use std::os::unix::fs::FileTypeExt;
+    let t = meta.file_type();
+    if t.is_fifo() {
+        Some("fifo")
+    } else if t.is_socket() {
+        Some("socket")
+    } else if t.is_block_device() {
+        Some("block-device")
+    } else if t.is_char_device() {
+        Some("char-device")
+    } else {
+        None
+    }
+}
+
+#[cfg(not(unix))]
+fn special_kind(_meta: &fs::Metadata) -> Option<&'static str> {
+    None
+}
+
+#[cfg(unix)]
+fn mode_of(meta: &fs::Metadata) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o777
+}
+
+#[cfg(not(unix))]
+fn mode_of(_meta: &fs::Metadata) -> u32 {
+    0
+}
+
+#[cfg(unix)]
+fn is_exec_meta(meta: &fs::Metadata) -> bool {
+    mode_of(meta) & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn is_exec_meta(_meta: &fs::Metadata) -> bool {
+    false
+}
+
+fn mtime_secs(meta: &fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn make_readonly_file(path: &Path) -> Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_file() {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let file = open_nofollow(path)?;
+        file.set_permissions(fs::Permissions::from_mode(0o400))?;
+    }
+    Ok(())
+}
+
+fn write_baseline_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let tmp = path.with_file_name(".watchdog_baseline.json.tmp");
+    if let Ok(meta) = fs::symlink_metadata(&tmp) {
+        if meta.file_type().is_symlink() {
+            fs::remove_file(&tmp)?;
+        }
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o644);
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut file = opts
+        .open(&tmp)
+        .with_context(|| format!("create {}", tmp.display()))?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    fs::rename(&tmp, path)
+        .with_context(|| format!("rename {} to {}", tmp.display(), path.display()))?;
+    if let Some(dir) = path.parent() {
+        let _ = File::open(dir).and_then(|d| d.sync_all());
+    }
+    Ok(())
+}
+
+fn is_skipped_dir(root: &Path, entry: &DirEntry) -> bool {
+    if !entry.file_type().is_dir() {
+        return false;
+    }
+    let rel = match entry.path().strip_prefix(root) {
+        Ok(r) => r,
+        Err(_) => return true,
+    };
+    if rel.as_os_str().is_empty() {
+        return false;
+    }
+    if rel == Path::new(".git")
+        || rel == Path::new(".git/hooks")
+        || rel.starts_with(Path::new(".git/hooks"))
+    {
+        return false;
+    }
+    if rel == Path::new(".quarantine") || rel.starts_with(Path::new(".quarantine")) {
+        return true;
+    }
+    if rel.starts_with(Path::new(".git")) {
+        return true;
+    }
+    let name = entry.file_name();
+    SKIP_DIR_NAMES.iter().any(|skip| name == *skip)
+}
+
+fn is_excluded_rel(rel: &str) -> bool {
+    if !rel.contains('/') && ROOT_FILES.contains(&rel) {
+        return true;
+    }
+    if rel == ".quarantine" || rel.starts_with(".quarantine/") {
+        return true;
+    }
+    rel == ".git" || (rel.starts_with(".git/") && !rel.starts_with(".git/hooks/"))
+}
+
+fn safe_rel(rel: &str) -> bool {
+    if rel.is_empty() || rel.starts_with('/') || rel.contains('\0') {
+        return false;
+    }
+    let path = Path::new(rel);
+    !path.is_absolute()
+        && !path.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+}
+
+fn symlink_escapes(target: &str) -> bool {
+    let path = Path::new(target);
+    path.is_absolute()
+        || path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
+}
+
+fn rel_key(rel: &Path) -> String {
+    rel.to_string_lossy().replace('\\', "/")
+}
+
+fn display_rel(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .map(rel_key)
+        .unwrap_or_else(|_| path.to_string_lossy().into_owned())
+}
+
+fn prefix(hash: &str) -> &str {
+    hash.get(..12).unwrap_or(hash)
+}
+
+fn one_line(text: &str) -> String {
+    let flat = text.replace(['\n', '\r'], " ");
+    if flat.chars().count() <= 200 {
+        flat
+    } else {
+        let mut cut: String = flat.chars().take(200).collect();
+        cut.push_str("...");
+        cut
+    }
+}
+
+fn alert(sev: Severity, rel: String, why: String) -> Alert {
+    Alert { sev, rel, why }
+}
