@@ -4,9 +4,7 @@ One workspace. The application proposes, risk and safety authorize, and chain wo
 
 ## Integrity worker
 
-`codebase-watchdog` 0.3.0. A baseline counts only when both signatures verify: Ed25519 and ML-DSA-65 (`fips204`). The private key file is the public bundle's secret half, sealed with Argon2id and XChaCha20-Poly1305. `check` and `watch` verify that manifest, take the process lock, then restrict the process with Landlock. `keygen`, `trap`, and `baseline` do not.
-
-The rule sits inside, with `integrity_verifier.rs`, `architecture_boundary_enforcer.rs`, and `system_halt.rs`: a bad signature, a path difference, or a touched decoy is missing safety evidence, and execution stops. The walk, the signatures, Landlock, the decoys, and the quarantine rename are the driven adapter. The CLI is only the operator entry.
+`codebase-watchdog` 0.3.0 is the `integrity` binary in this workspace. `bins/integrity` is how an operator or a test enters. `adapters/integrity` is the driven adapter: the walk, both signatures, Landlock, the decoys, and the quarantine rename. The rule sits in `domains/safety`, with `integrity_verifier.rs`, `architecture_boundary_enforcer.rs`, and `system_halt.rs`. A bad signature, a path difference, or a touched decoy is safety evidence. A baseline counts only when both signatures verify: Ed25519 and ML-DSA-65 (`fips204`). The private key file is the public bundle's secret half, sealed with Argon2id and XChaCha20-Poly1305. `check` and `watch` hold the lock, load the public keys, then confine inside the adapter. `keygen`, `trap`, and `baseline` do not. No binary calls Landlock.
 
 `trap` writes read-only decoys under `<dir>/.watchdog_traps`. They are covered only after a later `baseline`. `--quarantine` renames a differing directory entry into `<dir>/.quarantine` and does not write a replacement at the original path. `--fast` uses size and whole-second mtime for ordinary files and cannot be combined with `--quarantine`.
 
@@ -22,14 +20,14 @@ Exit 0 when nothing differs, 1 when a difference is reported, 2 on a fatal error
 
 ## Application
 
-The application owns the rules and the ports. An adapter may name a port. A port may name a domain type. The application does not name an adapter.
+The application owns the rules and the ports. An adapter may name the port it implements and `domain-foundation`. A port may name `domain-foundation`. A domain may name `domain-foundation` and the ports it calls. A domain does not name an adapter. `bins/skye` is the composition root and the only crate that names both sides.
 
 | | Who calls | Who implements |
 |---|---|---|
 | Driving port | an adapter calls the application | the application |
 | Driven port | the application calls out | an adapter |
 
-`ProposalSource` is the driving port. `RiskEvaluator` and `SafetyAuthority` are inside. `ExecutionJournal` and `ChainExecutor` are driven ports. Order is `ProposalSource`, then `RiskEvaluator`, then `SafetyAuthority`, then `ExecutionJournal`, then `ChainExecutor`. Safety calls the integrity port before that order is allowed to run.
+`ProposalSource` is the driving port. `RiskEvaluator` and `SafetyAuthority` are inside. `ExecutionJournal` and `ChainExecutor` are separate driven ports. The call order inside `safety_pipeline` is provisional behavior of that module. It is not a workspace rule. Nothing in policy orders a journal write relative to a chain call. A chain adapter runs only a plan safety has accepted. A proposal is not offered to risk while the integrity port reports a bad signature, a path difference, or a touched decoy.
 
 Money is integer atomic units or scaled PPM. State that becomes visible is journaled first. Advisory modules do not authorize a chain call. Workspace lint: `unsafe_code` forbidden, Rust edition 2024, rust-version 1.85.
 
@@ -67,11 +65,11 @@ Also driven, named by the service that uses them: `ExecutionJournal`, `ChainExec
 
 ### Driving adapters
 
-`skyear_api.rs`, `mission_runner.rs`, `app.rs`, `bootstrap.rs`, `integration_manager.rs`, `adapter_registry.rs`, `orchestration_harness.rs`. No binary package exists yet. That package is this side.
+`bins/skye` is the production composition root. Its modules are `app.rs`, `bootstrap.rs`, `integration_manager.rs`, and `adapter_registry.rs`. `bins/mission` is the operator process edge of `mission_runner.rs`. `skyear_api.rs` and `orchestration_harness.rs` stay in the domain crates.
 
 ### Driven adapters
 
-`adapters/chain` is the chain package present now. The chain, UTXO, and broadcast modules are in the table below. Also on this side: `codebase-watchdog`, `core_mcp_adapter.rs`, `redteam_mcp_adapter.rs`, `mind_adapter.rs`, `core_pq_adapter.rs`.
+`adapters/chain` is the chain adapter package. Ethereum, Solana, UTXO, and RPC adapters are their own packages. `adapters/integrity` is the integrity adapter. `adapters/model` and `adapters/observe` hold the model and observe adapters. The chain, UTXO, and broadcast modules are in the table below.
 
 ### Chain boundaries
 

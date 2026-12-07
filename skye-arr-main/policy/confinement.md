@@ -1,0 +1,1 @@
+Landlock runs only inside `adapter-integrity`, and only on `check` and `watch`, after the lock is held and the public keys are loaded. `keygen`, `trap`, and `baseline` are not confined. No bin calls Landlock.

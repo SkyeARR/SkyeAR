@@ -1,19 +1,12 @@
-# Chain adapters: migration and safety boundary
+# Chain adapters
 
-This package brings the Bitcoin, chain-generic, and Ethereum adapter modules under
-Cargo workspace compilation and the workspace Rust/Clippy lint policy. Their
-implementations are temporarily included from the former root-level source files;
-physical source relocation is still pending. Do not add a parallel root-level
-adapter implementation.
+This package is the chain adapter. It is not the application design.
 
-## Boundary order
-
-`ProposalSource → RiskEvaluator → SafetyAuthority → ExecutionJournal → ChainExecutor`
-
-Risk rejection short-circuits before safety authorization. Safety denial or an
-indeterminate/error result blocks both journal writes and chain calls. A successful
-authorization must be recorded before the chain executor is invoked. Integration
-tests use adversarial probes to assert these side-effect invariants.
+Journal and chain execution are separate driven ports. The call order inside
+`safety_pipeline` is provisional behavior of that module, not a rule of this
+package. Nothing here orders a journal write relative to a chain call. The
+fail-closed probes include that module by path so this crate does not depend
+on a domain crate.
 
 Run from the workspace root (`skye-arr-main/`):
 

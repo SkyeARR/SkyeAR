@@ -1,0 +1,33 @@
+[package]
+name = "adapter-integrity"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+port-safety = { workspace = true }
+anyhow = "1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha3 = "0.10"
+libc = "0.2"
+hex = "0.4"
+rand = "0.8"
+regex = "1"
+rayon = "1"
+walkdir = "2"
+chrono = "0.4"
+ed25519-dalek = { version = "2", features = ["rand_core", "zeroize"] }
+fips204 = "0.5"
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+rpassword = "7"
+zeroize = { workspace = true }
+landlock = "0.4"
+ctrlc = "3"
+fs4 = { version = "0.9", features = ["sync"] }
+
+[lints]
+workspace = true

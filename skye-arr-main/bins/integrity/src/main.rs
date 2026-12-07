@@ -15,25 +15,18 @@
 //! - `baseline`: hash a trusted tree and sign the manifest. This process
 //!   is not Landlock-confined. It needs the private key and write access
 //!   to the manifest.
-//! - `check` and `watch`: verify the manifest, then call `harden::confine`,
-//!   then compare the tree. Exit 0 when nothing differs, 1 when a
+//! - `check` and `watch`: verify the manifest, then ask the adapter to
+//!   confine and compare the tree. Exit 0 when nothing differs, 1 when a
 //!   difference is reported, 2 on a fatal error.
 //!
-//! `harden::confine` runs only on `check` and `watch`, and only after the
-//! public keys are loaded and the lock is held. On non-Linux it must
-//! return an error. A successful return on Linux restricts the calling
-//! thread's Landlock domain. Threads created before that call are not
-//! covered. The call does not, by itself, mean `execve` is impossible.
+//! This binary does not call Landlock. The adapter confines only on
+//! `check` and `watch`, after the lock is held and the public keys are
+//! loaded, and before the watcher is constructed.
 
 #![forbid(unsafe_code)]
 #![deny(rust_2018_idioms)]
 
-mod crypto;
-mod harden;
-mod lifecycle;
-mod scan;
-mod trap;
-mod watchdog;
+use adapter_integrity::{crypto, lifecycle, trap, watchdog};
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
@@ -42,32 +35,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use zeroize::{Zeroize, Zeroizing};
-
-#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(crate) enum Severity {
-    Low,
-    Med,
-    High,
-    Crit,
-}
-
-impl Severity {
-    pub(crate) fn as_str(&self) -> &'static str {
-        match self {
-            Severity::Low => "LOW",
-            Severity::Med => "MED",
-            Severity::High => "HIGH",
-            Severity::Crit => "CRIT",
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct Alert {
-    pub(crate) sev: Severity,
-    pub(crate) rel: String,
-    pub(crate) why: String,
-}
 
 #[derive(Parser)]
 #[command(
@@ -340,16 +307,16 @@ fn cmd_check(
         fs::create_dir_all(&paths.quarantine_dir)?;
     }
 
-    harden::confine(
-        &paths.root,
+    let diffs = watchdog::check_confined(
+        paths.root,
         &paths.alert_path,
         &paths.quarantine_dir,
         &paths.lock_file,
         quarantine,
+        pubs,
+        fast,
     )?;
-
-    let wd = watchdog::Watchdog::new(paths.root, quarantine, pubs)?;
-    Ok(if wd.check_once(fast)? > 0 { 1 } else { 0 })
+    Ok(if diffs > 0 { 1 } else { 0 })
 }
 
 fn cmd_watch(
@@ -381,56 +348,15 @@ fn cmd_watch(
         fs::create_dir_all(&paths.quarantine_dir)?;
     }
 
-    harden::confine(
-        &paths.root,
+    watchdog::watch_confined(
+        paths.root,
         &paths.alert_path,
         &paths.quarantine_dir,
         &paths.lock_file,
         quarantine,
+        pubs,
+        Duration::from_secs_f64(interval),
+        fast,
     )?;
-
-    let wd = watchdog::Watchdog::new(paths.root, quarantine, pubs)?;
-    Ok(if wd.check_once(fast)? > 0 { 1 } else { 0 })
-}
-
-fn cmd_watch(
-    dir: PathBuf,
-    public_key_paths: Vec<PathBuf>,
-    interval: f64,
-    quarantine: bool,
-    fast: bool,
-) -> Result<i32> {
-    const MAX_INTERVAL_SECS: f64 = 86_400.0 * 365.0;
-    if !interval.is_finite() || interval <= 0.0 || interval > MAX_INTERVAL_SECS {
-        bail!("--interval must be a finite number of seconds greater than 0 and at most 365 days");
-    }
-    reject_fast_quarantine(fast, quarantine)?;
-
-    let paths = runtime_paths(&dir)?;
-    println!("[watch] root = {}", paths.root.display());
-    if fast {
-        eprintln!("[watch] --fast compares size and mtime only; file contents are not hashed");
-    }
-
-    let _lock = lifecycle::acquire_singleton(&paths.lock_file)?;
-    lifecycle::install_panic_hook();
-    lifecycle::install_signal_handler(paths.alert_path.clone())?;
-
-    let pubs = load_public_keys(&public_key_paths)?;
-    ensure_append_file(&paths.alert_path)?;
-    if quarantine {
-        fs::create_dir_all(&paths.quarantine_dir)?;
-    }
-
-    harden::confine(
-        &paths.root,
-        &paths.alert_path,
-        &paths.quarantine_dir,
-        &paths.lock_file,
-        quarantine,
-    )?;
-
-    let wd = watchdog::Watchdog::new(paths.root, quarantine, pubs)?;
-    wd.watch(Duration::from_secs_f64(interval), fast)?;
     Ok(0)
   }

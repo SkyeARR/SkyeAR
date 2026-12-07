@@ -47,7 +47,61 @@ use crate::crypto::{self, ALGO_ID, BASELINE_VERSION};
 use crate::crypto::{HybridSignature, PrivateBundle, PublicBundle};
 use crate::scan;
 use crate::trap;
-use crate::{Alert, Severity};
+#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Severity {
+    Low,
+    Med,
+    High,
+    Crit,
+}
+
+impl Severity {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Severity::Low => "LOW",
+            Severity::Med => "MED",
+            Severity::High => "HIGH",
+            Severity::Crit => "CRIT",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Alert {
+    sev: Severity,
+    rel: String,
+    why: String,
+}
+
+pub fn check_confined(
+    root: PathBuf,
+    alert_path: &Path,
+    quarantine_dir: &Path,
+    lock_file: &Path,
+    quarantine: bool,
+    pubs: Vec<PublicBundle>,
+    fast: bool,
+) -> Result<usize> {
+    crate::harden::confine(&root, alert_path, quarantine_dir, lock_file, quarantine)?;
+    let wd = Watchdog::new(root, quarantine, pubs)?;
+    wd.check_once(fast)
+}
+
+pub fn watch_confined(
+    root: PathBuf,
+    alert_path: &Path,
+    quarantine_dir: &Path,
+    lock_file: &Path,
+    quarantine: bool,
+    pubs: Vec<PublicBundle>,
+    interval: Duration,
+    fast: bool,
+) -> Result<()> {
+    crate::harden::confine(&root, alert_path, quarantine_dir, lock_file, quarantine)?;
+    let wd = Watchdog::new(root, quarantine, pubs)?;
+    wd.watch(interval, fast)
+}
+
 
 const SKIP_DIR_NAMES: &[&str] = &[
     ".git",
