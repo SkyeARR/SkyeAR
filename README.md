@@ -1,6 +1,22 @@
 # SkyeAR
 
-One workspace. The application proposes, risk and safety authorize, and chain workers run only an authorized plan. The integrity worker that signs and checks this tree is part of that safety path. It is not a second product parked beside the code it is authorized to defend.
+SkyeAR is a trading desk that also runs missions. It watches Bitcoin, Ethereum, and Solana, notices a new asset or a yield gap, and is supposed to act only when the books, the venue, and its own code still look trustworthy. If a check cannot be finished, it stops or asks a person. It does not fill in the blank.
+
+It reads the market rather than assuming one mood. Recent trades, outside pressure, and volatility settle into a regime, and a short trend is kept beside that. A poller looks for new etchings and inscriptions, drops duplicates, and backs off when the source keeps failing. A separate watcher fingerprints other bidders, their tips, and how fast they show up, so a crowded auction is visible before a bid goes out.
+
+A candidate becomes an intent only after filters, cooldowns, and a capital limit. Confidence, wallet reputation, the current regime, and a losing streak set the leverage. Asset quality looks at who issued it, how old it is, who holds it, and whether anyone is talking about it. Wallet scores stay bounded and are written down before anyone else can see the new number. A daily profit target and a cash buffer sit over the book, both in whole units, not floating prices.
+
+The desk then picks a posture: press, hunt yield, cool off, defend, or hold. Yield work is a short path of hops. Each hop is checked, capital is sized up front, and unused capital comes back when the path ends. A new pool is not entered on a rumor. Liquidity has to be confirmed, capital reserved, and the order recorded before it is broadcast. Exits are ladders, trailing stops, time, volatility, a hard stop, creator risk, a migration, or a crowd. Submission is staggered, tips are capped, and a mint that starts behaving strangely is cooled down. Fees are checked against a ceiling so a winning trade cannot be spent on the way out. Account sequence numbers, UTXO reservations, and a sweeper for empty accounts keep the chain side from tripping over itself. The signer holds the secrets. The rest of the desk never sees them.
+
+Risk can shut the whole book. Drawdown and exposure per area are watched from equity snapshots. Past the line, new work stops and the halt is recorded first. A second gate can keep going, slow down, or hand the decision to a person. If that gate cannot evaluate, it hands it to a person.
+
+There is also an agent, not only a strategy. One model does the work, another watches it, and a sandbox runs commands the agent is allowed to try. Turns are counted, lessons and critiques are kept, and the mission will not start if the operator lock is on, the manifest does not match, or the two model providers are missing. A dry run is a mode, not a way around that check. Other model work explains a surprise, attacks the desk's own parameters in simulation, and may change one allow-listed setting if a backtest clears the bar. Inference can be routed across providers. The router does not decide that a trade is allowed.
+
+What an operator can see is a dashboard of filters, integrity, the journal, the agents, and whether the post-quantum check still holds. If that check fails, the board goes red and execution is not ready. Audits can look without changing anything. Prices are aggregated. A recorded stream can be replayed against a decision function. Continuity is written to a temporary file and renamed into place, so a crash does not leave a half record. An API sits in front of missions, backtests, exploration, and proposed changes, with a body limit and a rate limit. HTTP and clocks are supplied from outside.
+
+The same product watches its own tree. A baseline is signed twice, with Ed25519 and ML-DSA-65. Later checks look for a bad signature, a path that moved, or a decoy that was touched. Changed text files are scanned for a few dangerous patterns. The file is not run, and a symlink is not followed. A mismatch can be moved aside. It is not overwritten in place.
+
+None of this is a live venue connection by itself. Prices, RPC, signing, and models are expected to be plugged in. The composition root still exits when those transports are absent. The capabilities above are what the modules are written to perform once that wiring exists.
 
 ## Integrity worker
 
