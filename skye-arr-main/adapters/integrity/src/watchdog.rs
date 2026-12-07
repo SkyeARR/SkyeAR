@@ -48,7 +48,7 @@ use crate::crypto::{HybridSignature, PrivateBundle, PublicBundle};
 use crate::scan;
 use crate::trap;
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
-enum Severity {
+pub(crate) enum Severity {
     Low,
     Med,
     High,

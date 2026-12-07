@@ -2,9 +2,12 @@
 
 pub mod crypto;
 mod harden;
+mod scan;
 pub mod lifecycle;
 pub mod trap;
 pub mod watchdog;
+
+pub(crate) use watchdog::Severity;
 
 pub use crypto::ALGO_ID;
 pub use crypto::BASELINE_VERSION;
