@@ -107,12 +107,3 @@ A domain crate does not depend on an adapter. Landlock is named only by `adapter
 | Balances, quotes, swaps, as a contract | `ports/chain/src/btcface.rs` |
 | A trading or yield worker, as a contract | `ports/bot/src/bot_port.rs` |
 | Priority cost, ordering, ledger lag, venue integrity, a capital hold | `ports/safety/src/execution_safety_port.rs` |
-
-## Checks
-
-```sh
-cargo test -p chain-adapters
-cargo clippy -p chain-adapters --all-targets
-```
-
-Code scanning looks at Rust only, and it does not build the workspace.
