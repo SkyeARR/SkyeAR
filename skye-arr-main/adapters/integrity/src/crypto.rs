@@ -290,7 +290,7 @@ pub fn build_sign_message(
 pub fn encrypt_private(pb: &PrivateBundle, passphrase: &str) -> Result<EncryptedPrivateBundle> {
     use argon2::{Algorithm, Argon2, Params, Version};
     use chacha20poly1305::{
-        aead::{Aead, KeyInit},
+        aead::{Aead, AeadCore, KeyInit},
         XChaCha20Poly1305, XNonce,
     };
     use rand::rngs::OsRng;
@@ -299,9 +299,8 @@ pub fn encrypt_private(pb: &PrivateBundle, passphrase: &str) -> Result<Encrypted
     let _ = pb.to_public()?;
 
     let mut salt = [0u8; 16];
-    let mut nonce = [0u8; 24];
     OsRng.fill_bytes(&mut salt);
-    OsRng.fill_bytes(&mut nonce);
+    let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
 
     let params = Params::new(ARGON2_M_KIB, ARGON2_T, ARGON2_P, Some(32))
         .map_err(|e| anyhow!("Argon2 parameters rejected: {e}"))?;
