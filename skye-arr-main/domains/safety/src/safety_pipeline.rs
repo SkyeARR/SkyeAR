@@ -1,21 +1,13 @@
 //! Minimal execution coordinator: risk and safety authorization precede all writes
 //! and chain calls. An error or rejection at either boundary stops the pipeline.
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Proposal {
-    pub id: String,
-}
+use port_chain::ChainExecutor;
+use port_driving::{PipelineError, Proposal};
+use port_journal::ExecutionJournal;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum PipelineError {
-    ProposalUnavailable,
-    RiskRejected,
-    RiskUnavailable,
-    SafetyDenied,
-    SafetyUnavailable,
-    JournalUnavailable,
-    ChainUnavailable,
-}
+pub use port_chain::ChainExecutor;
+pub use port_driving::{PipelineError, Proposal};
+pub use port_journal::ExecutionJournal;
 
 pub trait ProposalSource {
     fn propose(&self) -> Result<Proposal, PipelineError>;
@@ -27,14 +19,6 @@ pub trait RiskEvaluator {
 
 pub trait SafetyAuthority {
     fn authorize(&self, proposal: &Proposal) -> Result<bool, PipelineError>;
-}
-
-pub trait ExecutionJournal {
-    fn record_authorized(&self, proposal: &Proposal) -> Result<(), PipelineError>;
-}
-
-pub trait ChainExecutor {
-    fn execute_authorized(&self, proposal: &Proposal) -> Result<(), PipelineError>;
 }
 
 /// Proposes, checks risk, obtains safety authorization, durably records intent,

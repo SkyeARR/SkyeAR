@@ -1,0 +1,23 @@
+[package]
+name = "integrity"
+version = "0.3.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+adapter-integrity = { workspace = true }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+serde_json = { workspace = true }
+hex = "0.4"
+rpassword = "7"
+zeroize = { workspace = true }
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "codebase-watchdog"
+path = "src/main.rs"

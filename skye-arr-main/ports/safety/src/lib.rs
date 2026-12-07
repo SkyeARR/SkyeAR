@@ -1,0 +1,37 @@
+#![forbid(unsafe_code)]
+
+pub mod execution_safety_port;
+
+pub use execution_safety_port::VERSION;
+pub use execution_safety_port::PPM_SCALE;
+pub use execution_safety_port::SafetyVerdict;
+pub use execution_safety_port::SafetyReason;
+pub use execution_safety_port::SafetyDecision;
+pub use execution_safety_port::ErrorKind;
+pub use execution_safety_port::SafetyError;
+pub use execution_safety_port::PriorityCostCheck;
+pub use execution_safety_port::OrderingThreatCheck;
+pub use execution_safety_port::LedgerLagCheck;
+pub use execution_safety_port::VenueIntegrityCheck;
+pub use execution_safety_port::CapitalReservationRequest;
+pub use execution_safety_port::ReservationId;
+pub use execution_safety_port::CapitalReservation;
+pub use execution_safety_port::ReservationDecision;
+pub use execution_safety_port::AvailableCapital;
+pub use execution_safety_port::SafetyPortStatus;
+pub use execution_safety_port::ExecutionSafetyPort;
+pub use execution_safety_port::evaluate_all;
+pub use execution_safety_port::fail_closed;
+
+/// Whether this workspace still matches its signed baseline.
+/// Returns evidence. Does not walk the disk and does not confine the process.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IntegrityEvidence {
+    pub bad_signature: bool,
+    pub path_difference: bool,
+    pub decoy_touched: bool,
+}
+
+pub trait WorkspaceIntegrity {
+    fn evidence(&self) -> IntegrityEvidence;
+}

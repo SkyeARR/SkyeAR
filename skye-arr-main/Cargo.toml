@@ -1,11 +1,33 @@
 [workspace]
 resolver = "3"
 members = [
-    "adapters/*",
-    "bins/*",
-    "crates/*",
-    "ports/*",
-    "domains/*",
+    "domains/foundation",
+    "domains/safety",
+    "domains/risk",
+    "domains/capital",
+    "domains/market",
+    "domains/execution",
+    "domains/advisory",
+    "domains/observe",
+    "domains/gateway",
+    "domains/mission",
+    "ports/driving",
+    "ports/chain",
+    "ports/journal",
+    "ports/safety",
+    "ports/model",
+    "ports/bot",
+    "adapters/chain",
+    "adapters/ethereum",
+    "adapters/solana",
+    "adapters/utxo",
+    "adapters/rpc",
+    "adapters/integrity",
+    "adapters/model",
+    "adapters/observe",
+    "bins/skye",
+    "bins/integrity",
+    "bins/mission",
 ]
 
 [workspace.package]
@@ -15,26 +37,33 @@ license = "Proprietary"
 publish = false
 
 [workspace.dependencies]
-core-pq = { path = "crates/core-pq" }
-core-channel = { path = "crates/core-channel" }
-core-types = { path = "crates/core-types" }
-core-fixed = { path = "crates/core-fixed" }
-core-error = { path = "crates/core-error" }
-core-time = { path = "crates/core-time" }
-core-bounded = { path = "crates/core-bounded" }
-core-integrity = { path = "crates/core-integrity" }
-core-resilience = { path = "crates/core-resilience" }
-core-journal = { path = "crates/core-journal" }
-core-store = { path = "crates/core-store" }
-core-lifecycle = { path = "crates/core-lifecycle" }
-core-observability = { path = "crates/core-observability" }
-core-policy = { path = "crates/core-policy" }
-
-model-port = { path = "ports/model-port" }
-chain-port = { path = "ports/chain-port" }
-market-port = { path = "ports/market-port" }
-notification-port = { path = "ports/notification-port" }
-
+domain-foundation = { path = "domains/foundation" }
+domain-safety = { path = "domains/safety" }
+domain-risk = { path = "domains/risk" }
+domain-capital = { path = "domains/capital" }
+domain-market = { path = "domains/market" }
+domain-execution = { path = "domains/execution" }
+domain-advisory = { path = "domains/advisory" }
+domain-observe = { path = "domains/observe" }
+domain-gateway = { path = "domains/gateway" }
+domain-mission = { path = "domains/mission" }
+port-driving = { path = "ports/driving" }
+port-chain = { path = "ports/chain" }
+port-journal = { path = "ports/journal" }
+port-safety = { path = "ports/safety" }
+port-model = { path = "ports/model" }
+port-bot = { path = "ports/bot" }
+chain-adapters = { path = "adapters/chain" }
+adapter-ethereum = { path = "adapters/ethereum" }
+adapter-solana = { path = "adapters/solana" }
+adapter-utxo = { path = "adapters/utxo" }
+adapter-rpc = { path = "adapters/rpc" }
+adapter-integrity = { path = "adapters/integrity" }
+adapter-model = { path = "adapters/model" }
+adapter-observe = { path = "adapters/observe" }
+skye = { path = "bins/skye" }
+integrity = { path = "bins/integrity" }
+mission = { path = "bins/mission" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

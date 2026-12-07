@@ -1,6 +1,9 @@
-use chain_adapters::safety_pipeline::{
-    self, ChainExecutor, ExecutionJournal, PipelineError, Proposal, ProposalSource,
-    RiskEvaluator, SafetyAuthority,
+#[path = "../../../domains/safety/src/safety_pipeline.rs"]
+mod safety_pipeline;
+
+use safety_pipeline::{
+    ChainExecutor, ExecutionJournal, PipelineError, Proposal, ProposalSource, RiskEvaluator,
+    SafetyAuthority,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
