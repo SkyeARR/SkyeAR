@@ -174,7 +174,7 @@ impl PrivateBundle {
 
         let seed = decode_secret::<32>("Ed25519 seed", &self.ed25519_seed)?;
         let derived_hex = hex::encode(
-            Ed25519Sk::from_bytes(seed.as_ref())
+            Ed25519Sk::from_bytes(&*seed)
                 .verifying_key()
                 .to_bytes(),
         );
@@ -183,10 +183,10 @@ impl PrivateBundle {
         }
 
         let ml_sk = decode_secret::<SK_LEN>("ML-DSA-65 secret key", &self.ml_dsa_65_sk)?;
-        ml_dsa_65::PrivateKey::try_from_bytes(ml_sk.as_slice())
+        ml_dsa_65::PrivateKey::try_from_bytes(*ml_sk)
             .map_err(|e| anyhow!("ML-DSA-65 secret key rejected: {e:?}"))?;
         let ml_pk = decode_exact::<PK_LEN>("ML-DSA-65 public key", &self.ml_dsa_65_pk)?;
-        ml_dsa_65::PublicKey::try_from_bytes(&ml_pk)
+        ml_dsa_65::PublicKey::try_from_bytes(ml_pk)
             .map_err(|e| anyhow!("ML-DSA-65 public key rejected: {e:?}"))?;
 
         Ok(PublicBundle {
@@ -214,15 +214,14 @@ pub fn sign_hybrid(pb: &PrivateBundle, msg: &[u8]) -> Result<HybridSignature> {
     let derived = pb.to_public()?;
 
     let seed = decode_secret::<32>("Ed25519 seed", &pb.ed25519_seed)?;
-    let ed_sig = Ed25519Sk::from_bytes(seed.as_ref()).sign(msg);
+    let ed_sig = Ed25519Sk::from_bytes(&*seed).sign(msg);
 
     let ml_sk_bytes = decode_secret::<SK_LEN>("ML-DSA-65 secret key", &pb.ml_dsa_65_sk)?;
-    let ml_sk = ml_dsa_65::PrivateKey::try_from_bytes(ml_sk_bytes.as_slice())
+    let ml_sk = ml_dsa_65::PrivateKey::try_from_bytes(*ml_sk_bytes)
         .map_err(|e| anyhow!("ML-DSA-65 secret key rejected: {e:?}"))?;
-    let ml_sig = ml_sk
+    let ml_sig_bytes = ml_sk
         .try_sign(msg, DOMAIN_CTX)
         .map_err(|e| anyhow!("ML-DSA-65 signing failed: {e:?}"))?;
-    let ml_sig_bytes = ml_sig.into_bytes();
     if ml_sig_bytes.len() != SIG_LEN {
         bail!("ML-DSA-65 signature length is {}, expected {SIG_LEN}", ml_sig_bytes.len());
     }
@@ -255,16 +254,12 @@ pub fn verify_hybrid(pk: &PublicBundle, msg: &[u8], sig: &HybridSignature) -> Re
         .verify_strict(msg, &Ed25519Sig::from_bytes(&sig_arr))
         .map_err(|_| anyhow!("Ed25519 signature did not verify"))?;
 
-    let ml_vk = ml_dsa_65::PublicKey::try_from_bytes(&decode_exact::<PK_LEN>(
+    let ml_vk = ml_dsa_65::PublicKey::try_from_bytes(decode_exact::<PK_LEN>(
         "ML-DSA-65 public key",
         &pk.ml_dsa_65,
     )?)
     .map_err(|e| anyhow!("ML-DSA-65 public key rejected: {e:?}"))?;
-    let ml_sig = ml_dsa_65::Signature::try_from_bytes(&decode_exact::<SIG_LEN>(
-        "ML-DSA-65 signature",
-        &sig.ml_dsa_65,
-    )?)
-    .map_err(|e| anyhow!("ML-DSA-65 signature rejected: {e:?}"))?;
+    let ml_sig = decode_exact::<SIG_LEN>("ML-DSA-65 signature", &sig.ml_dsa_65)?;
     if !ml_vk.verify(msg, &ml_sig, DOMAIN_CTX) {
         bail!("ML-DSA-65 signature did not verify");
     }

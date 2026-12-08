@@ -5,7 +5,8 @@
 //! - TCP bind and TCP connect are handled and not granted, so those calls
 //!   return EACCES. UDP is not a Landlock network right.
 //! - reads of `root` are `ReadFile` and `ReadDir` only.
-//! - writes are limited to the alert log and the lock file.
+//! - the only granted write is the lock file. The alert log arrives as a
+//!   pre-opened write-only append descriptor and keeps no path rights.
 //! - when `quarantine` is true, the tree also gets `RemoveFile` and `Refer`,
 //!   and the quarantine directory gets the rights needed to receive a
 //!   renamed regular file. The tree does not get `WriteFile`, `MakeSym`,
@@ -18,24 +19,25 @@
 use anyhow::{bail, Context, Result};
 use std::path::Path;
 
+/// The alert log is not a path rule: the caller opens it write-only append
+/// before this call, so the confined process holds an appending descriptor
+/// and has no path rights to truncate or replace it.
 #[cfg(target_os = "linux")]
 pub fn confine(
     root: &Path,
-    alert_log: &Path,
     quarantine_dir: &Path,
     lock_file: &Path,
     quarantine: bool,
 ) -> Result<()> {
     use landlock::{
-        path_beneath_rules, Access, AccessFs, AccessNet, Ruleset, RulesetAttr,
-        RulesetCreatedAttr, RulesetStatus, ABI,
+        path_beneath_rules, AccessFs, AccessNet, CompatLevel, Compatible,
+        Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus,
     };
 
-    let abi = ABI::new_current();
-    if abi < ABI::V4 {
-        bail!("landlock ABI {abi:?} cannot deny TCP connect; need ABI v4 (Linux 6.7) or newer");
-    }
-    for path in [root, alert_log, lock_file] {
+    // The handled rights below include IoctlDev, so with HardRequirement a
+    // kernel below Landlock ABI v5 (Linux 6.10) is an error, never a silent
+    // downgrade. TCP denial has its floor at ABI v4 (Linux 6.7).
+    for path in [root, lock_file] {
         if !path.exists() {
             bail!("landlock path does not exist: {}", path.display());
         }
@@ -59,10 +61,29 @@ pub fn confine(
         | AccessFs::RemoveFile
         | AccessFs::Refer;
 
+    // Handle every filesystem right the pinned ABI knows, named explicitly
+    // so a review can see exactly what is denied by default.
+    let all_fs = AccessFs::Execute
+        | AccessFs::WriteFile
+        | AccessFs::ReadFile
+        | AccessFs::ReadDir
+        | AccessFs::RemoveDir
+        | AccessFs::RemoveFile
+        | AccessFs::MakeChar
+        | AccessFs::MakeBlock
+        | AccessFs::MakeReg
+        | AccessFs::MakeSock
+        | AccessFs::MakeFifo
+        | AccessFs::MakeSym
+        | AccessFs::Refer
+        | AccessFs::Truncate
+        | AccessFs::IoctlDev;
+    let all_net = AccessNet::BindTcp | AccessNet::ConnectTcp;
     let mut ruleset = Ruleset::default()
-        .handle_access(AccessFs::from_all(abi))
+        .set_compatibility(CompatLevel::HardRequirement)
+        .handle_access(all_fs)
         .context("landlock: handle filesystem access")?
-        .handle_access(AccessNet::from_all(abi))
+        .handle_access(all_net)
         .context("landlock: handle TCP bind and connect")?
         .create()
         .context("landlock: create ruleset")?;
@@ -70,7 +91,7 @@ pub fn confine(
     ruleset = ruleset
         .add_rules(path_beneath_rules([root], tree_read))
         .with_context(|| format!("landlock: read rule for {}", root.display()))?;
-    for path in [alert_log, lock_file] {
+    for path in [lock_file] {
         ruleset = ruleset
             .add_rules(path_beneath_rules([path], file_write))
             .with_context(|| format!("landlock: write rule for {}", path.display()))?;
@@ -87,9 +108,7 @@ pub fn confine(
     }
 
     let status = ruleset.restrict_self().context("landlock: restrict_self")?;
-    if status.ruleset != RulesetStatus::FullyEnforced
-        || status.no_new_privs != RulesetStatus::FullyEnforced
-    {
+    if status.ruleset != RulesetStatus::FullyEnforced || !status.no_new_privs {
         bail!(
             "landlock is not fully enforced (ruleset={:?}, no_new_privs={:?})",
             status.ruleset,

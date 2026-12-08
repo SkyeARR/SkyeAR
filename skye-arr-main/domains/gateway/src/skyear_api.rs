@@ -4,33 +4,49 @@
 //! authentication secrets, module calls, backtesting, agent missions, exploration,
 //! evolution proposals, clocks, and logging behind explicit ports.
 
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use subtle::ConstantTimeEq;
 
 pub const NAME: &str = "skyear_api";
-pub const VERSION: &str = "1.0-rust";
+pub const VERSION: &str = "1.1-rust";
+
+/// Routes that also require the operator-grant credential. A normal API key
+/// alone is not enough; the grant is checked in addition to the key.
+const OPERATOR_ROUTES: &[&str] = &[
+    "/gate/resume",
+    "/oracle/unlock",
+    "/api/agent/mission",
+    "/api/evolution/propose",
+];
+
+const BEARER_PREFIX: &str = "Bearer ";
 
 #[derive(Clone, Debug)]
 pub struct ApiPolicy {
     pub cors_origin: String,
     pub api_key: Option<String>,
+    pub operator_grant: Option<String>,
     pub request_body_limit: usize,
     pub request_body_timeout: Duration,
     pub post_requests_per_second: u32,
     pub action_timeout: Duration,
     pub shutdown_timeout: Duration,
     pub max_identifier_len: usize,
+    pub max_header_bytes: usize,
 }
 impl Default for ApiPolicy {
     fn default() -> Self {
-        Self { cors_origin: "*".into(), api_key: None,
+        Self { cors_origin: String::new(), api_key: None, operator_grant: None,
             request_body_limit: 64_000,
             request_body_timeout: Duration::from_secs(5),
             post_requests_per_second: 5,
             action_timeout: Duration::from_secs(45),
             shutdown_timeout: Duration::from_secs(3),
-            max_identifier_len: 256 }
+            max_identifier_len: 256,
+            max_header_bytes: 16_384 }
     }
 }
 
@@ -41,7 +57,14 @@ pub struct Request {
     pub method: Method,
     pub path: String,
     pub authorization: Option<String>,
+    pub operator_grant: Option<String>,
     pub correlation_id: String,
+    /// Raw body size in bytes, measured by the transport before parsing.
+    pub body_bytes: usize,
+    /// Time the transport spent receiving the body.
+    pub receive_elapsed: Duration,
+    /// Total size of the request headers in bytes.
+    pub header_bytes: usize,
     pub body: BTreeMap<String, Value>,
 }
 #[derive(Clone, Debug)]
@@ -80,7 +103,7 @@ pub trait Journal: Send + Sync + 'static {
 struct Bucket { tokens_milli: u64, last_refill: Instant }
 struct State {
     modules: HashMap<String,Arc<dyn ApiModule>>,
-    buckets: HashMap<String,Bucket>,
+    buckets: HashMap<[u8;32],Bucket>,
     running: bool,
     shutting_down: bool,
     total_requests: u64,
@@ -107,8 +130,19 @@ pub struct skyear_api {
 impl skyear_api {
     pub fn new(journal: Arc<dyn Journal>, policy: ApiPolicy) -> Result<Self,ApiError> {
         if policy.request_body_limit == 0 || policy.request_body_timeout.is_zero()
-            || policy.post_requests_per_second == 0 || policy.action_timeout.is_zero() {
+            || policy.post_requests_per_second == 0 || policy.action_timeout.is_zero()
+            || policy.max_header_bytes == 0 {
             return Err(ApiError { status: 500, message: "invalid API policy".into() });
+        }
+        match &policy.api_key {
+            Some(key) if !key.is_empty() => {}
+            _ => return Err(ApiError { status: 500,
+                message: "API key is required and must not be empty".into() }),
+        }
+        match &policy.operator_grant {
+            Some(grant) if !grant.is_empty() => {}
+            _ => return Err(ApiError { status: 500,
+                message: "operator grant is required and must not be empty".into() }),
         }
         Ok(Self { journal, policy, state: Mutex::new(State {
             modules: HashMap::new(), buckets: HashMap::new(), running: false,
@@ -135,7 +169,7 @@ impl skyear_api {
     pub fn handle(&self, request: &Request) -> Response {
         let started = Instant::now();
         let path = request.path.split('?').next().unwrap_or(&request.path).to_owned();
-        let result = self.dispatch(request,&path);
+        let result = self.pre_dispatch(request).and_then(|()| self.dispatch(request,&path));
         let response = match result {
             Ok((status,body)) => self.response(status,body,&request.correlation_id),
             Err(error) => {
@@ -158,14 +192,30 @@ impl skyear_api {
         response
     }
 
+    /// Transport-level gates applied before the body is touched: header size
+    /// and raw body size or receive time beyond the policy are rejected.
+    fn pre_dispatch(&self, request:&Request) -> Result<(),ApiError> {
+        if request.header_bytes > self.policy.max_header_bytes {
+            return Err(ApiError{status:431,message:"request headers too large".into()});
+        }
+        if request.body_bytes > self.policy.request_body_limit
+            || request.receive_elapsed > self.policy.request_body_timeout {
+            return Err(ApiError{status:413,message:"request body too large or too slow".into()});
+        }
+        Ok(())
+    }
+
     fn dispatch(&self, request:&Request, path:&str)
         -> Result<(u16,BTreeMap<String,Value>),ApiError> {
         { let state=self.state.lock().map_err(|_|internal("API lock poisoned"))?;
           if !state.running || state.shutting_down { return Err(ApiError{status:503,message:"API unavailable".into()}); } }
         if request.method==Method::Options { return Ok((204,BTreeMap::new())); }
+        if !self.authorized(request) { return Err(ApiError{status:401,message:"unauthorized".into()}); }
+        if OPERATOR_ROUTES.contains(&path) && !self.operator_authorized(request) {
+            return Err(ApiError{status:403,message:"operator grant required".into()});
+        }
         if request.method==Method::Post {
-            if !self.authorized(request) { return Err(ApiError{status:401,message:"unauthorized".into()}); }
-            if !self.take_token(path) { return Err(ApiError{status:429,message:"too many requests".into()}); }
+            if !self.take_token(request,path) { return Err(ApiError{status:429,message:"too many requests".into()}); }
         }
         match (request.method,path) {
             (Method::Get,"/status") => Ok((200,self.aggregate_status())),
@@ -210,13 +260,153 @@ impl skyear_api {
     }
     fn deep_health(&self)->BTreeMap<String,Value>{let modules=self.state.lock().unwrap().modules.clone();let mut checks=BTreeMap::new();let mut all=true;for(key,module)in modules{let ok=module.health_check().unwrap_or(false);all&=ok;checks.insert(key,Value::Bool(ok));}BTreeMap::from([("status".into(),Value::Text(if all{"ok"}else{"degraded"}.into())),("uptimeMs".into(),Value::Integer(i128::from(ms(self.started.elapsed())))),("clock".into(),Value::Integer(i128::from(wall()))),("checks".into(),Value::Object(checks))])}
     fn risk_status(&self)->Result<(u16,BTreeMap<String,Value>),ApiError>{let mut out=BTreeMap::new();for(key,module_name)in [("engine","riskEngine"),("conductor","riskConductor")]{let value=self.state.lock().unwrap().modules.get(module_name).cloned().and_then(|m|m.status().ok()).map(Value::Object).unwrap_or(Value::Object(BTreeMap::new()));out.insert(key.into(),value);}Ok((200,out))}
-    fn authorized(&self,request:&Request)->bool{match &self.policy.api_key{None=>true,Some(key)=>request.authorization.as_deref()==Some(&format!("Bearer {key}"))}}
-    fn take_token(&self,endpoint:&str)->bool{let mut s=self.state.lock().unwrap();let cap=u64::from(self.policy.post_requests_per_second)*1000;let now=Instant::now();let e=s.buckets.entry(endpoint.into()).or_insert(Bucket{tokens_milli:cap,last_refill:now});let elapsed=now.duration_since(e.last_refill).as_millis()as u64;e.tokens_milli=e.tokens_milli.saturating_add(elapsed*u64::from(self.policy.post_requests_per_second)).min(cap);e.last_refill=now;if e.tokens_milli<1000{return false}e.tokens_milli-=1000;true}
+    fn authorized(&self,request:&Request)->bool{
+        let key=match &self.policy.api_key{Some(k)=>k,None=>return false};
+        bearer_eq(request.authorization.as_deref(),key)
+    }
+    fn operator_authorized(&self,request:&Request)->bool{
+        let grant=match &self.policy.operator_grant{Some(g)=>g,None=>return false};
+        let presented=match &request.operator_grant{Some(g)=>g,None=>return false};
+        presented.as_bytes().ct_eq(grant.as_bytes()).into()
+    }
+    /// Bucket key is the SHA-256 of the authenticated key and the path, so a
+    /// caller cannot spend another key's allowance and buckets never hold the
+    /// raw credential.
+    fn bucket_key(&self,path:&str)->[u8;32]{
+        let key=self.policy.api_key.as_deref().unwrap_or("");
+        let mut h=Sha256::new();
+        h.update(key.as_bytes());
+        h.update([0u8]);
+        h.update(path.as_bytes());
+        h.finalize().into()
+    }
+    fn take_token(&self,request:&Request,path:&str)->bool{
+        if !self.authorized(request){return false}
+        let bucket_key=self.bucket_key(path);
+        let mut s=self.state.lock().unwrap();let cap=u64::from(self.policy.post_requests_per_second)*1000;let now=Instant::now();let e=s.buckets.entry(bucket_key).or_insert(Bucket{tokens_milli:cap,last_refill:now});let elapsed=now.duration_since(e.last_refill).as_millis()as u64;e.tokens_milli=e.tokens_milli.saturating_add(elapsed*u64::from(self.policy.post_requests_per_second)).min(cap);e.last_refill=now;if e.tokens_milli<1000{return false}e.tokens_milli-=1000;true}
     fn response(&self,status:u16,body:BTreeMap<String,Value>,id:&str)->Response{let mut headers=self.headers(id);headers.insert("Content-Type".into(),"application/json".into());Response{status,headers,body}}
     fn error_response(&self,status:u16,message:&str,id:&str)->Response{self.response(status,BTreeMap::from([("error".into(),Value::Text(message.into())),("correlationId".into(),Value::Text(id.into()))]),id)}
-    fn headers(&self,id:&str)->BTreeMap<String,String>{BTreeMap::from([("Access-Control-Allow-Origin".into(),self.policy.cors_origin.clone()),("Access-Control-Allow-Methods".into(),"GET, POST, OPTIONS".into()),("Access-Control-Allow-Headers".into(),"Content-Type, Authorization, X-Correlation-Id".into()),("X-Content-Type-Options".into(),"nosniff".into()),("X-Correlation-Id".into(),id.into()),("Vary".into(),"Origin".into())])}
+    fn headers(&self,id:&str)->BTreeMap<String,String>{let mut h=BTreeMap::from([("Access-Control-Allow-Methods".into(),"GET, POST, OPTIONS".into()),("Access-Control-Allow-Headers".into(),"Content-Type, Authorization, X-Operator-Grant, X-Correlation-Id".into()),("X-Content-Type-Options".into(),"nosniff".into()),("X-Correlation-Id".into(),id.into()),("Vary".into(),"Origin".into())]);if !self.policy.cors_origin.is_empty(){h.insert("Access-Control-Allow-Origin".into(),self.policy.cors_origin.clone());}h}
     pub fn get_skye_status(&self)->ApiStatus{let s=self.state.lock().unwrap();ApiStatus{component:NAME,version:VERSION,running:s.running,shutting_down:s.shutting_down,registered_modules:s.modules.keys().cloned().collect(),total_requests:s.total_requests,errors:s.errors,uptime_ms:ms(self.started.elapsed()),wall_ms:wall()}}
     pub fn stop_api(&self)->Result<(),ApiError>{let mut s=self.state.lock().map_err(|_|internal("API lock poisoned"))?;if s.shutting_down{return Ok(())}s.shutting_down=true;s.running=false;s.buckets.clear();drop(s);self.journal.append(&JournalEvent::Stopped{wall_ms:wall(),mono_ms:ms(self.started.elapsed())})}
 }
+fn bearer_eq(header:Option<&str>,expected:&str)->bool{
+    let raw=match header.and_then(|h|h.strip_prefix(BEARER_PREFIX)){Some(r)=>r,None=>return false};
+    raw.as_bytes().ct_eq(expected.as_bytes()).into()
+}
 fn require(body:&BTreeMap<String,Value>,fields:&[&str])->Result<(),ApiError>{let missing=fields.iter().filter(|f|!body.contains_key(**f)||matches!(body.get(**f),Some(Value::Null))).cloned().collect::<Vec<_>>();if missing.is_empty(){Ok(())}else{Err(ApiError{status:422,message:format!("missing fields: {}",missing.join(", "))})}}
 fn internal(message:&str)->ApiError{ApiError{status:500,message:message.into()}}fn ms(d:Duration)->u64{d.as_millis().try_into().unwrap_or(u64::MAX)}fn us(d:Duration)->u64{d.as_micros().try_into().unwrap_or(u64::MAX)}fn wall()->u64{SystemTime::now().duration_since(UNIX_EPOCH).map(ms).unwrap_or(0)}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoopJournal;
+    impl Journal for NoopJournal {
+        fn append(&self, _event: &JournalEvent) -> Result<(),ApiError> { Ok(()) }
+    }
+
+    fn policy() -> ApiPolicy {
+        ApiPolicy { api_key: Some("test-key".into()),
+            operator_grant: Some("test-grant".into()), ..ApiPolicy::default() }
+    }
+
+    fn api(policy: ApiPolicy) -> skyear_api {
+        match skyear_api::new(Arc::new(NoopJournal), policy) {
+            Ok(api) => api,
+            Err(_) => unreachable!("test policy must construct"),
+        }
+    }
+
+    fn request(method: Method, path: &str) -> Request {
+        Request { method, path: path.into(),
+            authorization: Some("Bearer test-key".into()), operator_grant: None,
+            correlation_id: "c".into(), body_bytes: 0,
+            receive_elapsed: Duration::ZERO, header_bytes: 0, body: BTreeMap::new() }
+    }
+
+    #[test]
+    fn construction_refuses_missing_or_empty_key() {
+        assert!(skyear_api::new(Arc::new(NoopJournal), ApiPolicy::default()).is_err());
+        let empty = ApiPolicy { api_key: Some(String::new()),
+            operator_grant: Some("g".into()), ..ApiPolicy::default() };
+        assert!(skyear_api::new(Arc::new(NoopJournal), empty).is_err());
+    }
+
+    #[test]
+    fn construction_refuses_missing_operator_grant() {
+        let no_grant = ApiPolicy { api_key: Some("k".into()),
+            operator_grant: None, ..ApiPolicy::default() };
+        assert!(skyear_api::new(Arc::new(NoopJournal), no_grant).is_err());
+    }
+
+    #[test]
+    fn get_requires_authentication() {
+        let api = api(policy());
+        assert!(api.start_api().is_ok());
+        let mut req = request(Method::Get, "/status");
+        req.authorization = None;
+        assert_eq!(api.handle(&req).status, 401);
+        req.authorization = Some("Bearer wrong".into());
+        assert_eq!(api.handle(&req).status, 401);
+        req.authorization = Some("test-key".into());
+        assert_eq!(api.handle(&req).status, 401);
+    }
+
+    #[test]
+    fn authenticated_get_is_served() {
+        let api = api(policy());
+        assert!(api.start_api().is_ok());
+        assert_eq!(api.handle(&request(Method::Get, "/status")).status, 200);
+    }
+
+    #[test]
+    fn options_skips_authentication() {
+        let api = api(policy());
+        assert!(api.start_api().is_ok());
+        let mut req = request(Method::Options, "/status");
+        req.authorization = None;
+        assert_eq!(api.handle(&req).status, 204);
+    }
+
+    #[test]
+    fn operator_routes_require_the_grant() {
+        let api = api(policy());
+        assert!(api.start_api().is_ok());
+        for route in OPERATOR_ROUTES {
+            assert_eq!(api.handle(&request(Method::Post, route)).status, 403,
+                "route {route} must reject a bare API key");
+            let mut granted = request(Method::Post, route);
+            granted.operator_grant = Some("test-grant".into());
+            assert_ne!(api.handle(&granted).status, 403,
+                "route {route} must accept the operator grant");
+        }
+        let mut plain = request(Method::Post, "/ssf/step");
+        plain.operator_grant = None;
+        assert_eq!(api.handle(&plain).status, 503);
+    }
+
+    #[test]
+    fn body_and_header_limits_are_enforced_before_dispatch() {
+        let api = api(policy());
+        assert!(api.start_api().is_ok());
+        let mut big = request(Method::Post, "/ssf/step");
+        big.body_bytes = api.policy.request_body_limit + 1;
+        assert_eq!(api.handle(&big).status, 413);
+        let mut slow = request(Method::Post, "/ssf/step");
+        slow.receive_elapsed = api.policy.request_body_timeout + Duration::from_secs(1);
+        assert_eq!(api.handle(&slow).status, 413);
+        let mut headers = request(Method::Get, "/status");
+        headers.header_bytes = api.policy.max_header_bytes + 1;
+        assert_eq!(api.handle(&headers).status, 431);
+    }
+
+    #[test]
+    fn default_cors_origin_is_empty() {
+        assert!(ApiPolicy::default().cors_origin.is_empty());
+        let api = api(policy());
+        assert!(api.start_api().is_ok());
+        let response = api.handle(&request(Method::Get, "/status"));
+        assert!(!response.headers.contains_key("Access-Control-Allow-Origin"));
+    }
+}

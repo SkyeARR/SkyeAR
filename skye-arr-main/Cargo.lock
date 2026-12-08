@@ -511,6 +511,8 @@ name = "domain-gateway"
 version = "0.1.0"
 dependencies = [
  "domain-foundation",
+ "sha2",
+ "subtle",
 ]
 
 [[package]]
@@ -525,6 +527,7 @@ name = "domain-mission"
 version = "0.1.0"
 dependencies = [
  "domain-foundation",
+ "subtle",
 ]
 
 [[package]]
@@ -555,6 +558,7 @@ dependencies = [
  "port-chain",
  "port-driving",
  "port-journal",
+ "subtle",
 ]
 
 [[package]]

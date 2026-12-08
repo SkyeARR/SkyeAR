@@ -26,6 +26,36 @@ pub use btcface::ChainAdapter;
 
 use port_driving::{PipelineError, Proposal};
 
+/// A proposal that safety authorized and the journal durably recorded.
+///
+/// The field is private and the constructor is crate-private: a plan can
+/// only come from [`seal_authorized`], whose sole call site is
+/// `domain_safety::safety_pipeline`. That single-call-site rule is enforced
+/// by a CI check.
+#[derive(Debug)]
+pub struct AuthorizedPlan {
+    proposal: Proposal,
+}
+
+impl AuthorizedPlan {
+    pub(crate) fn new(proposal: Proposal) -> Self {
+        Self { proposal }
+    }
+
+    /// The authorized proposal. Read-only: a plan cannot be edited after the
+    /// journal recorded it.
+    pub fn proposal(&self) -> &Proposal {
+        &self.proposal
+    }
+}
+
+/// Seals an authorized proposal into an [`AuthorizedPlan`]. Call this only
+/// from the safety pipeline, and only after the journal append has returned
+/// `Ok`. CI rejects any other call site.
+pub fn seal_authorized(proposal: Proposal) -> AuthorizedPlan {
+    AuthorizedPlan::new(proposal)
+}
+
 pub trait ChainExecutor {
-    fn execute_authorized(&self, proposal: &Proposal) -> Result<(), PipelineError>;
+    fn execute_authorized(&self, plan: &AuthorizedPlan) -> Result<(), PipelineError>;
 }

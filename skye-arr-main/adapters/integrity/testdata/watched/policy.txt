@@ -1,0 +1,2 @@
+SkyeAR integrity fixture.
+These bytes are baselined and must not change.

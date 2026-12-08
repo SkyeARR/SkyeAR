@@ -49,7 +49,7 @@ fn wire(
     let (registry_journal, policy) = registry_parts?;
     let registry = adapter_registry::AdapterRegistry::new(registry_journal, policy).ok()?;
     registry.boot(adapters).ok()?;
-    let _ = app.create_all_adapters();
+    app.create_all_adapters().ok()?;
     let _ = bootstrap::BOOTSTRAP_VERSION;
     Some(())
 }
@@ -58,7 +58,7 @@ fn name_adapters() {
     let _ = (
         chain_adapters::Bitcoinchainadapter::SCHEMA_VERSION,
         chain_adapters::ChainExecutionAdapter::SCHEMA_VERSION,
-        chain_adapters::EthChainAdapter::SCHEMA_VERSION,
+        chain_adapters::EthChainAdapter::VERSION,
         chain_adapters::priority_lane_strategy_v2::VERSION,
         adapter_ethereum::Etherumadapter::SCHEMA_VERSION,
         adapter_solana::SolanaChainAdapter::SCHEMA_VERSION,
@@ -69,7 +69,6 @@ fn name_adapters() {
         std::any::type_name::<adapter_model::mind_adapter::AdapterConfig>(),
         adapter_observe::core_mcp_adapter::VERSION,
         adapter_observe::redteam_mcp_adapter::VERSION,
-        std::any::type_name::<adapter_observe::core_pq_adapter::CorePqVerifier>(),
         adapter_integrity::crypto::ALGO_ID,
     );
 }

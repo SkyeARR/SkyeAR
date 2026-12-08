@@ -2,6 +2,11 @@
 
 pub mod core_mcp_adapter;
 pub mod redteam_mcp_adapter;
+// core_pq_adapter bridges a `core_pq` crate that is not a dependency of this
+// workspace, and it names the domain-observe dashboard, which an adapter may
+// not depend on. It stays in the tree, gated off, until the port it should
+// implement exists.
+#[cfg(feature = "core-pq")]
 pub mod core_pq_adapter;
 
 pub use core_mcp_adapter::AdapterError;
@@ -11,4 +16,5 @@ pub use redteam_mcp_adapter::RedteamError;
 pub use redteam_mcp_adapter::SimulationStatus;
 pub use redteam_mcp_adapter::RedteamStatus;
 pub use redteam_mcp_adapter::RedteamMcpAdapter;
+#[cfg(feature = "core-pq")]
 pub use core_pq_adapter::CorePqVerifier;

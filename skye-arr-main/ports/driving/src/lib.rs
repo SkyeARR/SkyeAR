@@ -65,6 +65,10 @@ pub struct MissionRequest {
 #[derive(Clone, Debug)]
 pub struct IntegrityManifest {
     pub entries: std::collections::BTreeMap<String, String>,
+    /// Ed25519 signature over the canonical manifest, hex-encoded.
+    pub ed25519_signature: String,
+    /// ML-DSA-65 signature over the canonical manifest, hex-encoded.
+    pub ml_dsa_65_signature: String,
 }
 
 #[derive(Clone, Debug)]

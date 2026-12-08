@@ -1,0 +1,78 @@
+name: boundaries
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+jobs:
+  dependency-boundaries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Domains must not depend on adapters
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd skye-arr-main
+          if grep -nE '^[[:space:]]*(adapter-[a-z0-9-]+|chain-adapters)[[:space:]]*=' domains/*/Cargo.toml; then
+            echo "::error::a domain crate declares a dependency on an adapter crate"
+            exit 1
+          fi
+          echo "no domain-to-adapter dependencies"
+
+      - name: AuthorizedPlan has exactly one call site
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd skye-arr-main
+          calls=$(grep -rn 'seal_authorized(' --include='*.rs' . \
+            | grep -v 'ports/chain/src/lib.rs' | grep -v 'pub use' || true)
+          printf '%s\n' "$calls"
+          count=$(printf '%s' "$calls" | grep -c . || true)
+          if [ "$count" -ne 1 ]; then
+            echo "::error::seal_authorized must be called only from safety_pipeline"
+            exit 1
+          fi
+          printf '%s' "$calls" | grep -q 'domains/safety/src/safety_pipeline.rs'
+
+  integrity-baseline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the watchdog
+        run: cargo build --locked -p integrity --manifest-path skye-arr-main/Cargo.toml
+
+      - name: Committed tree matches the dual-signed baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd skye-arr-main
+          cargo run --locked -q -p integrity --bin codebase-watchdog -- \
+            check adapters/integrity/testdata/watched \
+            --public-key adapters/integrity/testdata/public.pub
+
+      - name: Drift fails the check
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd skye-arr-main
+          fixture=adapters/integrity/testdata/watched
+          cp "$fixture/policy.txt" /tmp/policy.txt.bak
+          echo drift >> "$fixture/policy.txt"
+          set +e
+          cargo run --locked -q -p integrity --bin codebase-watchdog -- \
+            check "$fixture" --public-key adapters/integrity/testdata/public.pub
+          code=$?
+          set -e
+          cp /tmp/policy.txt.bak "$fixture/policy.txt"
+          if [ "$code" -ne 1 ]; then
+            echo "::error::expected exit 1 on drift, got $code"
+            exit 1
+          fi
+          echo "drift detected as required"

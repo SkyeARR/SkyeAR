@@ -97,7 +97,7 @@ pub trait Journal: Send + Sync + 'static {
     fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), BoundaryError>;
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ViolationKind { ForbiddenPath, ForbiddenFilename, ForbiddenSymbol }
 #[derive(Clone, Debug)]
 pub struct BoundaryViolation {

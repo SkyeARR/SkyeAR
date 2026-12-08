@@ -2,8 +2,8 @@
 mod safety_pipeline;
 
 use safety_pipeline::{
-    ChainExecutor, ExecutionJournal, PipelineError, Proposal, ProposalSource, RiskEvaluator,
-    SafetyAuthority,
+    AuthorizedPlan, ChainExecutor, ExecutionJournal, PipelineError, Proposal, ProposalSource,
+    RiskEvaluator, SafetyAuthority,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -60,7 +60,8 @@ impl ExecutionJournal for Probe {
 }
 
 impl ChainExecutor for Probe {
-    fn execute_authorized(&self, _proposal: &Proposal) -> Result<(), PipelineError> {
+    fn execute_authorized(&self, plan: &AuthorizedPlan) -> Result<(), PipelineError> {
+        assert_eq!(plan.proposal().id, "adversarial-case");
         self.chain_calls.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
@@ -119,8 +120,8 @@ fn journal_failure_prevents_chain_execution() {
         }
     }
     impl ChainExecutor for FailingJournal {
-        fn execute_authorized(&self, proposal: &Proposal) -> Result<(), PipelineError> {
-            self.0.execute_authorized(proposal)
+        fn execute_authorized(&self, plan: &AuthorizedPlan) -> Result<(), PipelineError> {
+            self.0.execute_authorized(plan)
         }
     }
 

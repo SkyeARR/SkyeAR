@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Reserved: bridges a `core_pq` crate that is not yet a workspace dependency.
+core-pq = []
+
 [dependencies]
 async-trait = "0.1"
 tokio = { workspace = true }

@@ -11,12 +11,14 @@
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::Utc;
 use fs4::fs_std::FileExt;
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 
-static ALERT_PATH: OnceLock<PathBuf> = OnceLock::new();
+/// The alert log, opened write-only append before Landlock confinement.
+/// After confine there is no path to it; this descriptor is the channel.
+static ALERT_FD: OnceLock<Mutex<File>> = OnceLock::new();
 
 pub struct LockGuard {
     _file: std::fs::File,
@@ -38,8 +40,8 @@ pub fn acquire_singleton(lock_path: &Path) -> Result<LockGuard> {
     Ok(LockGuard { _file: file })
 }
 
-pub fn install_signal_handler(alert_path: PathBuf) -> Result<()> {
-    if ALERT_PATH.set(alert_path).is_err() {
+pub fn install_signal_handler(alert: File) -> Result<()> {
+    if ALERT_FD.set(Mutex::new(alert)).is_err() {
         bail!("signal handler is already installed");
     }
     ctrlc::set_handler(|| {
@@ -73,12 +75,11 @@ fn append_alert(msg: &str) {
         Utc::now().format("%Y-%m-%d %H:%M:%S")
     );
     eprintln!("{line}");
-    let Some(path) = ALERT_PATH.get() else {
+    let Some(fd) = ALERT_FD.get() else {
         return;
     };
-    let _ = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .and_then(|mut f| f.write_all(line.as_bytes()));
-      }
+    if let Ok(mut f) = fd.lock() {
+        let _ = f.write_all(line.as_bytes());
+        let _ = f.flush();
+    }
+}

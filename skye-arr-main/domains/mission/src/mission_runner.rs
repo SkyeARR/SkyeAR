@@ -11,6 +11,7 @@ use std::error::Error;
 use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use subtle::ConstantTimeEq;
 
 pub const VERSION: &str = "3.0-rust";
 
@@ -109,6 +110,10 @@ pub struct MissionRequest {
 #[derive(Clone, Debug)]
 pub struct IntegrityManifest {
     pub entries: BTreeMap<String, String>,
+    /// Ed25519 signature over the canonical manifest, hex-encoded.
+    pub ed25519_signature: String,
+    /// ML-DSA-65 signature over the canonical manifest, hex-encoded.
+    pub ml_dsa_65_signature: String,
 }
 impl IntegrityManifest {
     fn validate(&self, max: usize) -> Result<(), RunnerError> {
@@ -123,6 +128,17 @@ impl IntegrityManifest {
                     "manifest contains a non-SHA-256 digest", false));
             }
         }
+        // A SHA-256-only manifest is not accepted: both signatures of the
+        // dual-signed baseline must be present and hex-encoded.
+        for (name, signature) in [("ed25519", &self.ed25519_signature),
+            ("ml-dsa-65", &self.ml_dsa_65_signature)] {
+            if signature.is_empty()
+                || signature.len() % 2 != 0
+                || !signature.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err(RunnerError::new(FailureClass::Integrity,
+                    format!("manifest is missing a valid {name} signature"), false));
+            }
+        }
         Ok(())
     }
 }
@@ -132,9 +148,13 @@ pub trait OperatorLockSource: Send + Sync + 'static {
 }
 pub trait ManifestVerifier: Send + Sync + 'static {
     fn verify(&self, manifest: &IntegrityManifest) -> Result<ManifestReceipt, RunnerError>;
+    /// Whether this verifier checks the dual-signed Ed25519 + ML-DSA-65
+    /// baseline produced by the integrity adapter. A verifier that does not
+    /// is refused before bootstrap.
+    fn verifies_dual_signed_baseline(&self) -> bool;
 }
 #[derive(Clone, Debug)]
-pub struct ManifestReceipt { pub manifest_digest: [u8; 32] }
+pub struct ManifestReceipt { pub manifest_digest: [u8; 32], pub dual_signed: bool }
 
 pub trait MissionAgent: Send + Sync + 'static {
     fn execute(&self, objective: &str, maximum_turns: u32)
@@ -253,6 +273,10 @@ impl MissionRunner {
         self.ensure_running()?;
         validate_request(&request, &self.policy)?;
         manifest.validate(self.policy.max_identifier_len)?;
+        if !self.manifest_verifier.verifies_dual_signed_baseline() {
+            return Err(RunnerError::new(FailureClass::Integrity,
+                "manifest verifier is not checking the dual-signed baseline", false));
+        }
         if let Some(reason) = self.operator_lock.lock_reason()? {
             return Err(RunnerError::new(FailureClass::OperatorLock,
                 format!("operator lock is active: {}", bounded(reason, 256)), false));
@@ -283,6 +307,10 @@ impl MissionRunner {
     fn run_inner(&self, request: &MissionRequest, manifest: &IntegrityManifest,
         started: Instant) -> Result<RunReport, RunnerError> {
         let manifest_receipt = self.manifest_verifier.verify(manifest)?;
+        if !manifest_receipt.dual_signed {
+            return Err(RunnerError::new(FailureClass::Integrity,
+                "manifest receipt is not from the dual-signed baseline", false));
+        }
         let services = self.bootstrap.initialize(manifest, request)?;
         let maximum_turns = request.maximum_turns.unwrap_or(self.policy.maximum_turns);
         let transcript_root = self.transcript_root(request, &manifest_receipt, &services,
@@ -345,7 +373,10 @@ impl MissionRunner {
     pub fn verify_transcript(&self, expected: [u8; 32])
         -> TranscriptVerification {
         let mut state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
-        if state.transcript_root == Some(expected) {
+        let matches = state.transcript_root
+            .map(|root| bool::from(root.ct_eq(&expected)))
+            .unwrap_or(false);
+        if matches {
             state.mismatch_count = 0;
             return TranscriptVerification { ok: true, recoverable: false,
                 mismatches: 0, threshold: self.policy.transcript_mismatch_threshold };
@@ -451,3 +482,120 @@ fn poison<T>(_error: std::sync::PoisonError<T>) -> RunnerError {
 }
 fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
 fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoLock;
+    impl OperatorLockSource for NoLock {
+        fn lock_reason(&self) -> Result<Option<String>, RunnerError> { Ok(None) }
+    }
+
+    struct Verifier { reports_dual: bool, receipt_dual: bool }
+    impl ManifestVerifier for Verifier {
+        fn verify(&self, _manifest: &IntegrityManifest) -> Result<ManifestReceipt, RunnerError> {
+            Ok(ManifestReceipt { manifest_digest: [7; 32], dual_signed: self.receipt_dual })
+        }
+        fn verifies_dual_signed_baseline(&self) -> bool { self.reports_dual }
+    }
+
+    struct NoopAgent;
+    impl MissionAgent for NoopAgent {
+        fn execute(&self, _objective: &str, _maximum_turns: u32)
+            -> Result<MissionExecution, RunnerError> {
+            Ok(MissionExecution { turns_used: 1, summary: "ok".into() })
+        }
+    }
+
+    struct NoopBootstrap;
+    impl Bootstrap for NoopBootstrap {
+        fn initialize(&self, _manifest: &IntegrityManifest, _request: &MissionRequest)
+            -> Result<BootstrapServices, RunnerError> {
+            Ok(BootstrapServices { agent: Arc::new(NoopAgent), boot_seal: None })
+        }
+        fn shutdown(&self, _timeout: Duration) -> Result<(), RunnerError> { Ok(()) }
+    }
+
+    struct FixedDigest;
+    impl DigestProvider for FixedDigest {
+        fn digest(&self, _domain: &'static str, _fields: &[&[u8]]) -> [u8; 32] { [1; 32] }
+    }
+
+    struct NoopJournal;
+    impl Journal for NoopJournal {
+        fn append(&self, _event: &JournalEvent, _timeout: Duration) -> Result<(), RunnerError> { Ok(()) }
+        fn flush(&self, _timeout: Duration) -> Result<(), RunnerError> { Ok(()) }
+    }
+
+    fn manifest() -> IntegrityManifest {
+        IntegrityManifest {
+            entries: BTreeMap::from([("src/lib.rs".into(), "ab".repeat(32))]),
+            ed25519_signature: "cd".repeat(64),
+            ml_dsa_65_signature: "ef".repeat(64),
+        }
+    }
+
+    fn request() -> MissionRequest {
+        MissionRequest { mission_id: "m1".into(), objective: "observe".into(),
+            environment: "operator".into(), executor_provider_id: "exec".into(),
+            observer_provider_id: "watch".into(), maximum_turns: Some(1), dry_run: true }
+    }
+
+    fn runner(verifier: Verifier) -> MissionRunner {
+        match MissionRunner::new(Arc::new(NoLock), Arc::new(verifier),
+            Arc::new(NoopBootstrap), Arc::new(FixedDigest), Arc::new(NoopJournal),
+            RunnerPolicy::default()) {
+            Ok(runner) => runner,
+            Err(_) => unreachable!("test runner must construct"),
+        }
+    }
+
+    #[test]
+    fn sha256_only_manifest_is_rejected() {
+        let runner = runner(Verifier { reports_dual: true, receipt_dual: true });
+        let bare = IntegrityManifest { ed25519_signature: String::new(),
+            ml_dsa_65_signature: String::new(), ..manifest() };
+        let error = match runner.run(request(), bare) {
+            Err(error) => error,
+            Ok(_) => unreachable!("unsigned manifest must not run"),
+        };
+        assert_eq!(error.class, FailureClass::Integrity);
+        let one_signed = IntegrityManifest { ml_dsa_65_signature: String::new(),
+            ..manifest() };
+        assert!(runner.run(request(), one_signed).is_err());
+    }
+
+    #[test]
+    fn verifier_not_checking_dual_signed_baseline_is_refused() {
+        let runner = runner(Verifier { reports_dual: false, receipt_dual: true });
+        let error = match runner.run(request(), manifest()) {
+            Err(error) => error,
+            Ok(_) => unreachable!("non-dual verifier must be refused"),
+        };
+        assert_eq!(error.class, FailureClass::Integrity);
+        assert_eq!(error.disposition(), ExitDisposition::IntegrityFailure);
+    }
+
+    #[test]
+    fn receipt_without_dual_signed_proof_is_refused() {
+        let runner = runner(Verifier { reports_dual: true, receipt_dual: false });
+        let error = match runner.run(request(), manifest()) {
+            Err(error) => error,
+            Ok(_) => unreachable!("non-dual receipt must be refused"),
+        };
+        assert_eq!(error.class, FailureClass::Integrity);
+    }
+
+    #[test]
+    fn dual_signed_baseline_mission_runs() {
+        let runner = runner(Verifier { reports_dual: true, receipt_dual: true });
+        match runner.run(request(), manifest()) {
+            Ok(report) => {
+                assert_eq!(report.disposition, ExitDisposition::Success);
+                assert!(report.dry_run);
+            }
+            Err(error) => unreachable!("dual-signed mission must run: {error}"),
+        }
+    }
+}

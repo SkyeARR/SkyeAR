@@ -73,23 +73,28 @@ struct Alert {
     why: String,
 }
 
+/// `alert` is the alert log opened write-only append by the caller, before
+/// confinement. After confine, this descriptor is the only way the process
+/// can record an alert: the ruleset grants no path to it.
 pub fn check_confined(
     root: PathBuf,
-    alert_path: &Path,
+    alert: fs::File,
     quarantine_dir: &Path,
     lock_file: &Path,
     quarantine: bool,
     pubs: Vec<PublicBundle>,
     fast: bool,
 ) -> Result<usize> {
-    crate::harden::confine(&root, alert_path, quarantine_dir, lock_file, quarantine)?;
-    let wd = Watchdog::new(root, quarantine, pubs)?;
+    let mut wd = Watchdog::new(root, quarantine, pubs)?;
+    wd.set_alert_fd(alert);
+    crate::harden::confine(wd.root(), wd.quar_dir(), lock_file, quarantine)?;
     wd.check_once(fast)
 }
 
+/// See [`check_confined`] for the pre-opened alert descriptor contract.
 pub fn watch_confined(
     root: PathBuf,
-    alert_path: &Path,
+    alert: fs::File,
     quarantine_dir: &Path,
     lock_file: &Path,
     quarantine: bool,
@@ -97,8 +102,9 @@ pub fn watch_confined(
     interval: Duration,
     fast: bool,
 ) -> Result<()> {
-    crate::harden::confine(&root, alert_path, quarantine_dir, lock_file, quarantine)?;
-    let wd = Watchdog::new(root, quarantine, pubs)?;
+    let mut wd = Watchdog::new(root, quarantine, pubs)?;
+    wd.set_alert_fd(alert);
+    crate::harden::confine(wd.root(), wd.quar_dir(), lock_file, quarantine)?;
     wd.watch(interval, fast)
 }
 
@@ -168,6 +174,8 @@ pub struct Watchdog {
     alert_path: PathBuf,
     quar_dir: PathBuf,
     quarantined: RefCell<HashSet<String>>,
+    /// Pre-opened write-only append descriptor, set before confinement.
+    alert_fd: RefCell<Option<fs::File>>,
 }
 
 impl Watchdog {
@@ -179,10 +187,20 @@ impl Watchdog {
             alert_path: root.join(".watchdog_alerts.log"),
             quar_dir: root.join(".quarantine"),
             quarantined: RefCell::new(HashSet::new()),
+            alert_fd: RefCell::new(None),
             root,
             quarantine,
             trusted_pubs,
         })
+    }
+
+    pub fn root(&self) -> &Path { &self.root }
+    pub fn quar_dir(&self) -> &Path { &self.quar_dir }
+
+    /// Install the pre-opened alert descriptor. Must happen before
+    /// `harden::confine`, which keeps no path rights to the alert log.
+    pub fn set_alert_fd(&mut self, alert: fs::File) {
+        *self.alert_fd.borrow_mut() = Some(alert);
     }
 
     pub fn snapshot(&self, signing_key: &PrivateBundle, signing_pub: &PublicBundle) -> Result<()> {
@@ -315,11 +333,17 @@ impl Watchdog {
             one_line(&a.why)
         );
         println!("{line}");
-        if let Ok(mut f) = fs::OpenOptions::new()
+        let mut borrowed = self.alert_fd.borrow_mut();
+        if let Some(f) = borrowed.as_mut() {
+            // The pre-opened descriptor: the only channel once confined.
+            let _ = writeln!(f, "{line}");
+            let _ = f.flush();
+        } else if let Ok(mut f) = fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(&self.alert_path)
         {
+            // Unconfined paths (baseline, examples) fall back to the path.
             let _ = writeln!(f, "{line}");
             let _ = f.flush();
         }

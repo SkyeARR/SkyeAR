@@ -1,0 +1,3 @@
+/target/
+.watchdog.lock
+.watchdog_alerts.log

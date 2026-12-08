@@ -169,13 +169,17 @@ fn load_public_keys(paths: &[PathBuf]) -> Result<Vec<crypto::PublicBundle>> {
         .collect()
 }
 
-fn ensure_append_file(path: &Path) -> Result<()> {
+/// Open the alert log write-only append. The returned descriptor is opened
+/// before Landlock confinement and is the only alert channel afterward: the
+/// ruleset grants no path rights to the log, so it cannot be truncated or
+/// replaced from inside the confined process.
+fn open_alert_sink(path: &Path) -> Result<fs::File> {
     fs::OpenOptions::new()
+        .write(true)
         .create(true)
         .append(true)
         .open(path)
-        .with_context(|| format!("cannot create {}", path.display()))?;
-    Ok(())
+        .with_context(|| format!("cannot open {}", path.display()))
 }
 
 fn write_new_secret(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -299,17 +303,17 @@ fn cmd_check(
 
     let _lock = lifecycle::acquire_singleton(&paths.lock_file)?;
     lifecycle::install_panic_hook();
-    lifecycle::install_signal_handler(paths.alert_path.clone())?;
 
     let pubs = load_public_keys(&public_key_paths)?;
-    ensure_append_file(&paths.alert_path)?;
+    let alert = open_alert_sink(&paths.alert_path)?;
+    lifecycle::install_signal_handler(alert.try_clone().context("clone alert descriptor")?)?;
     if quarantine {
         fs::create_dir_all(&paths.quarantine_dir)?;
     }
 
     let diffs = watchdog::check_confined(
         paths.root,
-        &paths.alert_path,
+        alert,
         &paths.quarantine_dir,
         &paths.lock_file,
         quarantine,
@@ -340,17 +344,17 @@ fn cmd_watch(
 
     let _lock = lifecycle::acquire_singleton(&paths.lock_file)?;
     lifecycle::install_panic_hook();
-    lifecycle::install_signal_handler(paths.alert_path.clone())?;
 
     let pubs = load_public_keys(&public_key_paths)?;
-    ensure_append_file(&paths.alert_path)?;
+    let alert = open_alert_sink(&paths.alert_path)?;
+    lifecycle::install_signal_handler(alert.try_clone().context("clone alert descriptor")?)?;
     if quarantine {
         fs::create_dir_all(&paths.quarantine_dir)?;
     }
 
     watchdog::watch_confined(
         paths.root,
-        &paths.alert_path,
+        alert,
         &paths.quarantine_dir,
         &paths.lock_file,
         quarantine,

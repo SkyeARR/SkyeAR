@@ -9,7 +9,6 @@ pub mod safety_pipeline;
 pub use integrity_verifier::IntegrityError;
 pub use integrity_verifier::Failure;
 pub use integrity_verifier::ManifestResult;
-pub use integrity_verifier::BootstrapDigest;
 pub use integrity_verifier::ResourceReader;
 pub use integrity_verifier::IntegrityVerifier;
 pub use architecture_boundary_enforcer::BoundaryPolicy;

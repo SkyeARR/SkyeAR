@@ -410,7 +410,7 @@ where
     }
 
     pub fn is_resolved(&self) -> bool {
-        !matches!(self.state.lock().map(|value| &*value), Ok(AdaptiveState::Pending))
+        !matches!(self.state.lock().as_deref(), Ok(AdaptiveState::Pending))
     }
 
     pub fn wait(&self, timeout: Duration) -> Result<AdaptiveResult<T, E>, BaseError> {
