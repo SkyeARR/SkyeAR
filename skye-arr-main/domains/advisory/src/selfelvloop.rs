@@ -408,7 +408,7 @@ where
 
         if trades.len() < self.config.min_trades {
             self.record_cycle(cycle_id, from_ms, to_ms, trades.len(), None, None, None,
-                None, None, None, CycleDisposition::InsufficientTrades)?;
+                None, CycleDisposition::InsufficientTrades)?;
             self.bump_cycle(false, false);
             return Ok(CycleDisposition::InsufficientTrades);
         }
@@ -430,7 +430,7 @@ where
         }, self.config.dependency_timeout) {
             Ok(value) => value,
             Err(_) => {
-                self.record_cycle(cycle_id, from_ms, to_ms, trades.len(), None, None, None,
+                self.record_cycle(cycle_id, from_ms, to_ms, trades.len(), None,
                     Some(baseline.sharpe_ratio), None, None,
                     CycleDisposition::ProposalUnavailable)?;
                 self.bump_cycle(false, true);
@@ -445,7 +445,7 @@ where
         ) {
             Ok(value) => value,
             Err(_) => {
-                self.record_cycle(cycle_id, from_ms, to_ms, trades.len(), None, None, None,
+                self.record_cycle(cycle_id, from_ms, to_ms, trades.len(), None,
                     Some(baseline.sharpe_ratio), None, None,
                     CycleDisposition::ProposalRejected)?;
                 self.bump_cycle(false, true);

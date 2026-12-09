@@ -161,7 +161,7 @@ impl StateSpaceWorker {
         Ok(TickOutput{tick_id:input.tick_id,prior_estimate:x_pred.data,prior_covariance:p_pred,posterior:FilterState{estimate,covariance:posterior_p},innovation_norm,covariance_trace:trace,filtered_confidence:confidence,converged:trace<self.policy.convergence_trace_threshold,readiness:StateReadiness::Ready,status:WorkerStatus::Done,latency_micros:micros(started.elapsed()),wall_ms:wall_ms()})
     }
     pub fn reset(&self)->Result<(),WorkerError>{let mut inner=self.inner.lock().map_err(poison)?;if inner.shutting_down{return Err(WorkerError::new(ErrorKind::ShuttingDown,"worker is shut down"));}inner.state.estimate.fill(0.0);inner.state.covariance=Matrix::identity(inner.state.estimate.len());inner.telemetry.innovation.clear();inner.telemetry.covariance_trace.clear();inner.telemetry.confidence.clear();inner.status=WorkerStatus::Idle;inner.readiness=StateReadiness::Ready;inner.last_tick_wall_ms=Some(wall_ms());Ok(())}
-    pub fn snapshot(&self)->WorkerSnapshot{let inner=self.inner.lock().unwrap();WorkerSnapshot{state:inner.state.clone(),status:inner.status,readiness:inner.readiness,last_tick_wall_ms:inner.last_tick_wall_ms,telemetry:inner.telemetry.clone()}}
+    pub fn snapshot(&self)->WorkerSnapshot{let inner=self.inner.lock().unwrap_or_else(|e|e.into_inner());WorkerSnapshot{state:inner.state.clone(),status:inner.status,readiness:inner.readiness,last_tick_wall_ms:inner.last_tick_wall_ms,telemetry:inner.telemetry.clone()}}
     pub fn flush(&self)->Result<(),WorkerError>{let mut inner=self.inner.lock().map_err(poison)?;inner.shutting_down=true;inner.status=WorkerStatus::ShuttingDown;Ok(())}
     pub fn uptime_ms(&self)->u64{millis(self.started.elapsed())}
 }

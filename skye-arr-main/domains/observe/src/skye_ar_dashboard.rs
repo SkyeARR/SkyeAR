@@ -410,6 +410,47 @@ pub trait Symbiote: Send + Sync {
 /// Currently unused by the aggregator (parity with the JS `setAuditor()` slot).
 pub trait Auditor: Send + Sync {}
 
+/// Sensory desk status for the operator view: the last decision, its journal
+/// ack, its dual-signature status, and the degraded flag, beside the PQC and
+/// gate state. Self-contained strings/bools — no dependency on the sensory
+/// domain crate.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SensorySection {
+    pub available: bool,
+    pub last_action: Option<String>,
+    pub last_symbol: Option<String>,
+    pub last_score_ppm: Option<u32>,
+    pub journal_ack: bool,
+    pub dual_signed: bool,
+    pub sensory_degraded: bool,
+    pub records_written: u64,
+    pub signer_key_id: Option<String>,
+    pub error: Option<String>,
+}
+
+impl SensorySection {
+    fn unavailable(err: impl Into<String>) -> Self {
+        Self {
+            available: false,
+            last_action: None,
+            last_symbol: None,
+            last_score_ppm: None,
+            journal_ack: false,
+            dual_signed: false,
+            sensory_degraded: false,
+            records_written: 0,
+            signer_key_id: None,
+            error: Some(err.into()),
+        }
+    }
+}
+
+/// Contract: returns `Err` ⇒ section unavailable (never fails the snapshot).
+pub trait SensoryProbe: Send + Sync {
+    fn sensory_status(&self) -> Result<SensorySection, DepError>;
+}
+
 // ── Section<T> — replaces `{ available: false, error }` objects ──────────────
 
 #[derive(Debug, Clone, Serialize)]
@@ -639,6 +680,7 @@ pub struct Snapshot {
     pub cybernetic_overview: Section<CyberneticOverview>,
     pub execution_arbitration: Section<ExecutionArbitration>,
     pub pqc_status: PqcStatusSection,
+    pub sensory: SensorySection,
     pub overall_health: OverallHealth,
     pub alerts: Vec<Alert>,
 }
@@ -655,6 +697,7 @@ pub fn fallback_snapshot() -> Snapshot {
         cybernetic_overview: Section::unavailable("dashboard_unavailable"),
         execution_arbitration: Section::unavailable("dashboard_unavailable"),
         pqc_status: PqcStatusSection::unavailable("dashboard_unavailable"),
+        sensory: SensorySection::unavailable("dashboard_unavailable"),
         overall_health: OverallHealth {
             score: 0,
             trend: HealthTrend::Unknown,
@@ -667,32 +710,6 @@ pub fn fallback_snapshot() -> Snapshot {
 
 // ── Convenience views ────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HealthSummary {
-    pub overall_health: OverallHealth,
-    pub agent_regime: HealthRegime,
-    pub market_regime: MarketRegime,
-    pub critical_alerts: Vec<Alert>,
-    pub pqc_status: PqcStatus,
-    pub timestamp: Option<i64>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExecutionReadiness {
-    pub ready: bool,
-    pub health_risk: f64,
-    pub observer_status: ObserverStatus,
-    pub alignment: Option<f64>,
-    pub current_regime: MarketRegime,
-    pub system_status: SystemStatus,
-    pub pqc_status: PqcStatus,
-    pub pqc_required: bool,
-    pub timestamp: Option<i64>,
-}
-
-/// v1.5 `getSkyeStatus()` shape. `getSkyeStatus()`-compliant observers can consume this directly.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthSummary {
@@ -783,6 +800,7 @@ pub struct SkyeArDashboard {
     metrics_engine: Option<Arc<dyn MetricsEngine>>,
     auditor: Option<Arc<dyn Auditor>>,
     pqc_verifier: Option<Arc<dyn PqcVerifier>>,
+    sensory_probe: Option<Arc<dyn SensoryProbe>>,
     symbiotes: HashMap<String, Arc<dyn Symbiote>>,
     clock: Arc<dyn Clock>,
     mock: Option<Arc<Snapshot>>,
@@ -804,6 +822,7 @@ pub struct SkyeArDashboardBuilder {
     metrics_engine: Option<Arc<dyn MetricsEngine>>,
     auditor: Option<Arc<dyn Auditor>>,
     pqc_verifier: Option<Arc<dyn PqcVerifier>>,
+    sensory_probe: Option<Arc<dyn SensoryProbe>>,
     symbiotes: HashMap<String, Arc<dyn Symbiote>>,
     clock: Option<Arc<dyn Clock>>,
     mock: Option<Arc<Snapshot>>,
@@ -998,11 +1017,19 @@ impl SkyeArDashboard {
             }
         };
 
+        let sensory = match &self.sensory_probe {
+            Some(probe) => probe
+                .sensory_status()
+                .unwrap_or_else(|e| SensorySection::unavailable(e.0)),
+            None => SensorySection::unavailable("sensory_probe_not_injected"),
+        };
+
         let overall_health = self.compute_overall_health(&agent_health, &market_intel, &pqc_status);
         let alerts =
             self.generate_alerts(&agent_health, &market_intel, &cybernetic, &execution, &overall_health, &pqc_status);
 
-        let any_degraded = !failed_sections.is_empty() || pqc_status.status == PqcStatus::Failed;
+        let any_degraded =
+            !failed_sections.is_empty() || pqc_status.status == PqcStatus::Failed || sensory.sensory_degraded;
 
         {
             let mut cache = self.cache();
@@ -1018,6 +1045,7 @@ impl SkyeArDashboard {
             cybernetic_overview: cybernetic,
             execution_arbitration: execution,
             pqc_status,
+            sensory,
             overall_health,
             alerts,
         })
@@ -1676,6 +1704,13 @@ impl SkyeArDashboardBuilder {
         self
     }
 
+    /// Inject the sensory desk probe. Without it the section is reported
+    /// unavailable, like any other missing dependency.
+    pub fn sensory_probe(mut self, probe: Arc<dyn SensoryProbe>) -> Self {
+        self.sensory_probe = Some(probe);
+        self
+    }
+
     /// Test-only override, mirroring `injectMockData()`. Ignored in release builds.
     pub fn mock_snapshot(mut self, snapshot: Snapshot) -> Self {
         if cfg!(not(debug_assertions)) {
@@ -1694,6 +1729,7 @@ impl SkyeArDashboardBuilder {
             metrics_engine: self.metrics_engine,
             auditor: self.auditor,
             pqc_verifier: self.pqc_verifier,
+            sensory_probe: self.sensory_probe,
             symbiotes: self.symbiotes,
             clock: self.clock.unwrap_or_else(|| Arc::new(SystemClock)),
             mock: self.mock,
@@ -1723,6 +1759,80 @@ pub async fn get_dashboard_snapshot(opts: SnapshotOpts) -> Option<Arc<Snapshot>>
     match GLOBAL.get() {
         Some(dashboard) => Some(dashboard.get_dashboard_snapshot(opts).await),
         None => None,
+    }
+}
+
+/// Free-function accessors over the process-wide dashboard, mirroring the JS
+/// module exports. All return `None` before `init_global` is called.
+pub async fn get_health_summary() -> Option<HealthSummary> {
+    match GLOBAL.get() {
+        Some(dashboard) => Some(dashboard.get_health_summary().await),
+        None => None,
+    }
+}
+
+pub async fn get_critical_alerts(min_level: AlertLevel) -> Option<Vec<Alert>> {
+    match GLOBAL.get() {
+        Some(dashboard) => Some(dashboard.get_critical_alerts(min_level).await),
+        None => None,
+    }
+}
+
+pub async fn get_execution_readiness() -> Option<ExecutionReadiness> {
+    match GLOBAL.get() {
+        Some(dashboard) => Some(dashboard.get_execution_readiness().await),
+        None => None,
+    }
+}
+
+pub async fn get_pqc_status() -> Option<PqcStatusSection> {
+    match GLOBAL.get() {
+        Some(dashboard) => Some(dashboard.get_pqc_status().await),
+        None => None,
+    }
+}
+
+pub fn invalidate() -> bool {
+    match GLOBAL.get() {
+        Some(dashboard) => {
+            dashboard.invalidate();
+            true
+        }
+        None => false,
+    }
+}
+
+pub fn clear_cache() -> bool {
+    match GLOBAL.get() {
+        Some(dashboard) => {
+            dashboard.clear_cache();
+            true
+        }
+        None => false,
+    }
+}
+
+pub fn set_auto_invalidate(interval_ms: u64) -> bool {
+    match GLOBAL.get() {
+        Some(dashboard) => {
+            dashboard.clone().set_auto_invalidate(interval_ms);
+            true
+        }
+        None => false,
+    }
+}
+
+pub fn get_skye_status() -> Option<SkyeStatus> {
+    GLOBAL.get().map(|dashboard| dashboard.get_skye_status())
+}
+
+pub fn destroy() -> bool {
+    match GLOBAL.get() {
+        Some(dashboard) => {
+            dashboard.destroy();
+            true
+        }
+        None => false,
     }
 }
 
@@ -1783,6 +1893,27 @@ mod tests {
         }
     }
 
+    struct StaticSensory {
+        degraded: bool,
+    }
+
+    impl SensoryProbe for StaticSensory {
+        fn sensory_status(&self) -> Result<SensorySection, DepError> {
+            Ok(SensorySection {
+                available: true,
+                last_action: Some("Hold".into()),
+                last_symbol: Some("BTCUSDT".into()),
+                last_score_ppm: Some(0),
+                journal_ack: true,
+                dual_signed: true,
+                sensory_degraded: self.degraded,
+                records_written: 7,
+                signer_key_id: Some("test-key".into()),
+                error: None,
+            })
+        }
+    }
+
     fn healthy_dual() -> Arc<dyn DualFilter> {
         let state = FilterState {
             price: 1.0,
@@ -1839,6 +1970,39 @@ mod tests {
         assert_eq!(snap.overall_health.status, SystemStatus::Red);
         assert!(snap.degraded);
         assert!(!dashboard.get_execution_readiness().await.ready);
+    }
+
+    #[tokio::test]
+    async fn sensory_section_reports_probe_state_beside_pqc() {
+        let dashboard = SkyeArDashboard::builder()
+            .dual_filter(healthy_dual())
+            .sensory_probe(Arc::new(StaticSensory { degraded: false }))
+            .build();
+        let snap = dashboard.get_dashboard_snapshot(SnapshotOpts::default()).await;
+        assert!(snap.sensory.available);
+        assert_eq!(snap.sensory.last_action.as_deref(), Some("Hold"));
+        assert!(snap.sensory.journal_ack);
+        assert!(snap.sensory.dual_signed);
+        assert!(!snap.sensory.sensory_degraded);
+    }
+
+    #[tokio::test]
+    async fn sensory_degraded_marks_snapshot_degraded() {
+        let dashboard = SkyeArDashboard::builder()
+            .dual_filter(healthy_dual())
+            .sensory_probe(Arc::new(StaticSensory { degraded: true }))
+            .build();
+        let snap = dashboard.get_dashboard_snapshot(SnapshotOpts::default()).await;
+        assert!(snap.sensory.sensory_degraded);
+        assert!(snap.degraded);
+    }
+
+    #[tokio::test]
+    async fn missing_sensory_probe_is_unavailable_not_fatal() {
+        let dashboard = SkyeArDashboard::builder().dual_filter(healthy_dual()).build();
+        let snap = dashboard.get_dashboard_snapshot(SnapshotOpts::default()).await;
+        assert!(!snap.sensory.available);
+        assert!(!snap.sensory.sensory_degraded);
     }
 
     #[test]

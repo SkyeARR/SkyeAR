@@ -312,9 +312,17 @@ impl VirtualPriceOracle {
     fn get_price_at(&self, chain: &str, mint: &str, ts: u64, include_current: bool) -> Option<f64> {
         let target = if include_current { ts } else { ts.saturating_sub(1) };
         let values = self.history.get(&format!("{}:{}", chain, mint))?;
-        let slice = values.make_contiguous();
-        let index = slice.partition_point(|point| point.ts <= target);
-        index.checked_sub(1).map(|i| slice[i].price)
+        let mut lo = 0usize;
+        let mut hi = values.len();
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if values.get(mid).map(|point| point.ts <= target).unwrap_or(false) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo.checked_sub(1).and_then(|i| values.get(i)).map(|point| point.price)
     }
 }
 

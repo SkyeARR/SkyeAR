@@ -24,6 +24,34 @@ jobs:
           fi
           echo "no domain-to-adapter dependencies"
 
+      - name: Sensory domain and port must not depend on adapters
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd skye-arr-main
+          for manifest in domains/sensory/Cargo.toml ports/sensory/Cargo.toml; do
+            if grep -nE '^[[:space:]]*(adapter-[a-z0-9-]+|chain-adapters)[[:space:]]*=' "$manifest"; then
+              echo "::error::$manifest declares a dependency on an adapter crate"
+              exit 1
+            fi
+          done
+          echo "sensory domain and port are adapter-free"
+
+      - name: Sensory adapter never calls a chain method
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd skye-arr-main
+          if grep -nE '^[[:space:]]*(port-chain|chain-adapters|adapter-(chain|ethereum|solana|utxo|rpc))[[:space:]]*=' adapters/sensory/Cargo.toml; then
+            echo "::error::the sensory adapter declares a chain dependency"
+            exit 1
+          fi
+          if grep -rnE 'execute_authorized|ChainExecutor|seal_authorized' adapters/sensory/src/; then
+            echo "::error::the sensory adapter references chain execution"
+            exit 1
+          fi
+          echo "sensory adapter has no chain path"
+
       - name: AuthorizedPlan has exactly one call site
         shell: bash
         run: |

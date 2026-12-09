@@ -20,6 +20,8 @@ const OPERATOR_ROUTES: &[&str] = &[
     "/oracle/unlock",
     "/api/agent/mission",
     "/api/evolution/propose",
+    "/sensory/alert",
+    "/sensory/halt",
 ];
 
 const BEARER_PREFIX: &str = "Bearer ";
@@ -225,6 +227,7 @@ impl skyear_api {
             (Method::Get,"/consciousness") => self.call("consciousness","getSkyeStatus",&request.body),
             (Method::Get,"/oracle/status") => self.call("priceOracle","getSkyeStatus",&request.body),
             (Method::Get,"/gate/stats") => self.call("gate","getStats",&request.body),
+            (Method::Get,"/sensory/status") => self.call("sensory","getStatus",&request.body),
             (Method::Get,"/risk/status") => self.risk_status(),
             (Method::Get,"/transmission") => self.call("transmission","getSkyeStatus",&request.body),
             (Method::Get,"/ssf/state") => self.call("ssf","getState",&request.body),
@@ -238,6 +241,8 @@ impl skyear_api {
             (Method::Post,"/oracle/unlock") => self.call("priceOracle","approveDegradation",&request.body),
             (Method::Post,"/gate/halt") => self.call("gate","halt",&request.body),
             (Method::Post,"/gate/resume") => self.call("gate","resume",&request.body),
+            (Method::Post,"/sensory/alert") => self.call("sensory","ackAlert",&request.body),
+            (Method::Post,"/sensory/halt") => self.call("sensory","ackHalt",&request.body),
             (Method::Post,"/ssf/step") => self.call("ssf","step",&request.body),
             (Method::Post,"/api/backtest/run") => self.call("backtestHarness","run",&request.body),
             (Method::Post,"/api/agent/mission") => self.call("agent","executeMission",&request.body),
