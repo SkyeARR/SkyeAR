@@ -267,8 +267,9 @@ where S: PromptStateStore, C: Calendar, J: Journal
                 state.dedupe.remove(&normalized_key(&oldest.text));
             }
         }
-        let prompt = rebuild(&self.config.base_prompt, &mut state.insights,
-            &mut state.dedupe, self.config.max_prompt_chars);
+        let state_ref = &mut *state;
+        let prompt = rebuild(&self.config.base_prompt, &mut state_ref.insights,
+            &mut state_ref.dedupe, self.config.max_prompt_chars);
         let snapshot = StoredPromptState { version: VERSION,
             insights: state.insights.iter().cloned().collect(),
             updated_wall_ms: unix_ms() };

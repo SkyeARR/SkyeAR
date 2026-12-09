@@ -11,12 +11,14 @@ members = [
     "domains/observe",
     "domains/gateway",
     "domains/mission",
+    "domains/sensory",
     "ports/driving",
     "ports/chain",
     "ports/journal",
     "ports/safety",
     "ports/model",
     "ports/bot",
+    "ports/sensory",
     "adapters/chain",
     "adapters/ethereum",
     "adapters/solana",
@@ -25,6 +27,7 @@ members = [
     "adapters/integrity",
     "adapters/model",
     "adapters/observe",
+    "adapters/sensory",
     "bins/skye",
     "bins/integrity",
     "bins/mission",
@@ -47,12 +50,14 @@ domain-advisory = { path = "domains/advisory" }
 domain-observe = { path = "domains/observe" }
 domain-gateway = { path = "domains/gateway" }
 domain-mission = { path = "domains/mission" }
+domain-sensory = { path = "domains/sensory" }
 port-driving = { path = "ports/driving" }
 port-chain = { path = "ports/chain" }
 port-journal = { path = "ports/journal" }
 port-safety = { path = "ports/safety" }
 port-model = { path = "ports/model" }
 port-bot = { path = "ports/bot" }
+port-sensory = { path = "ports/sensory" }
 chain-adapters = { path = "adapters/chain" }
 adapter-ethereum = { path = "adapters/ethereum" }
 adapter-solana = { path = "adapters/solana" }
@@ -61,6 +66,7 @@ adapter-rpc = { path = "adapters/rpc" }
 adapter-integrity = { path = "adapters/integrity" }
 adapter-model = { path = "adapters/model" }
 adapter-observe = { path = "adapters/observe" }
+adapter-sensory = { path = "adapters/sensory" }
 skye = { path = "bins/skye" }
 integrity = { path = "bins/integrity" }
 mission = { path = "bins/mission" }

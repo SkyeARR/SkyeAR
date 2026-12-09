@@ -360,7 +360,8 @@ where C: Calendar, S: StateStore, E: EmotionSink, J: Journal
         {
             let mut state = self.state.lock().map_err(poison)?;
             state.daily_profit_native_micro = preview.daily_profit_native_micro;
-            state.velocity[state.velocity_head & (VELOCITY_RING_SIZE - 1)] = profit_native_micro;
+            let velocity_slot = state.velocity_head & (VELOCITY_RING_SIZE - 1);
+            state.velocity[velocity_slot] = profit_native_micro;
             state.velocity_head = state.velocity_head.wrapping_add(1);
             state.velocity_count = state.velocity_count.saturating_add(1).min(VELOCITY_RING_SIZE);
             insert_idempotency(&mut state, trade_id, self.config.idempotency_capacity);
@@ -394,7 +395,8 @@ where C: Calendar, S: StateStore, E: EmotionSink, J: Journal
         Ok(status_from(progress_ppm(&state, capital_native_micro)?))
     }
     pub fn progress_ppm(&self, capital_native_micro: i128) -> Result<i128, ObligationError> {
-        progress_ppm(&self.state.lock().map_err(poison)?, capital_native_micro)
+        let state = self.state.lock().map_err(poison)?;
+        progress_ppm(&state, capital_native_micro)
     }
     pub fn capital_gap_microusd(&self, capital_native_micro: i128)
         -> Result<i128, ObligationError>
@@ -438,7 +440,8 @@ where C: Calendar, S: StateStore, E: EmotionSink, J: Journal
     pub fn summary(&self, capital_native_micro: i128)
         -> Result<ObligationSummary, ObligationError>
     {
-        summary_from(&self.state.lock().map_err(poison)?, &self.config, capital_native_micro)
+        let state = self.state.lock().map_err(poison)?;
+        summary_from(&state, &self.config, capital_native_micro)
     }
 
     pub fn status(&self, capital_native_micro: i128)
@@ -657,7 +660,8 @@ fn phase_from(state: &State, config: &ObligationConfig, capital: i128)
     -> Result<Phase, ObligationError> {
     if state.native_price_microusd <= 0 { return Ok(Phase::Bootstrap); }
     let usd = checked_native_to_usd(capital, state.native_price_microusd)?;
-    let ratio = usd.checked_mul(RATE_SCALE).map(|value| value / config.sustainability_microusd()?)
+    let sustain = config.sustainability_microusd()?;
+    let ratio = usd.checked_mul(RATE_SCALE).map(|value| value / sustain)
         .ok_or_else(|| ObligationError::new(ErrorKind::Arithmetic, "phase calculation overflow", false))?;
     Ok(phase_from_ratio(ratio, state.native_price_microusd))
 }
