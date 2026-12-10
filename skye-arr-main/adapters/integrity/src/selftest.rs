@@ -8,12 +8,12 @@
 //! reaches `restrict_self` is not an enforce pass.
 
 use crate::abi_registry::{
-    self, Lane, EX_LANE_KERNEL_MISMATCH, EX_SANDBOX_MISCONFIGURED, EX_SANDBOX_UNAVAILABLE,
+    self, EX_LANE_KERNEL_MISMATCH, EX_SANDBOX_MISCONFIGURED, EX_SANDBOX_UNAVAILABLE, Lane,
 };
 use crate::harden::{confine, confine_granting_mkdir, confinement_exit_code};
 use crate::lifecycle::{open_alert_append, write_append_checked};
-use anyhow::{bail, Context, Result};
-use signal_lane::{wait_signalfd, SignalReceiver, Sigusr1Watch};
+use anyhow::{Context, Result, bail};
+use signal_lane::{SignalReceiver, Sigusr1Watch, wait_signalfd};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -59,7 +59,13 @@ fn deny_lane() -> i32 {
             planned.abi
         );
         println!("restrict_self: skipped");
-        println!("abi: {}", planned.abi.map(|n| n.to_string()).unwrap_or_else(|| "none".into()));
+        println!(
+            "abi: {}",
+            planned
+                .abi
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| "none".into())
+        );
         return EX_LANE_KERNEL_MISMATCH;
     }
 
@@ -71,7 +77,9 @@ fn deny_lane() -> i32 {
     }
     let lock = root.join(".watchdog.lock");
     if File::create(&lock).is_err() {
-        eprintln!("landlock: policy misconfigured: cannot create lock; refusing to run unprotected");
+        eprintln!(
+            "landlock: policy misconfigured: cannot create lock; refusing to run unprotected"
+        );
         return EX_SANDBOX_MISCONFIGURED;
     }
     let code = match confine(&root, &root.join(".quarantine"), &lock, false) {
@@ -117,7 +125,10 @@ fn prove_lane(expect: Lane) -> i32 {
         println!("restrict_self: skipped");
         println!(
             "abi: {}",
-            planned.abi.map(|n| n.to_string()).unwrap_or_else(|| "none".into())
+            planned
+                .abi
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| "none".into())
         );
         println!("lane_observed: {}", planned.lane);
         return code;
@@ -139,7 +150,9 @@ fn prove_lane(expect: Lane) -> i32 {
     let dir = temp_dir("prove");
     let root = dir.join("root");
     if std::fs::create_dir(&root).is_err() || File::create(root.join(".watchdog.lock")).is_err() {
-        eprintln!("landlock: policy misconfigured: cannot prepare the lane root; refusing to run unprotected");
+        eprintln!(
+            "landlock: policy misconfigured: cannot prepare the lane root; refusing to run unprotected"
+        );
         return EX_SANDBOX_MISCONFIGURED;
     }
     let fifo = dir.join("heartbeat.fifo");
@@ -171,7 +184,11 @@ fn prove_lane(expect: Lane) -> i32 {
         eprint!("{}", deny.stderr);
         println!("restrict_self: skipped");
         let _ = std::fs::remove_dir_all(&dir);
-        return if deny.code == 0 { EX_SANDBOX_MISCONFIGURED } else { deny.code };
+        return if deny.code == 0 {
+            EX_SANDBOX_MISCONFIGURED
+        } else {
+            deny.code
+        };
     }
     let canary = root.join(".watchdog_canary");
     if canary.exists() {
@@ -204,9 +221,11 @@ fn prove_lane(expect: Lane) -> i32 {
         || !deny.stdout.contains("canary_mkdir: EACCES")
         || !deny.stdout.contains("canary_signal: EPERM")
         || !deny.stdout.contains("canary_pidfd: EPERM")
-        || !deny.stdout.contains("canary_sigkill: USER_NOTIF")
+        || !signal_evidence_matches(&deny.stdout)
         || !deny.stdout.contains("canary_fcntl_setown: EPERM")
         || !deny.stdout.contains("canary_fcntl_async: EPERM")
+        || !deny.stdout.contains("canary_sigio_group: EPERM")
+        || !deny.stdout.contains("canary_fcntl_high: EPERM")
         || !deny.stdout.contains("canary_udp: EPERM")
         || !deny.stdout.contains("canary_connect: EPERM")
         || !deny.stdout.contains("heartbeat: wrote")
@@ -251,6 +270,23 @@ fn prove_lane(expect: Lane) -> i32 {
     0
 }
 
+/// `USER_NOTIF` is evidence only when the addfd machine was `closed`.
+/// Any other class uses the errno filter and must not claim the broker.
+fn signal_evidence_matches(stdout: &str) -> bool {
+    let closed = stdout.contains("canary_notif_state: closed");
+    let other = stdout.contains("canary_notif_state: replied")
+        || stdout.contains("canary_notif_state: poll")
+        || stdout.contains("canary_notif_state: unproven");
+    if closed == other {
+        return false;
+    }
+    if closed {
+        stdout.contains("canary_sigkill: USER_NOTIF")
+    } else {
+        stdout.contains("canary_sigkill: EPERM") && !stdout.contains("canary_sigkill: USER_NOTIF")
+    }
+}
+
 struct ChildOut {
     code: i32,
     stdout: String,
@@ -279,7 +315,8 @@ fn spawn_deny(root: &Path, fifo: &Path, beat: &File) -> Result<ChildOut> {
         );
     }
     let pid = rustix::process::Pid::from_raw(child.id() as i32).context("child pid")?;
-    rustix::process::kill_process(pid, rustix::process::Signal::TERM).context("signal child SIGTERM")?;
+    rustix::process::kill_process(pid, rustix::process::Signal::TERM)
+        .context("signal child SIGTERM")?;
     let output = child.wait_with_output().context("wait deny-mkdir")?;
     Ok(ChildOut {
         code: output.status.code().unwrap_or(EX_SANDBOX_MISCONFIGURED),
@@ -433,7 +470,10 @@ mod tests {
 
     #[test]
     fn enosys_kernel_refuses_every_lane_without_claiming_restrict_self() {
-        if !matches!(landlock_abi::probe(), Err(landlock_abi::ProbeError::NotBuilt)) {
+        if !matches!(
+            landlock_abi::probe(),
+            Err(landlock_abi::ProbeError::NotBuilt)
+        ) {
             eprintln!("kernel has Landlock; bins/integrity lane test is the enforcement proof");
             return;
         }

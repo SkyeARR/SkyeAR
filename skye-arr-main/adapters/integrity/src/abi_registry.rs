@@ -4,7 +4,7 @@
 //! A feature is never left as an untested branch: a missing required ABI
 //! hard-exits, and every other row names the control that must fire.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use landlock_abi::ProbeError;
 use std::fmt;
 
@@ -145,7 +145,11 @@ fn parse_registry(text: &str) -> Result<File> {
                 row.abi = if value == "n/a" {
                     AbiReq::NotApplicable
                 } else {
-                    AbiReq::Number(value.parse::<u32>().with_context(|| format!("abi {value}"))?)
+                    AbiReq::Number(
+                        value
+                            .parse::<u32>()
+                            .with_context(|| format!("abi {value}"))?,
+                    )
                 };
             }
             "status" => {
@@ -167,14 +171,15 @@ fn parse_registry(text: &str) -> Result<File> {
     if rows.is_empty() {
         bail!("abi_controls.yaml has no rows");
     }
-    Ok(File {
-        abi_controls: rows,
-    })
+    Ok(File { abi_controls: rows })
 }
 
 fn finish_row(row: Row) -> Result<Row> {
     if row.feature.is_empty() || row.enforced_by.is_empty() {
-        bail!("registry row {} is missing feature or enforced_by", row.feature);
+        bail!(
+            "registry row {} is missing feature or enforced_by",
+            row.feature
+        );
     }
     Ok(row)
 }
@@ -252,13 +257,7 @@ pub(crate) fn plan(probe: Result<u32, ProbeError>) -> Result<Plan> {
     }
 }
 
-fn hard_exit(
-    lane: Lane,
-    code: i32,
-    diagnostic: &str,
-    abi: Option<u32>,
-    rows: &[Row],
-) -> Plan {
+fn hard_exit(lane: Lane, code: i32, diagnostic: &str, abi: Option<u32>, rows: &[Row]) -> Plan {
     Plan {
         lane,
         exit_code: Some(code),
@@ -287,7 +286,10 @@ fn plan_abi(abi: u32, rows: &[Row]) -> Result<Plan> {
         let plan = hard_exit(
             Lane::Deny,
             EX_SANDBOX_TOO_OLD,
-            &format!("{TOO_OLD_DIAGNOSTIC} (missing {})", missing_required.join(", ")),
+            &format!(
+                "{TOO_OLD_DIAGNOSTIC} (missing {})",
+                missing_required.join(", ")
+            ),
             Some(abi),
             rows,
         );
@@ -340,11 +342,7 @@ fn plan_abi(abi: u32, rows: &[Row]) -> Result<Plan> {
 /// Prints `feature:` evidence lines.
 pub(crate) fn write_evidence(plan: &Plan, out: &mut dyn std::io::Write) -> Result<()> {
     for row in &plan.evidence {
-        writeln!(
-            out,
-            "feature: {} result={}",
-            row.feature, row.result
-        )?;
+        writeln!(out, "feature: {} result={}", row.feature, row.result)?;
     }
     Ok(())
 }
@@ -356,7 +354,11 @@ mod tests {
     #[test]
     fn registry_rows_match_the_yaml_contract() {
         let file = load().unwrap();
-        let names: Vec<_> = file.abi_controls.iter().map(|r| r.feature.as_str()).collect();
+        let names: Vec<_> = file
+            .abi_controls
+            .iter()
+            .map(|r| r.feature.as_str())
+            .collect();
         assert_eq!(
             names,
             [
@@ -374,6 +376,9 @@ mod tests {
                 "HEARTBEAT_OOB",
                 "BROKER_TAMPER_DENY",
                 "USER_NOTIF_LISTENER_CLOSED",
+                "USER_NOTIF_STATE_CLOSED",
+                "SIGIO_GROUP_ARM_DENY",
+                "ARG_TRUNCATION_DENY",
             ]
         );
         let signal = file
@@ -420,7 +425,11 @@ mod tests {
     fn abi_below_six_hard_exits_and_names_the_signal_scope() {
         let plan = plan(Ok(5)).unwrap();
         assert_eq!(plan.exit_code, Some(EX_SANDBOX_TOO_OLD));
-        assert!(plan.diagnostic.contains("kernel too old for signal scope"), "{}", plan.diagnostic);
+        assert!(
+            plan.diagnostic.contains("kernel too old for signal scope"),
+            "{}",
+            plan.diagnostic
+        );
         assert!(plan.diagnostic.contains("SIGNAL_SCOPE"));
         assert!(plan.diagnostic.contains("ABSTRACT_UNIX_SCOPE"));
         assert!(plan.controls.is_empty());
@@ -446,10 +455,21 @@ mod tests {
                 "heartbeat_pipe",
                 "seccomp_broker_tamper",
                 "seccomp_listener_enosys",
+                "seccomp_notif_state",
+                "seccomp_sigio_group",
+                "seccomp_arg_truncation",
             ]
         );
-        assert!(plan.evidence.iter().any(|e| e.feature == "MAKE_DIR_DENY" && e.result == "landlock"));
-        assert!(plan.evidence.iter().any(|e| e.feature == "UDP_BIND_CONNECT" && e.result == "seccomp_udp"));
+        assert!(
+            plan.evidence
+                .iter()
+                .any(|e| e.feature == "MAKE_DIR_DENY" && e.result == "landlock")
+        );
+        assert!(
+            plan.evidence
+                .iter()
+                .any(|e| e.feature == "UDP_BIND_CONNECT" && e.result == "seccomp_udp")
+        );
     }
 
     #[test]

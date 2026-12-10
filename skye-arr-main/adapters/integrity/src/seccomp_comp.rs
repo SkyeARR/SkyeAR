@@ -12,8 +12,8 @@
 
 use anyhow::{Context, Result};
 use seccompiler::{
-    apply_filter, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
-    SeccompRule, TargetArch,
+    SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter, SeccompRule,
+    TargetArch, apply_filter,
 };
 use std::collections::BTreeMap;
 use std::convert::TryInto;
@@ -33,9 +33,17 @@ pub(crate) fn install_compensating_seccomp() -> Result<()> {
 }
 
 /// Hands the kill and SIGIO-arming syscalls to the broker started before
-/// `restrict_self`. This process does not keep the listener.
+/// `restrict_self`. This process does not keep the listener. Only when this
+/// kernel's addfd state machine was classified `closed`.
 pub(crate) fn install_signal_boundary() -> Result<()> {
     signal_lane::install_user_notif_handoff().context("seccomp user notification")
+}
+
+/// Same denials as [`install_signal_boundary`], returned by the kernel.
+/// No broker and no notification fd. This is the compensating control when
+/// the addfd machine is not `closed`.
+pub(crate) fn install_errno_signal_boundary() -> Result<()> {
+    signal_lane::install_errno_signal_filter().context("seccomp errno signal filter")
 }
 
 /// Stacks `SECCOMP_RET_TRAP` on the kill syscalls. Not used in production.
@@ -76,13 +84,8 @@ fn apply(
 }
 
 fn udp_rule(family: i32) -> Result<SeccompRule> {
-    let family = SeccompCondition::new(
-        0,
-        SeccompCmpArgLen::Dword,
-        SeccompCmpOp::Eq,
-        family as u64,
-    )
-    .context("seccomp: family condition")?;
+    let family = SeccompCondition::new(0, SeccompCmpArgLen::Dword, SeccompCmpOp::Eq, family as u64)
+        .context("seccomp: family condition")?;
     let kind = SeccompCondition::new(
         1,
         SeccompCmpArgLen::Dword,
@@ -121,10 +124,8 @@ mod tests {
             let Ok(sock) = stream else {
                 std::process::exit(7);
             };
-            let path = std::env::temp_dir().join(format!(
-                "skyearr-unlisted-{}.sock",
-                std::process::id()
-            ));
+            let path =
+                std::env::temp_dir().join(format!("skyearr-unlisted-{}.sock", std::process::id()));
             let addr = match rustix::net::SocketAddrUnix::new(&path) {
                 Ok(addr) => addr,
                 Err(_) => std::process::exit(7),
@@ -133,11 +134,17 @@ mod tests {
             let udp_denied = matches!(udp, Err(err) if err.raw_os_error() == libc::EPERM);
             let udp6_denied = matches!(udp6, Err(err) if err.raw_os_error() == libc::EPERM);
             let connect_denied = matches!(connect, Err(err) if err.raw_os_error() == libc::EPERM);
-            std::process::exit(if udp_denied && udp6_denied && connect_denied {
-                42
-            } else {
-                9
-            });
+            // libc truncates `int` arguments before the syscall. The filter
+            // loads 32 bits, so the high half must still be denied.
+            let high = signal_lane::probe_socket_high_bit();
+            let high_denied = matches!(high, Ok(err) if err == libc::EPERM);
+            std::process::exit(
+                if udp_denied && udp6_denied && connect_denied && high_denied {
+                    42
+                } else {
+                    9
+                },
+            );
         }
 
         let exe = std::env::current_exe().unwrap();
@@ -152,6 +159,62 @@ mod tests {
             status.code(),
             Some(42),
             "seccomp child failed: {status:?} (assert_socket_dgram_EPERM, assert_connect_to_unlisted_path_EPERM)"
+        );
+    }
+
+    #[test]
+    fn errno_filter_denies_kill_and_fcntl_without_a_broker() {
+        if std::env::var("SKYE_ERRNO_CHILD").ok().as_deref() == Some("1") {
+            if install_errno_signal_boundary().is_err() {
+                std::process::exit(8);
+            }
+            if signal_lane::veto_broker_pid().is_ok() {
+                std::process::exit(9);
+            }
+            let parent = match rustix::process::getppid() {
+                Some(pid) => pid,
+                None => std::process::exit(7),
+            };
+            let kill = rustix::process::kill_process(parent, rustix::process::Signal::KILL);
+            let kill_eperm = matches!(kill, Err(err) if err.raw_os_error() == libc::EPERM);
+            let probe = match signal_lane::probe_fcntl_owner() {
+                Ok(probe) => probe,
+                Err(_) => std::process::exit(7),
+            };
+            let fcntl_ok = probe.setown == libc::EPERM
+                && probe.setown_ex == libc::EPERM
+                && probe.setsig == libc::EPERM
+                && probe.setfl_async == libc::EPERM
+                && probe.setfl_nonblock == 0;
+            let group = signal_lane::probe_sigio_group();
+            let group_ok = matches!(
+                group,
+                Ok(probe)
+                    if probe.setsig == libc::EPERM
+                        && probe.setown == libc::EPERM
+                        && probe.setfl_async == libc::EPERM
+            );
+            let high = signal_lane::probe_fcntl_high_bit();
+            let high_ok = matches!(high, Ok(err) if err == libc::EPERM);
+            if !(kill_eperm && fcntl_ok && group_ok && high_ok) {
+                eprintln!("kill={kill:?} fcntl={probe:?} group={group:?} high={high:?}");
+                std::process::exit(9);
+            }
+            std::process::exit(42);
+        }
+
+        let exe = std::env::current_exe().unwrap();
+        let status = std::process::Command::new(exe)
+            .env("SKYE_ERRNO_CHILD", "1")
+            .arg("--exact")
+            .arg("seccomp_comp::tests::errno_filter_denies_kill_and_fcntl_without_a_broker")
+            .arg("--test-threads=1")
+            .status()
+            .unwrap();
+        assert_eq!(
+            status.code(),
+            Some(42),
+            "errno-filter child failed: {status:?} (assert_errno_filter_when_notif_not_closed)"
         );
     }
 
@@ -217,8 +280,23 @@ mod tests {
                 std::time::Duration::from_secs(2),
             );
             let sent = rustix::process::pidfd_send_signal(&pidfd, rustix::process::Signal::URG);
-            let tamper = signal_lane::probe_broker_tamper(sleeper.id() as libc::pid_t, std::os::fd::AsRawFd::as_raw_fd(&pidfd));
-            let tamper_ok = tamper.ptrace == libc::EPERM && tamper.process_vm_write == libc::EPERM && tamper.pidfd_getfd == libc::EPERM;
+            let tamper = signal_lane::probe_broker_tamper(
+                sleeper.id() as libc::pid_t,
+                std::os::fd::AsRawFd::as_raw_fd(&pidfd),
+            );
+            let tamper_ok = tamper.ptrace == libc::EPERM
+                && tamper.process_vm_write == libc::EPERM
+                && tamper.pidfd_getfd == libc::EPERM;
+            let group = signal_lane::probe_sigio_group();
+            let group_ok = matches!(
+                group,
+                Ok(probe)
+                    if probe.setsig == libc::EPERM
+                        && probe.setown == libc::EPERM
+                        && probe.setfl_async == libc::EPERM
+            );
+            let high = signal_lane::probe_fcntl_high_bit();
+            let high_ok = matches!(high, Ok(err) if err == libc::EPERM);
             let killed_broker =
                 rustix::process::pidfd_send_signal(&broker_fd, rustix::process::Signal::KILL);
             let _ = rustix::process::waitpid(Some(broker), rustix::process::WaitOptions::empty());
@@ -233,11 +311,13 @@ mod tests {
                 && matches!(kill_veto, Ok(true))
                 && sent.is_ok()
                 && tamper_ok
+                && group_ok
+                && high_ok
                 && killed_broker.is_ok()
                 && listener_gone;
             if !ok {
                 eprintln!(
-                    "fcntl={probe:?} setown_veto={setown_veto:?} kill={kill:?} kill_veto={kill_veto:?} sent={sent:?} tamper={tamper:?} broker={killed_broker:?} dead={dead:?}"
+                    "fcntl={probe:?} setown_veto={setown_veto:?} kill={kill:?} kill_veto={kill_veto:?} sent={sent:?} tamper={tamper:?} group={group:?} high={high:?} broker={killed_broker:?} dead={dead:?}"
                 );
             }
             std::process::exit(if ok { 42 } else { 9 });

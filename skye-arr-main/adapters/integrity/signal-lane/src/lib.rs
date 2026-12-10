@@ -11,17 +11,24 @@
 
 #![allow(unsafe_code)]
 
+mod notif_state;
 mod user_notif;
 
+pub use notif_state::NotifClass;
+pub use notif_state::notif_refusal;
+pub use notif_state::probe_notif_state;
+pub use notif_state::user_notif_is_closed;
+
+use std::io;
+use std::os::fd::RawFd;
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+pub use user_notif::install_errno_signal_filter;
 pub use user_notif::install_user_notif_handoff;
 pub use user_notif::start_veto_broker;
 pub use user_notif::veto_broker_pid;
 pub use user_notif::veto_matches;
 pub use user_notif::wait_for_veto;
-use std::io;
-use std::os::fd::RawFd;
-use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
 
 /// One intercepted signal-sending syscall.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -379,6 +386,106 @@ pub fn arm_sigio_probe() -> io::Result<()> {
     }
 }
 
+/// Errnos from arming `SIGIO` at a process group. Zero means the kernel accepted it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SigioGroupProbe {
+    /// `fcntl(F_SETSIG, SIGUSR1)`.
+    pub setsig: i32,
+    /// `fcntl(F_SETOWN, -pgid)`.
+    pub setown: i32,
+    /// `fcntl(F_SETFL)` with `O_ASYNC` set.
+    pub setfl_async: i32,
+}
+
+/// Arms `SIGUSR1` at this process group and does not write.
+///
+/// A successful arm would queue `SIGIO` at the supervisor. The caller asserts
+/// every step failed. This function never writes the trigger byte.
+pub fn probe_sigio_group() -> io::Result<SigioGroupProbe> {
+    // SAFETY: both pipe fds are closed before return. No byte is written,
+    // so a filter miss cannot deliver SIGIO from this call.
+    unsafe {
+        let mut fds = [0; 2];
+        if libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let pgid = libc::getpgrp();
+        let setsig = fcntl_errno(fds[0], F_SETSIG, libc::SIGUSR1 as libc::c_long);
+        let setown = fcntl_errno(fds[0], libc::F_SETOWN, -(pgid as libc::c_long));
+        let flags = libc::fcntl(fds[0], libc::F_GETFL);
+        let setfl_async = if flags < 0 {
+            io::Error::last_os_error()
+                .raw_os_error()
+                .unwrap_or(libc::EIO)
+        } else {
+            fcntl_errno(
+                fds[0],
+                libc::F_SETFL,
+                (flags | libc::O_ASYNC) as libc::c_long,
+            )
+        };
+        libc::close(fds[0]);
+        libc::close(fds[1]);
+        Ok(SigioGroupProbe {
+            setsig,
+            setown,
+            setfl_async,
+        })
+    }
+}
+
+/// `fcntl(F_SETOWN)` with the high half of the register set.
+///
+/// Classic BPF loads the low 32 bits. A denylist that compares only that
+/// half must still reject `F_SETOWN | (1 << 32)`. Libc truncates before the
+/// syscall, so this is a raw `syscall`.
+pub fn probe_fcntl_high_bit() -> io::Result<i32> {
+    // SAFETY: both pipe fds are closed before return. The command word is
+    // passed through `syscall` so libc cannot truncate it first.
+    unsafe {
+        let mut fds = [0; 2];
+        if libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let cmd = (libc::F_SETOWN as i64) | (1i64 << 32);
+        let rc = libc::syscall(libc::SYS_fcntl, fds[0], cmd, 0);
+        let err = if rc < 0 {
+            io::Error::last_os_error()
+                .raw_os_error()
+                .unwrap_or(libc::EIO)
+        } else {
+            0
+        };
+        libc::close(fds[0]);
+        libc::close(fds[1]);
+        Ok(err)
+    }
+}
+
+/// `socket(AF_INET | (1 << 32), SOCK_DGRAM | (1 << 32))` via raw `syscall`.
+///
+/// Libc truncates the `int` arguments. A 32-bit denylist must still return
+/// `EPERM` when the high half is set.
+pub fn probe_socket_high_bit() -> io::Result<i32> {
+    // SAFETY: no fd is installed on the denial path. A filter miss returns
+    // a live socket, which is closed before return.
+    unsafe {
+        let rc = libc::syscall(
+            libc::SYS_socket,
+            (libc::AF_INET as i64) | (1i64 << 32),
+            (libc::SOCK_DGRAM as i64) | (1i64 << 32),
+            0,
+        );
+        if rc < 0 {
+            return Ok(io::Error::last_os_error()
+                .raw_os_error()
+                .unwrap_or(libc::EIO));
+        }
+        libc::close(rc as RawFd);
+        Ok(0)
+    }
+}
+
 /// Errnos from the calls that could rewrite the broker or steal its listener.
 /// Zero means the kernel accepted the call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -435,7 +542,9 @@ fn raw_errno(rc: libc::c_long) -> i32 {
     if rc >= 0 {
         0
     } else {
-        io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO)
+        io::Error::last_os_error()
+            .raw_os_error()
+            .unwrap_or(libc::EIO)
     }
 }
 
@@ -444,7 +553,9 @@ fn fcntl_errno(fd: RawFd, cmd: libc::c_int, arg: libc::c_long) -> i32 {
     // even when the call's own return is a positive flag word.
     let rc = unsafe { libc::fcntl(fd, cmd, arg) };
     if rc < 0 {
-        io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO)
+        io::Error::last_os_error()
+            .raw_os_error()
+            .unwrap_or(libc::EIO)
     } else {
         0
     }
@@ -477,5 +588,35 @@ mod tests {
         assert_eq!(rc, 0);
         let got = rx.try_read().unwrap();
         assert_eq!(got, Some(libc::SIGTERM));
+    }
+
+    #[test]
+    fn unproven_poll_and_replied_are_not_a_closed_machine() {
+        assert!(!user_notif_is_closed(NotifClass::Unproven));
+        assert!(!user_notif_is_closed(NotifClass::Poll));
+        assert!(!user_notif_is_closed(NotifClass::Replied));
+        assert!(user_notif_is_closed(NotifClass::Closed));
+        assert!(notif_refusal(NotifClass::Replied).contains("NOTIFY_REPLIED"));
+        assert!(notif_refusal(NotifClass::Poll).contains("EPOLLOUT|EPOLLWRNORM"));
+        assert!(notif_refusal(NotifClass::Unproven).contains("not entered"));
+        assert_eq!(notif_refusal(NotifClass::Closed), "closed");
+        assert_eq!(NotifClass::Replied.to_string(), "replied");
+        assert_eq!(NotifClass::Poll.to_string(), "poll");
+        assert_eq!(NotifClass::Unproven.to_string(), "unproven");
+        assert_eq!(NotifClass::Closed.to_string(), "closed");
+    }
+
+    #[test]
+    fn notif_state_is_classified_and_only_closed_is_accepted() {
+        let class = probe_notif_state().expect("probe setup");
+        assert_ne!(
+            class,
+            NotifClass::Unproven,
+            "interrupted addfd window was not reached; that is not evidence the state machine is safe"
+        );
+        assert_eq!(
+            user_notif_is_closed(class),
+            matches!(class, NotifClass::Closed)
+        );
     }
 }

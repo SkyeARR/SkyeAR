@@ -27,7 +27,7 @@
 //! `SECCOMP_RET_USER_NOTIF` on `kill`/`tkill`/`tgkill`/`rt_sigqueueinfo`/
 //! `rt_tgsigqueueinfo` and on the `fcntl` commands that arm `SIGIO`. The
 //! listener is held by a process forked before `restrict_self`. That process
-//! is outside the domain. It answers `EPERM` and nothing else. `SECCOMP_RET_TRAP`
+//! is outside the domain. It answers `-EPERM` and nothing else. `SECCOMP_RET_TRAP`
 //! is not installed on those syscalls: it outranks user notification, so the
 //! sender's `SIGSYS` handler would become the authority. The self-canary calls
 //! `kill(supervisor, SIGKILL)` and requires a supervisor veto line. A canary
@@ -36,10 +36,12 @@
 //! the recipient.
 
 use crate::abi_registry::{
-    self, Lane, Plan, EX_SANDBOX_MISCONFIGURED, EX_SANDBOX_TOO_OLD, EX_SANDBOX_UNAVAILABLE,
+    self, EX_SANDBOX_MISCONFIGURED, EX_SANDBOX_TOO_OLD, EX_SANDBOX_UNAVAILABLE, Lane, Plan,
 };
-use crate::seccomp_comp::{install_compensating_seccomp, install_signal_boundary};
-use anyhow::{bail, Context, Result};
+use crate::seccomp_comp::{
+    install_compensating_seccomp, install_errno_signal_boundary, install_signal_boundary,
+};
+use anyhow::{Context, Result, bail};
 use landlock::{RulesetCreatedAttr, RulesetStatus};
 use std::fmt;
 use std::fs::File;
@@ -87,12 +89,20 @@ pub(crate) struct ConfinementReport {
     pub canary_signal: &'static str,
     /// `EPERM` from `pidfd_send_signal` to the supervisor, or `skipped-preexisting`.
     pub canary_pidfd: &'static str,
-    /// `USER_NOTIF` when the outside broker vetoed `kill(SIGKILL)`.
+    /// `USER_NOTIF` when the outside broker vetoed `kill(SIGKILL)` with `EPERM`.
     pub canary_sigkill: &'static str,
+    /// `closed` only after the interrupted addfd window was entered and both
+    /// the state restore and the poll wake held on this kernel.
+    pub canary_notif_state: &'static str,
     /// `EPERM` from `fcntl(F_SETOWN)` after the fd-owner filter.
     pub canary_fcntl_setown: &'static str,
     /// `EPERM` from `fcntl(F_SETFL)` with `O_ASYNC` set.
     pub canary_fcntl_async: &'static str,
+    /// `EPERM` from arming `SIGIO` at the supervisor's process group. No byte
+    /// was written.
+    pub canary_sigio_group: &'static str,
+    /// `EPERM` from raw `fcntl(F_SETOWN | (1 << 32))`.
+    pub canary_fcntl_high: &'static str,
     /// `wrote` when `SKYE_HEARTBEAT_PATH` accepted a byte, otherwise `unwired`.
     pub heartbeat: &'static str,
     /// `armed` when this process ran the SIGIO probe, otherwise `skipped`.
@@ -111,8 +121,11 @@ impl ConfinementReport {
         writeln!(out, "canary_signal: {}", self.canary_signal)?;
         writeln!(out, "canary_pidfd: {}", self.canary_pidfd)?;
         writeln!(out, "canary_sigkill: {}", self.canary_sigkill)?;
+        writeln!(out, "canary_notif_state: {}", self.canary_notif_state)?;
         writeln!(out, "canary_fcntl_setown: {}", self.canary_fcntl_setown)?;
         writeln!(out, "canary_fcntl_async: {}", self.canary_fcntl_async)?;
+        writeln!(out, "canary_sigio_group: {}", self.canary_sigio_group)?;
+        writeln!(out, "canary_fcntl_high: {}", self.canary_fcntl_high)?;
         writeln!(out, "canary_udp: EPERM")?;
         writeln!(out, "canary_connect: EPERM")?;
         writeln!(out, "heartbeat: {}", self.heartbeat)?;
@@ -186,21 +199,46 @@ fn restrict(
     }
     let abi = planned.abi.unwrap_or(0);
     if abi < 6 {
-        return Err(refusal(EX_SANDBOX_TOO_OLD, abi_registry::TOO_OLD_DIAGNOSTIC));
+        return Err(refusal(
+            EX_SANDBOX_TOO_OLD,
+            abi_registry::TOO_OLD_DIAGNOSTIC,
+        ));
     }
     let threads = assert_only_thread()?;
+    // User notification is the veto only when this kernel's addfd machine
+    // is closed. Otherwise the registry's compensating control is a direct
+    // errno filter: same denials, no listener, no addfd race. The check
+    // still runs. ENOSYS and ABI-too-old have already returned.
+    let notif = signal_lane::probe_notif_state().map_err(|err| {
+        refusal(
+            EX_SANDBOX_MISCONFIGURED,
+            format!(
+                "landlock: policy misconfigured: user notification probe {err}; refusing to run unprotected"
+            ),
+        )
+    })?;
+    let user_notif = signal_lane::user_notif_is_closed(notif);
+    let notif_state = match notif {
+        signal_lane::NotifClass::Closed => "closed",
+        signal_lane::NotifClass::Replied => "replied",
+        signal_lane::NotifClass::Poll => "poll",
+        signal_lane::NotifClass::Unproven => "unproven",
+    };
     let signal_armed = signal_parent_is_reachable();
     let supervisor = supervisor_pid()?;
-    let supervisor_fd = rustix::process::pidfd_open(supervisor, rustix::process::PidfdFlags::empty())
-        .map_err(|err| {
-            refusal(
-                EX_SANDBOX_MISCONFIGURED,
-                format!(
-                    "landlock: policy misconfigured: pidfd_open errno {}; refusing to run unprotected",
-                    err.raw_os_error()
-                ),
-            )
-        })?;
+    let supervisor_fd = rustix::process::pidfd_open(
+        supervisor,
+        rustix::process::PidfdFlags::empty(),
+    )
+    .map_err(|err| {
+        refusal(
+            EX_SANDBOX_MISCONFIGURED,
+            format!(
+                "landlock: policy misconfigured: pidfd_open errno {}; refusing to run unprotected",
+                err.raw_os_error()
+            ),
+        )
+    })?;
     if let Some(file) = crate::lifecycle::open_heartbeat_from_env().map_err(|err| {
         refusal(
             EX_SANDBOX_MISCONFIGURED,
@@ -214,18 +252,23 @@ fn restrict(
             )
         })?;
     }
-    signal_lane::start_veto_broker().map_err(|err| {
-        refusal(
-            EX_SANDBOX_MISCONFIGURED,
-            format!(
-                "landlock: policy misconfigured: veto broker {err}; refusing to run unprotected"
-            ),
-        )
-    })?;
+    if user_notif {
+        signal_lane::start_veto_broker().map_err(|err| {
+            refusal(
+                EX_SANDBOX_MISCONFIGURED,
+                format!(
+                    "landlock: policy misconfigured: veto broker {err}; refusing to run unprotected"
+                ),
+            )
+        })?;
+    }
 
     let mut ruleset = ruleset_for_abi(abi)?;
     ruleset = ruleset
-        .add_rule(landlock::PathBeneath::new(root_fd, tree_access(grant_mkdir)))
+        .add_rule(landlock::PathBeneath::new(
+            root_fd,
+            tree_access(grant_mkdir),
+        ))
         .with_context(|| format!("landlock: read rule for {}", root.display()))?;
     ruleset = ruleset
         .add_rule(landlock::PathBeneath::new(lock_fd, lock_write()))
@@ -261,10 +304,12 @@ fn restrict(
         deny_mkdir_canary(root)?;
         let canary_signal = signal_canary(signal_armed)?;
         let sigio_probe = run_sigio_probe()?;
-        install_signal_stack()?;
-        let canary_sigkill = sigkill_canary(signal_armed, supervisor)?;
+        install_signal_stack(user_notif)?;
+        let canary_sigkill = sigkill_canary(signal_armed, supervisor, user_notif)?;
         let canary_pidfd = pidfd_canary(signal_armed, &supervisor_fd)?;
-        fcntl_owner_canary()?;
+        fcntl_owner_canary(user_notif)?;
+        sigio_group_canary()?;
+        fcntl_high_canary()?;
         udp_canary()?;
         connect_canary()?;
         let heartbeat = write_heartbeat()?;
@@ -277,14 +322,17 @@ fn restrict(
             canary_signal,
             canary_pidfd,
             canary_sigkill,
+            canary_notif_state: notif_state,
             canary_fcntl_setown: "EPERM",
             canary_fcntl_async: "EPERM",
+            canary_sigio_group: "EPERM",
+            canary_fcntl_high: "EPERM",
             heartbeat,
             sigio_probe,
         });
     }
 
-    install_signal_stack()?;
+    install_signal_stack(user_notif)?;
     let _ = (signal_armed, threads, supervisor_fd);
     Ok(ConfinementReport {
         abi,
@@ -295,8 +343,11 @@ fn restrict(
         canary_signal: "not-checked",
         canary_pidfd: "not-checked",
         canary_sigkill: "not-checked",
+        canary_notif_state: notif_state,
         canary_fcntl_setown: "not-checked",
         canary_fcntl_async: "not-checked",
+        canary_sigio_group: "not-checked",
+        canary_fcntl_high: "not-checked",
         heartbeat: "unwired",
         sigio_probe: "skipped",
     })
@@ -402,13 +453,24 @@ fn supervisor_pid() -> Result<rustix::process::Pid> {
 }
 
 #[cfg(target_os = "linux")]
-fn install_signal_stack() -> Result<()> {
-    install_signal_boundary().map_err(|err| {
-        refusal(
-            EX_SANDBOX_MISCONFIGURED,
-            format!("landlock: policy misconfigured: {err:#}; refusing to run unprotected"),
-        )
-    })?;
+fn install_signal_stack(user_notif: bool) -> Result<()> {
+    if user_notif {
+        install_signal_boundary().map_err(|err| {
+            refusal(
+                EX_SANDBOX_MISCONFIGURED,
+                format!("landlock: policy misconfigured: {err:#}; refusing to run unprotected"),
+            )
+        })?;
+    } else {
+        install_errno_signal_boundary().map_err(|err| {
+            refusal(
+                EX_SANDBOX_MISCONFIGURED,
+                format!(
+                    "landlock: policy misconfigured: errno signal filter {err:#}; refusing to run unprotected"
+                ),
+            )
+        })?;
+    }
     install_compensating_seccomp().map_err(|err| {
         refusal(
             EX_SANDBOX_MISCONFIGURED,
@@ -435,7 +497,11 @@ fn run_sigio_probe() -> Result<&'static str> {
 }
 
 #[cfg(target_os = "linux")]
-fn sigkill_canary(armed: bool, pid: rustix::process::Pid) -> Result<&'static str> {
+fn sigkill_canary(
+    armed: bool,
+    pid: rustix::process::Pid,
+    user_notif: bool,
+) -> Result<&'static str> {
     if !armed {
         return Ok("skipped-preexisting");
     }
@@ -444,7 +510,8 @@ fn sigkill_canary(armed: bool, pid: rustix::process::Pid) -> Result<&'static str
             EX_SANDBOX_MISCONFIGURED,
             "landlock: self-canary was not denied (sigkill); refusing to run unprotected",
         )),
-        Err(err) => match signal_lane::wait_for_veto(
+        Err(err) if err.raw_os_error() == libc::EPERM && !user_notif => Ok("EPERM"),
+        Err(err) if err.raw_os_error() == libc::EPERM => match signal_lane::wait_for_veto(
             |line| signal_lane::veto_matches(line, libc::SYS_kill as i64, libc::SIGKILL as u64),
             std::time::Duration::from_secs(2),
         ) {
@@ -463,6 +530,13 @@ fn sigkill_canary(armed: bool, pid: rustix::process::Pid) -> Result<&'static str
                 ),
             )),
         },
+        Err(err) => Err(refusal(
+            EX_SANDBOX_MISCONFIGURED,
+            format!(
+                "landlock: policy misconfigured: sigkill errno {} was not EPERM; refusing to run unprotected",
+                err.raw_os_error()
+            ),
+        )),
     }
 }
 
@@ -488,7 +562,7 @@ fn pidfd_canary(armed: bool, pidfd: &impl std::os::fd::AsFd) -> Result<&'static 
 }
 
 #[cfg(target_os = "linux")]
-fn fcntl_owner_canary() -> Result<()> {
+fn fcntl_owner_canary(user_notif: bool) -> Result<()> {
     let probe = signal_lane::probe_fcntl_owner().map_err(|err| {
         refusal(
             EX_SANDBOX_MISCONFIGURED,
@@ -519,6 +593,9 @@ fn fcntl_owner_canary() -> Result<()> {
             ),
         ));
     }
+    if !user_notif {
+        return Ok(());
+    }
     match signal_lane::wait_for_veto(
         |line| signal_lane::veto_matches(line, libc::SYS_fcntl as i64, libc::F_SETOWN as u64),
         std::time::Duration::from_secs(2),
@@ -535,6 +612,52 @@ fn fcntl_owner_canary() -> Result<()> {
             ),
         )),
     }
+}
+
+#[cfg(target_os = "linux")]
+fn sigio_group_canary() -> Result<&'static str> {
+    let probe = signal_lane::probe_sigio_group().map_err(|err| {
+        refusal(
+            EX_SANDBOX_MISCONFIGURED,
+            format!(
+                "landlock: policy misconfigured: SIGIO group probe {err}; refusing to run unprotected"
+            ),
+        )
+    })?;
+    if probe.setsig != libc::EPERM
+        || probe.setown != libc::EPERM
+        || probe.setfl_async != libc::EPERM
+    {
+        return Err(refusal(
+            EX_SANDBOX_MISCONFIGURED,
+            format!(
+                "landlock: self-canary was not denied (sigio group setsig={} setown={} async={}); refusing to run unprotected",
+                probe.setsig, probe.setown, probe.setfl_async
+            ),
+        ));
+    }
+    Ok("EPERM")
+}
+
+#[cfg(target_os = "linux")]
+fn fcntl_high_canary() -> Result<&'static str> {
+    let err = signal_lane::probe_fcntl_high_bit().map_err(|err| {
+        refusal(
+            EX_SANDBOX_MISCONFIGURED,
+            format!(
+                "landlock: policy misconfigured: fcntl high-bit probe {err}; refusing to run unprotected"
+            ),
+        )
+    })?;
+    if err != libc::EPERM {
+        return Err(refusal(
+            EX_SANDBOX_MISCONFIGURED,
+            format!(
+                "landlock: self-canary was not denied (fcntl high bit errno {err}); refusing to run unprotected"
+            ),
+        ));
+    }
+    Ok("EPERM")
 }
 
 #[cfg(target_os = "linux")]
@@ -622,7 +745,9 @@ fn connect_canary() -> Result<()> {
     let addr = rustix::net::SocketAddrUnix::new(&path).map_err(|err| {
         refusal(
             EX_SANDBOX_MISCONFIGURED,
-            format!("landlock: policy misconfigured: unix address {err}; refusing to run unprotected"),
+            format!(
+                "landlock: policy misconfigured: unix address {err}; refusing to run unprotected"
+            ),
         )
     })?;
     match rustix::net::connect(&sock, &addr) {
@@ -732,18 +857,12 @@ fn quarantine_write() -> landlock::BitFlags<landlock::AccessFs> {
 /// A symlink in any component is `ELOOP` and is not the ruleset parent.
 #[cfg(target_os = "linux")]
 fn open_resolved(path: &Path, directory: bool) -> Result<File> {
-    use rustix::fs::{openat2, Mode, OFlags, ResolveFlags, CWD};
+    use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
     let mut flags = OFlags::RDONLY | OFlags::CLOEXEC;
     if directory {
         flags |= OFlags::DIRECTORY;
     }
-    match openat2(
-        CWD,
-        path,
-        flags,
-        Mode::empty(),
-        ResolveFlags::NO_SYMLINKS,
-    ) {
+    match openat2(CWD, path, flags, Mode::empty(), ResolveFlags::NO_SYMLINKS) {
         Ok(owned) => Ok(File::from(owned)),
         Err(err) if err.raw_os_error() == libc::ELOOP => {
             bail!("{} is a symlink; refusing landlock rule", path.display())

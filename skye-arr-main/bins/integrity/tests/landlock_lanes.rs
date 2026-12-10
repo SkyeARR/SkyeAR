@@ -28,13 +28,22 @@ fn lanes_match_this_kernel_and_never_claim_a_quiet_pass() {
     let (deg_code, deg_out, deg_err) = run("degrade");
 
     if deny_err.contains("CONFIG_SECURITY_LANDLOCK is not enabled") {
-        assert_eq!(deny_code, 3, "deny stderr:\n{deny_err}\nstdout:\n{deny_out}");
+        assert_eq!(
+            deny_code, 3,
+            "deny stderr:\n{deny_err}\nstdout:\n{deny_out}"
+        );
         assert!(deny_out.contains("restrict_self: skipped"), "{deny_out}");
         assert!(!deny_out.contains("restrict_self: 0"), "{deny_out}");
-        assert_eq!(enf_code, 3, "enforce on ENOSYS must not pass\n{enf_err}\n{enf_out}");
+        assert_eq!(
+            enf_code, 3,
+            "enforce on ENOSYS must not pass\n{enf_err}\n{enf_out}"
+        );
         assert!(enf_out.contains("restrict_self: skipped"), "{enf_out}");
         assert!(!enf_out.contains("restrict_self: 0"), "{enf_out}");
-        assert_eq!(deg_code, 3, "degrade on ENOSYS must not pass\n{deg_err}\n{deg_out}");
+        assert_eq!(
+            deg_code, 3,
+            "degrade on ENOSYS must not pass\n{deg_err}\n{deg_out}"
+        );
         assert!(!deg_out.contains("restrict_self: 0"), "{deg_out}");
         return;
     }
@@ -45,9 +54,10 @@ fn lanes_match_this_kernel_and_never_claim_a_quiet_pass() {
             "canary_mkdir: EACCES",
             "canary_signal: EPERM",
             "canary_pidfd: EPERM",
-            "canary_sigkill: USER_NOTIF",
             "canary_fcntl_setown: EPERM",
             "canary_fcntl_async: EPERM",
+            "canary_sigio_group: EPERM",
+            "canary_fcntl_high: EPERM",
             "canary_udp: EPERM",
             "canary_connect: EPERM",
             "heartbeat: wrote",
@@ -59,6 +69,10 @@ fn lanes_match_this_kernel_and_never_claim_a_quiet_pass() {
         ] {
             assert!(enf_out.contains(needle), "missing {needle}\n{enf_out}");
         }
+        assert!(
+            notif_evidence_matches(&enf_out),
+            "notif state and sigkill evidence disagree\n{enf_out}"
+        );
     } else {
         assert!(
             enf_out.contains("restrict_self: skipped"),
@@ -72,6 +86,10 @@ fn lanes_match_this_kernel_and_never_claim_a_quiet_pass() {
         assert!(deg_out.contains("canary_udp: EPERM"), "{deg_out}");
         assert!(deg_out.contains("canary_connect: EPERM"), "{deg_out}");
         assert!(deg_out.contains("append_rewrite: detected"), "{deg_out}");
+        assert!(
+            notif_evidence_matches(&deg_out),
+            "notif state and sigkill evidence disagree\n{deg_out}"
+        );
     } else {
         assert!(!deg_out.contains("restrict_self: 0") || deg_code != 0);
         assert_ne!(deg_code, 0);
@@ -81,6 +99,21 @@ fn lanes_match_this_kernel_and_never_claim_a_quiet_pass() {
         deny_code, 0,
         "deny lane must not exit 0 on a kernel that has Landlock"
     );
+}
+
+fn notif_evidence_matches(stdout: &str) -> bool {
+    let closed = stdout.contains("canary_notif_state: closed");
+    let other = stdout.contains("canary_notif_state: replied")
+        || stdout.contains("canary_notif_state: poll")
+        || stdout.contains("canary_notif_state: unproven");
+    if closed == other {
+        return false;
+    }
+    if closed {
+        stdout.contains("canary_sigkill: USER_NOTIF")
+    } else {
+        stdout.contains("canary_sigkill: EPERM") && !stdout.contains("canary_sigkill: USER_NOTIF")
+    }
 }
 
 #[test]

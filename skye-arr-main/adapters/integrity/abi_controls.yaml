@@ -87,3 +87,21 @@ abi_controls:
     enforced_by: seccomp(user_notif, closed listener returns ENOSYS)
     on_missing: activate_control(seccomp_listener_enosys)
     control_test: assert_kill_enosys_when_listener_closed
+  - feature: USER_NOTIF_STATE_CLOSED
+    abi: "n/a"
+    status: optional
+    enforced_by: seccomp(errno EPERM when addfd is not closed; user_notif only when closed)
+    on_missing: activate_control(seccomp_notif_state)
+    control_test: assert_errno_filter_when_notif_not_closed
+  - feature: SIGIO_GROUP_ARM_DENY
+    abi: "n/a"
+    status: optional
+    enforced_by: seccomp(fcntl, F_SETOWN group + F_SETSIG + O_ASYNC)
+    on_missing: activate_control(seccomp_sigio_group)
+    control_test: assert_sigio_group_eperm
+  - feature: ARG_TRUNCATION_DENY
+    abi: "n/a"
+    status: optional
+    enforced_by: seccomp(dword compare, high bit still denied)
+    on_missing: activate_control(seccomp_arg_truncation)
+    control_test: assert_high_bit_socket_and_fcntl_eperm
