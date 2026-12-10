@@ -195,10 +195,13 @@ impl SystemHalt {
             (state.handlers.clone(), wall)
         };
         let started = Instant::now();
-        self.journal.append(&JournalEvent::HaltTriggered {
+        if let Err(error) = self.journal.append(&JournalEvent::HaltTriggered {
             reason: reason.clone(), cumulative_pnl_atomic: request.cumulative_pnl_atomic,
             context: request.context, wall_ms: halted_wall_ms,
-            mono_ms: millis(self.started.elapsed()) }, self.policy.journal_timeout)?;
+            mono_ms: millis(self.started.elapsed()) }, self.policy.journal_timeout) {
+            self.abort_uncommitted_halt();
+            return Err(error);
+        }
 
         let mut joins = Vec::with_capacity(handlers.len());
         for handler in handlers {
@@ -228,20 +231,45 @@ impl SystemHalt {
             cleanup_total: results.len(), cleanup_failures: failures,
             cleanup_results: results.clone(), halted_wall_ms,
             elapsed_ms: millis(started.elapsed()) };
-        self.journal.append(&JournalEvent::HaltCompleted { report: report.clone(),
+        if let Err(error) = self.journal.append(&JournalEvent::HaltCompleted { report: report.clone(),
             wall_ms: unix_ms(), mono_ms: millis(self.started.elapsed()) },
-            self.policy.journal_timeout)?;
-        self.journal.flush(self.policy.journal_timeout)?;
-        let mut state = self.state.lock().map_err(poison)?;
+            self.policy.journal_timeout)
+            .and_then(|_| self.journal.flush(self.policy.journal_timeout)) {
+            self.record_halt(failures, results, report);
+            return Err(error);
+        }
+        self.record_halt(failures, results, report.clone());
+        Ok(report)
+    }
+
+    /// Journal failed before cleanup. Drop the claim so a later trigger can retry,
+    /// and wake anyone waiting on `cleanup_running`.
+    fn abort_uncommitted_halt(&self) {
+        let mut state = match self.state.lock() {
+            Ok(value) => value,
+            Err(error) => error.into_inner(),
+        };
+        state.halted = false;
+        state.shutting_down = false;
+        state.cleanup_running = false;
+        state.halt_reason = None;
+        state.halted_wall_ms = None;
+        self.state_cv.notify_all();
+    }
+
+    fn record_halt(&self, failures: usize, results: Vec<CleanupResult>, report: HaltReport) {
+        let mut state = match self.state.lock() {
+            Ok(value) => value,
+            Err(error) => error.into_inner(),
+        };
         state.cleanup_running = false;
         state.cleanup_failures = failures;
         for result in results {
             if state.history.len() == self.policy.history_capacity { state.history.pop_front(); }
             state.history.push_back(result);
         }
-        state.report = Some(report.clone());
+        state.report = Some(report);
         self.state_cv.notify_all();
-        Ok(report)
     }
 
     pub fn is_halted(&self) -> bool {
@@ -302,3 +330,35 @@ fn poison<T>(_error: std::sync::PoisonError<T>) -> HaltError {
 }
 fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
 fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct SeqJournal { fail_first: AtomicUsize }
+    impl Journal for SeqJournal {
+        fn append(&self, event: &JournalEvent, _: Duration) -> Result<(), HaltError> {
+            if matches!(event, JournalEvent::HaltTriggered { .. })
+                && self.fail_first.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(HaltError::new(ErrorKind::Persistence, "journal down", true));
+            }
+            Ok(())
+        }
+        fn flush(&self, _: Duration) -> Result<(), HaltError> { Ok(()) }
+    }
+
+    #[test]
+    fn journal_failure_releases_the_halt_claim() {
+        let halt = SystemHalt::new(Arc::new(SeqJournal { fail_first: AtomicUsize::new(0) }),
+            HaltPolicy::default()).expect("halt");
+        let request = HaltRequest { reason: "drawdown".into(), cumulative_pnl_atomic: 0, context: vec![] };
+        assert!(halt.trigger(request.clone()).is_err());
+        assert!(!halt.is_halted());
+        assert!(!halt.status().cleanup_running);
+        let report = halt.trigger(request).expect("retry");
+        assert!(report.first_trigger);
+        assert!(halt.is_halted());
+        assert!(!halt.status().cleanup_running);
+    }
+}

@@ -10,7 +10,7 @@ impl IntegrityVerifier{
  pub fn new(reader:Arc<dyn ResourceReader>,hash:Arc<dyn Sha256>,journal:Arc<dyn Journal>)->Self{Self{reader,hash,journal,timeout:Duration::from_secs(2),state:Mutex::new(State{checks:0,mismatches:0,last_check:None,inflight:HashMap::new(),shutting_down:false}),started:Instant::now()}}
  pub fn compute_hash(&self,resource:&str)->Result<String,IntegrityError>{Ok(self.hash.hex(&self.reader.read(resource)?))}
  pub fn verify(&self,resource:&str,expected:&str)->Result<(),IntegrityError>{if expected.len()!=64||!expected.bytes().all(|b|b.is_ascii_hexdigit()){return Err(IntegrityError("invalid expected digest".into()))}let actual=self.compute_hash(resource)?;let pass=match(hex_bytes(expected),hex_bytes(&actual)){(Some(e),Some(a))=>bool::from(e.ct_eq(&a)),_=>false};{let mut s=self.state.lock().map_err(|_|IntegrityError("lock poisoned".into()))?;s.checks+=1;s.last_check=Some(wall());if !pass{s.mismatches+=1;}}self.journal.append("integrity_check",resource,self.timeout)?;if pass{Ok(())}else{Err(IntegrityError(format!("integrity mismatch: {resource}")))}}
- pub fn verify_manifest(&self,manifest:&BTreeMap<String,String>,fail_fast:bool)->Result<ManifestResult,IntegrityError>{if manifest.is_empty(){return Err(IntegrityError("empty manifest".into()))}let fingerprint=self.hash.hex(format!("{:?}",manifest).as_bytes());let (slot,owner)={let mut s=self.state.lock().map_err(|_|IntegrityError("lock poisoned".into()))?;if s.shutting_down{return Err(IntegrityError("verifier shut down".into()))}if let Some(v)=s.inflight.get(&fingerprint){(v.clone(),false)}else{let v=Arc::new((Mutex::new(InFlight{done:false,result:None}),Condvar::new()));s.inflight.insert(fingerprint.clone(),v.clone());(v,true)}};if !owner{let (m,c)=&*slot;let mut g=m.lock().unwrap();while !g.done{g=c.wait(g).unwrap();}return g.result.clone().unwrap();}let mut failures=Vec::new();for(r,e)in manifest{match self.verify(r,e){Ok(())=>{},Err(err)=>{failures.push(Failure{resource:r.clone(),expected:e.clone(),actual:self.compute_hash(r).ok(),reason:err.0});if fail_fast{break;}}}}let result=ManifestResult{valid:failures.is_empty(),checked:manifest.len(),failures,wall_ms:wall()};self.journal.append(if result.valid{"manifest_pass"}else{"manifest_fail"},&fingerprint,self.timeout)?;let out=if result.valid{Ok(result)}else{Err(IntegrityError("manifest verification failed".into()))};{let(m,c)=&*slot;let mut g=m.lock().unwrap();g.done=true;g.result=Some(out.clone());c.notify_all();}self.state.lock().unwrap().inflight.remove(&fingerprint);out}
+ pub fn verify_manifest(&self,manifest:&BTreeMap<String,String>,fail_fast:bool)->Result<ManifestResult,IntegrityError>{if manifest.is_empty(){return Err(IntegrityError("empty manifest".into()))}let fingerprint=self.hash.hex(format!("{:?}",manifest).as_bytes());let (slot,owner)={let mut s=self.state.lock().map_err(|_|IntegrityError("lock poisoned".into()))?;if s.shutting_down{return Err(IntegrityError("verifier shut down".into()))}if let Some(v)=s.inflight.get(&fingerprint){(v.clone(),false)}else{let v=Arc::new((Mutex::new(InFlight{done:false,result:None}),Condvar::new()));s.inflight.insert(fingerprint.clone(),v.clone());(v,true)}};if !owner{let (m,c)=&*slot;let mut g=m.lock().unwrap();while !g.done{g=c.wait(g).unwrap();}return g.result.clone().unwrap();}let mut failures=Vec::new();for(r,e)in manifest{match self.verify(r,e){Ok(())=>{},Err(err)=>{failures.push(Failure{resource:r.clone(),expected:e.clone(),actual:self.compute_hash(r).ok(),reason:err.0});if fail_fast{break;}}}}let result=ManifestResult{valid:failures.is_empty(),checked:manifest.len(),failures,wall_ms:wall()};let out=match self.journal.append(if result.valid{"manifest_pass"}else{"manifest_fail"},&fingerprint,self.timeout){Err(error)=>Err(error),Ok(()) if result.valid=>Ok(result),Ok(())=>Err(IntegrityError("manifest verification failed".into()))};{let(m,c)=&*slot;let mut g=m.lock().unwrap();g.done=true;g.result=Some(out.clone());c.notify_all();}self.state.lock().unwrap().inflight.remove(&fingerprint);out}
  pub fn enroll(&self,resource:&str)->Result<String,IntegrityError>{let h=self.compute_hash(resource)?;self.journal.append("integrity_enrollment",resource,self.timeout)?;Ok(h)}pub fn status(&self)->(u64,u64,usize,u64){let s=self.state.lock().unwrap();(s.checks,s.mismatches,s.inflight.len(),ms(self.started.elapsed()))}pub fn flush(&self)->Result<(),IntegrityError>{self.state.lock().map_err(|_|IntegrityError("lock poisoned".into()))?.shutting_down=true;Ok(())}}
 fn hex_bytes(s:&str)->Option<Vec<u8>>{if s.len()%2!=0||!s.bytes().all(|b|b.is_ascii_hexdigit()){return None}let mut out=Vec::with_capacity(s.len()/2);let bytes=s.as_bytes();for pair in bytes.chunks_exact(2){let hi=(pair[0]as char).to_digit(16)?;let lo=(pair[1]as char).to_digit(16)?;out.push(((hi<<4)|lo)as u8)}Some(out)}
 fn ms(d:Duration)->u64{u64::try_from(d.as_millis()).unwrap_or(u64::MAX)}fn wall()->u64{SystemTime::now().duration_since(UNIX_EPOCH).map(ms).unwrap_or(0)}
@@ -55,5 +55,30 @@ mod tests {
         let v = verifier();
         assert!(v.verify("res", "not-hex").is_err());
         assert!(v.verify("res", &"ab".repeat(16)).is_err());
+    }
+
+    struct FailOnce { used: Mutex<bool> }
+    impl Journal for FailOnce {
+        fn append(&self, event: &str, _detail: &str, _timeout: Duration)
+            -> Result<(), IntegrityError> {
+            if event.starts_with("manifest") {
+                let mut used = self.used.lock().unwrap();
+                if !*used {
+                    *used = true;
+                    return Err(IntegrityError("journal down".into()));
+                }
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn manifest_journal_failure_does_not_stick_the_inflight_slot() {
+        let v = IntegrityVerifier::new(Arc::new(FixedReader), Arc::new(FixedHash),
+            Arc::new(FailOnce { used: Mutex::new(false) }));
+        let mut manifest = BTreeMap::new();
+        manifest.insert("res".into(), "ab".repeat(32));
+        assert!(v.verify_manifest(&manifest, true).is_err());
+        assert!(v.verify_manifest(&manifest, true).is_ok());
     }
 }

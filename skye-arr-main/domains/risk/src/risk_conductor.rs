@@ -20,6 +20,7 @@ pub struct RiskPolicy {
     pub maximum_domain_exposure_ppm: i64,
     pub minimum_snapshots_before_halt: u64,
     pub snapshot_timeout: Duration,
+    pub maximum_snapshot_age: Duration,
     pub journal_timeout: Duration,
     pub persistence_timeout: Duration,
     pub maximum_ports: usize,
@@ -33,6 +34,7 @@ impl Default for RiskPolicy {
             maximum_domain_exposure_ppm: 600_000,
             minimum_snapshots_before_halt: 3,
             snapshot_timeout: Duration::from_secs(4),
+            maximum_snapshot_age: Duration::from_secs(30),
             journal_timeout: Duration::from_secs(2),
             persistence_timeout: Duration::from_secs(5),
             maximum_ports: 128,
@@ -47,6 +49,7 @@ impl RiskPolicy {
             || !(1..=PPM_SCALE).contains(&self.maximum_domain_exposure_ppm)
             || self.minimum_snapshots_before_halt == 0
             || self.snapshot_timeout.is_zero()
+            || self.maximum_snapshot_age.is_zero()
             || self.journal_timeout.is_zero()
             || self.persistence_timeout.is_zero()
         {
@@ -283,7 +286,7 @@ impl RiskConductor {
         let mut latest_by_port = HashMap::new();
         for (id, port) in &ports {
             match port.snapshot(self.policy.snapshot_timeout) {
-                Ok(snapshot) => {
+                Ok(snapshot) if self.snapshot_is_fresh(snapshot.observed_wall_ms) => {
                     let domain = validated(&snapshot.domain_id, self.policy.max_identifier_len)
                         .unwrap_or_else(|_| id.clone());
                     let equity = snapshot.equity_atomic;
@@ -293,6 +296,11 @@ impl RiskConductor {
                     *value = value.checked_add(equity).ok_or_else(|| RiskError::new(
                         ErrorKind::Snapshot, "domain equity overflow", false))?;
                     latest_by_port.insert(id.clone(), equity);
+                }
+                Ok(_) => {
+                    // A successful but stale or future-dated snapshot is not equity.
+                    failures.push(format!("{id}: stale equity snapshot"));
+                    latest_by_port.insert(id.clone(), 0);
                 }
                 Err(error) => {
                     // Fail-safe: corrupt, timed-out, or missing snapshots contribute zero.
@@ -329,9 +337,11 @@ impl RiskConductor {
                 }
             }
         }
-        if !already_halted && snapshots >= self.policy.minimum_snapshots_before_halt
+        if !already_halted && !violations.is_empty() {
+            self.activate_halt(total, peak, drawdown, &ports, "domain_exposure_limit")?;
+        } else if !already_halted && snapshots >= self.policy.minimum_snapshots_before_halt
             && drawdown >= self.policy.global_drawdown_limit_ppm {
-            self.activate_halt(total, peak, drawdown, &ports)?;
+            self.activate_halt(total, peak, drawdown, &ports, "global_drawdown_limit")?;
         }
         self.persist()?;
         let report = EvaluationReport { total_equity_atomic: total,
@@ -348,25 +358,32 @@ impl RiskConductor {
     }
 
     fn activate_halt(&self, total: u128, peak: u128, drawdown: i64,
-        ports: &[(String, Arc<dyn RiskPort>)]) -> Result<(), RiskError> {
+        ports: &[(String, Arc<dyn RiskPort>)], reason: &str) -> Result<(), RiskError> {
         {
-            let mut state = self.state.lock().map_err(poison)?;
+            let state = self.state.lock().map_err(poison)?;
             if state.halted { return Ok(()); }
-            state.halted = true;
-            state.halted_wall_ms = Some(unix_ms());
-            state.halt_drawdown_ppm = drawdown;
         }
         let names = ports.iter().map(|(id, _)| id.clone()).collect();
-        // Journal first, before invariant activation or port broadcast.
+        // Journal and the invariant succeed before `halted` sticks. A journal
+        // error leaves the flag clear so the next evaluation retries the halt
+        // instead of treating a partial attempt as already done.
         self.journal.append(&JournalEvent::GlobalHaltActivated {
             total_equity_atomic: total, drawdown_ppm: drawdown,
             limit_ppm: self.policy.global_drawdown_limit_ppm,
             peak_equity_atomic: peak, ports: names,
             wall_ms: unix_ms(), mono_ms: millis(self.started.elapsed()) },
             self.policy.journal_timeout)?;
-        self.invariant.set_global_halt(true, "global_drawdown_limit")?;
+        self.invariant.set_global_halt(true, reason)?;
+        {
+            let mut state = self.state.lock().map_err(poison)?;
+            if !state.halted {
+                state.halted = true;
+                state.halted_wall_ms = Some(unix_ms());
+                state.halt_drawdown_ppm = drawdown;
+            }
+        }
         for (id, port) in ports {
-            if let Err(error) = port.halt("global_risk_conductor_halt") {
+            if let Err(error) = port.halt(reason) {
                 let _ = self.journal.append(&JournalEvent::HaltBroadcastFailed {
                     port_id: id.clone(), detail: error.to_string(),
                     wall_ms: unix_ms(), mono_ms: millis(self.started.elapsed()) },
@@ -374,6 +391,13 @@ impl RiskConductor {
             }
         }
         self.persist()
+    }
+
+    fn snapshot_is_fresh(&self, observed_wall_ms: u64) -> bool {
+        let now = unix_ms();
+        let limit = millis(self.policy.maximum_snapshot_age);
+        now.saturating_sub(observed_wall_ms) <= limit
+            && observed_wall_ms.saturating_sub(now) <= limit
     }
 
     pub fn assert_trade_allowed(&self) -> Result<(), RiskError> {
@@ -492,3 +516,78 @@ fn poison<T>(_error: std::sync::PoisonError<T>) -> RiskError {
 }
 fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
 fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct OkInvariant { halted: Mutex<bool> }
+    impl TradeInvariantPort for OkInvariant {
+        fn set_global_halt(&self, halted: bool, _reason: &str) -> Result<(), RiskError> {
+            *self.halted.lock().map_err(poison)? = halted;
+            Ok(())
+        }
+    }
+    struct MemStore;
+    impl RiskStateStore for MemStore {
+        fn load(&self, _: Duration) -> Result<Option<StoredRiskState>, RiskError> { Ok(None) }
+        fn save_atomic(&self, _: &StoredRiskState, _: Duration) -> Result<(), RiskError> { Ok(()) }
+    }
+    struct GateJournal { fail_halt: AtomicBool }
+    impl Journal for GateJournal {
+        fn append(&self, event: &JournalEvent, _: Duration) -> Result<(), RiskError> {
+            if self.fail_halt.load(Ordering::SeqCst)
+                && matches!(event, JournalEvent::GlobalHaltActivated { .. }) {
+                return Err(RiskError::new(ErrorKind::Persistence, "journal down", true));
+            }
+            Ok(())
+        }
+    }
+    struct FixedPort { equity: u128, observed_wall_ms: u64 }
+    impl RiskPort for FixedPort {
+        fn snapshot(&self, _: Duration) -> Result<EquitySnapshot, RiskError> {
+            Ok(EquitySnapshot { domain_id: "desk".into(), equity_atomic: self.equity,
+                observed_wall_ms: self.observed_wall_ms })
+        }
+        fn halt(&self, _: &str) -> Result<(), RiskError> { Ok(()) }
+    }
+
+    fn conductor(journal: Arc<GateJournal>) -> RiskConductor {
+        RiskConductor::new(
+            Arc::new(OkInvariant { halted: Mutex::new(false) }),
+            Arc::new(MemStore),
+            journal,
+            RiskPolicy::default(),
+        ).expect("conductor")
+    }
+
+    #[test]
+    fn stale_snapshot_contributes_zero() {
+        let conductor = conductor(Arc::new(GateJournal { fail_halt: AtomicBool::new(false) }));
+        conductor.register_port("a", Arc::new(FixedPort { equity: 5_000, observed_wall_ms: 1 }))
+            .expect("register");
+        let report = conductor.evaluate_once().expect("eval");
+        assert_eq!(report.total_equity_atomic, 0);
+        assert!(report.snapshot_failures.iter().any(|item| item.contains("stale")));
+        assert!(conductor.assert_trade_allowed().is_ok());
+    }
+
+    #[test]
+    fn exposure_breach_halts_and_a_failed_journal_does_not_stick() {
+        let journal = Arc::new(GateJournal { fail_halt: AtomicBool::new(true) });
+        let conductor = conductor(journal.clone());
+        let now = unix_ms();
+        conductor.register_port("small", Arc::new(FixedPort { equity: 1, observed_wall_ms: now }))
+            .expect("small");
+        conductor.register_port("large", Arc::new(FixedPort { equity: 1_000_000, observed_wall_ms: now }))
+            .expect("large");
+        assert!(conductor.evaluate_once().is_err());
+        assert!(conductor.assert_trade_allowed().is_ok(), "halt flag must stay clear");
+        journal.fail_halt.store(false, Ordering::SeqCst);
+        let report = conductor.evaluate_once().expect("retry");
+        assert!(report.halted);
+        assert!(!report.exposure_violations.is_empty());
+        assert!(conductor.assert_trade_allowed().is_err());
+    }
+}

@@ -67,6 +67,18 @@ pub enum GateStage {
     AdversarialOrdering,
     NetworkHealth,
 }
+
+const REQUIRED_STAGES: &[GateStage] = &[
+    GateStage::MathematicalSafety,
+    GateStage::Regime,
+    GateStage::Quorum,
+    GateStage::AdaptiveAssessment,
+    GateStage::Drawdown,
+    GateStage::OperationViability,
+    GateStage::FeeViability,
+    GateStage::AdversarialOrdering,
+    GateStage::NetworkHealth,
+];
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Verdict { Approved, Rejected }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -302,6 +314,14 @@ impl PreExecutionGate {
             }
             passed.push(check.stage());
         }
+        if let Some(reason) = self.policy_rejection(signal, context) {
+            return self.finish(signal, reject(reason.0, reason.1, passed, metadata, started));
+        }
+        if let Some(missing) = REQUIRED_STAGES.iter().copied()
+            .find(|stage| !self.checks.iter().any(|check| check.stage() == *stage)) {
+            return self.finish(signal, reject(reason_for_failure(missing),
+                missing, passed, metadata, started));
+        }
         let result = GateResult { verdict: Verdict::Approved,
             reason: ReasonCode::AllGatesPassed, passed, failed: Vec::new(),
             metadata, evaluation_ms: millis(started.elapsed()) };
@@ -327,6 +347,32 @@ impl PreExecutionGate {
         if state.history.len() == self.policy.history_capacity { state.history.pop_front(); }
         state.history.push_back(result.clone());
         Ok(result)
+    }
+
+    fn policy_rejection(&self, signal: &Signal, context: &EvaluationContext)
+        -> Option<(ReasonCode, GateStage)> {
+        let regime = signal.attributes.get("regime").or(context.attributes.get("regime"));
+        match regime {
+            Some(regime) if self.policy.forbidden_regimes.iter().any(|item| item == regime) => {
+                return Some((ReasonCode::RegimeForbidden, GateStage::Regime));
+            }
+            None if !self.policy.forbidden_regimes.is_empty() => {
+                return Some((ReasonCode::RegimeUnavailable, GateStage::Regime));
+            }
+            _ => {}
+        }
+        let pressure = signal.attributes.get("adversarial_pressure_ppm")
+            .or(context.attributes.get("adversarial_pressure_ppm"));
+        if let Some(raw) = pressure {
+            match raw.parse::<i64>() {
+                Ok(ppm) if ppm > self.policy.maximum_adversarial_pressure_ppm => {
+                    return Some((ReasonCode::AdversarialPressureHigh, GateStage::AdversarialOrdering));
+                }
+                Ok(_) => {}
+                Err(_) => return Some((ReasonCode::AdversarialCheckFailed, GateStage::AdversarialOrdering)),
+            }
+        }
+        None
     }
 
     pub fn status(&self) -> GateStatus {
@@ -444,3 +490,42 @@ fn poison<T>(_error: std::sync::PoisonError<T>) -> GateError {
 }
 fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
 fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct OkJournal;
+    impl Journal for OkJournal {
+        fn append(&self, _: &JournalEvent, _: Duration) -> Result<(), GateError> { Ok(()) }
+    }
+
+    fn signal(extra: BTreeMap<String, String>) -> Signal {
+        Signal { signal_id: "sig".into(), signal_type: "enter".into(),
+            asset_id: Some("btc".into()), network_id: Some("main".into()),
+            observed_wall_ms: unix_ms(), serialized_size_bytes: 32,
+            historical: false, attributes: extra }
+    }
+
+    #[test]
+    fn empty_check_list_does_not_approve() {
+        let gate = PreExecutionGate::new(vec![], Arc::new(OkJournal), GatePolicy::default())
+            .expect("gate");
+        let result = gate.evaluate(&signal(BTreeMap::new()), &EvaluationContext::default())
+            .expect("eval");
+        assert_eq!(result.verdict, Verdict::Rejected);
+        assert_ne!(result.reason, ReasonCode::AllGatesPassed);
+    }
+
+    #[test]
+    fn forbidden_regime_is_rejected() {
+        let mut policy = GatePolicy::default();
+        policy.forbidden_regimes = vec!["PANIC".into()];
+        let gate = PreExecutionGate::new(vec![], Arc::new(OkJournal), policy).expect("gate");
+        let mut attributes = BTreeMap::new();
+        attributes.insert("regime".into(), "PANIC".into());
+        let result = gate.evaluate(&signal(attributes), &EvaluationContext::default()).expect("eval");
+        assert_eq!(result.verdict, Verdict::Rejected);
+        assert_eq!(result.reason, ReasonCode::RegimeForbidden);
+    }
+}
