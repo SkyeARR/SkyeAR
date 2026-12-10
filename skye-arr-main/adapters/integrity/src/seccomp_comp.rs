@@ -5,17 +5,10 @@
 //! `socket(AF_INET|AF_INET6, SOCK_DGRAM)`, including the flag bits via a
 //! masked compare.
 //!
-//! Signal sending is a second filter whose match action is `SECCOMP_RET_TRAP`.
-//! `kill`, `tkill`, `tgkill`, `rt_sigqueueinfo`, and `rt_tgsigqueueinfo` raise
-//! `SIGSYS` and do not run. `pidfd_send_signal` is not in that filter: it is
-//! the only outbound signal path, and Landlock still scopes the recipient.
-//!
-//! A third filter returns `EPERM` for `fcntl` commands that arm `SIGIO`:
-//! `F_SETOWN`, `F_SETOWN_EX`, `F_SETSIG`, and `F_SETFL` when `O_ASYNC` is set.
-//! Other `fcntl` commands, including `F_SETFL` without `O_ASYNC`, stay allowed.
-//!
-//! Each filter's mismatch action is allow. Filters stack; the strictest
-//! matching action wins.
+//! Signal sending is not decided here. `signal_lane` installs
+//! `SECCOMP_RET_USER_NOTIF` and a process forked before Landlock answers
+//! `-EPERM`. `SECCOMP_RET_TRAP` is only installed by the precedence test:
+//! it outranks user notification, so stacking it would hide the supervisor.
 
 use anyhow::{Context, Result};
 use seccompiler::{
@@ -39,11 +32,16 @@ pub(crate) fn install_compensating_seccomp() -> Result<()> {
     apply(rules, SeccompAction::Errno(libc::EPERM as u32), arch)
 }
 
-/// Installs the `SIGSYS` recorder, then the kill trap and the `fcntl` denials.
-///
-/// The recorder must be installed first. `SECCOMP_RET_TRAP` with a blocked
-/// or default `SIGSYS` kills the thread instead of returning.
+/// Hands the kill and SIGIO-arming syscalls to the broker started before
+/// `restrict_self`. This process does not keep the listener.
 pub(crate) fn install_signal_boundary() -> Result<()> {
+    signal_lane::install_user_notif_handoff().context("seccomp user notification")
+}
+
+/// Stacks `SECCOMP_RET_TRAP` on the kill syscalls. Not used in production.
+/// The kernel prefers this action over `SECCOMP_RET_USER_NOTIF`.
+#[cfg(test)]
+pub(crate) fn install_kill_trap_for_precedence_test() -> Result<()> {
     signal_lane::install_sigsys_recorder().context("sigsys recorder")?;
     let arch = arch()?;
     let mut kill_rules: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
@@ -56,14 +54,7 @@ pub(crate) fn install_signal_boundary() -> Result<()> {
     ] {
         kill_rules.insert(nr, Vec::new());
     }
-    apply(kill_rules, SeccompAction::Trap, arch)?;
-    let mut fcntl_rules: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
-    fcntl_rules.insert(libc::SYS_fcntl, owner_rules()?);
-    apply(
-        fcntl_rules,
-        SeccompAction::Errno(libc::EPERM as u32),
-        arch,
-    )
+    apply(kill_rules, SeccompAction::Trap, arch)
 }
 
 fn arch() -> Result<TargetArch> {
@@ -82,35 +73,6 @@ fn apply(
     let program: seccompiler::BpfProgram = filter.try_into().context("seccomp: compile filter")?;
     apply_filter(&program).context("seccomp: apply filter")?;
     Ok(())
-}
-
-fn owner_rules() -> Result<Vec<SeccompRule>> {
-    let mut rules = Vec::new();
-    for cmd in [libc::F_SETOWN, signal_lane::F_SETOWN_EX, signal_lane::F_SETSIG] {
-        rules.push(eq_rule(1, cmd as u64)?);
-    }
-    let cmd = SeccompCondition::new(
-        1,
-        SeccompCmpArgLen::Dword,
-        SeccompCmpOp::Eq,
-        libc::F_SETFL as u64,
-    )
-    .context("seccomp: F_SETFL condition")?;
-    let async_bit = SeccompCondition::new(
-        2,
-        SeccompCmpArgLen::Dword,
-        SeccompCmpOp::MaskedEq(libc::O_ASYNC as u64),
-        libc::O_ASYNC as u64,
-    )
-    .context("seccomp: O_ASYNC condition")?;
-    rules.push(SeccompRule::new(vec![cmd, async_bit]).context("seccomp: O_ASYNC rule")?);
-    Ok(rules)
-}
-
-fn eq_rule(arg: u8, value: u64) -> Result<SeccompRule> {
-    let cond = SeccompCondition::new(arg, SeccompCmpArgLen::Dword, SeccompCmpOp::Eq, value)
-        .context("seccomp: fcntl condition")?;
-    SeccompRule::new(vec![cond]).context("seccomp: fcntl rule")
 }
 
 fn udp_rule(family: i32) -> Result<SeccompRule> {
@@ -194,72 +156,147 @@ mod tests {
     }
 
     #[test]
-    fn kill_is_sigsys_and_fcntl_owner_is_eperm_and_pidfd_is_not_trapped() {
+    fn user_notif_denies_kill_and_fcntl_and_pidfd_is_not_trapped() {
         if std::env::var("SKYE_SIGNAL_CHILD").ok().as_deref() == Some("1") {
+            if signal_lane::start_veto_broker().is_err() {
+                std::process::exit(8);
+            }
+            let broker_pid = match signal_lane::veto_broker_pid() {
+                Ok(pid) => pid,
+                Err(_) => std::process::exit(8),
+            };
+            let broker = match rustix::process::Pid::from_raw(broker_pid) {
+                Some(pid) => pid,
+                None => std::process::exit(7),
+            };
+            // Opened before the filter so a later pidfd_getfd denial cannot
+            // hide the listener-death check. The signal itself is not filtered.
+            let broker_fd =
+                match rustix::process::pidfd_open(broker, rustix::process::PidfdFlags::empty()) {
+                    Ok(fd) => fd,
+                    Err(_) => std::process::exit(7),
+                };
+            if install_signal_boundary().is_err() {
+                std::process::exit(8);
+            }
             let mut sleeper = match std::process::Command::new("sleep").arg("30").spawn() {
                 Ok(child) => child,
                 Err(_) => std::process::exit(7),
             };
             let pid = match rustix::process::Pid::from_raw(sleeper.id() as i32) {
                 Some(pid) => pid,
-                None => {
-                    let _ = sleeper.kill();
-                    std::process::exit(7);
-                }
+                None => std::process::exit(7),
             };
             let pidfd = match rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty())
             {
                 Ok(fd) => fd,
-                Err(_) => {
-                    let _ = sleeper.kill();
-                    std::process::exit(7);
-                }
+                Err(_) => std::process::exit(7),
             };
-            if install_signal_boundary().is_err() {
-                let _ = rustix::process::pidfd_send_signal(&pidfd, rustix::process::Signal::KILL);
-                let _ = sleeper.wait();
-                std::process::exit(8);
-            }
             let probe = match signal_lane::probe_fcntl_owner() {
                 Ok(probe) => probe,
                 Err(_) => std::process::exit(7),
             };
             let fcntl_ok = probe.setown == libc::EPERM
+                && probe.setown_ex == libc::EPERM
                 && probe.setsig == libc::EPERM
                 && probe.setfl_async == libc::EPERM
                 && probe.setfl_nonblock == 0;
+            let setown_veto = signal_lane::wait_for_veto(
+                |line| {
+                    signal_lane::veto_matches(line, libc::SYS_fcntl as i64, libc::F_SETOWN as u64)
+                },
+                std::time::Duration::from_secs(2),
+            );
             let parent = match rustix::process::getppid() {
                 Some(pid) => pid,
                 None => std::process::exit(7),
             };
             let kill = rustix::process::kill_process(parent, rustix::process::Signal::KILL);
-            let trapped = signal_lane::take_sigsys();
-            let kill_denied = kill.is_err()
-                && trapped.is_some_and(|ev| {
-                    ev.syscall == libc::SYS_kill as i32 && ev.arg1 == libc::SIGKILL as u64
-                });
+            let kill_veto = signal_lane::wait_for_veto(
+                |line| signal_lane::veto_matches(line, libc::SYS_kill as i64, libc::SIGKILL as u64),
+                std::time::Duration::from_secs(2),
+            );
             let sent = rustix::process::pidfd_send_signal(&pidfd, rustix::process::Signal::URG);
+            let tamper = signal_lane::probe_broker_tamper(sleeper.id() as libc::pid_t, std::os::fd::AsRawFd::as_raw_fd(&pidfd));
+            let tamper_ok = tamper.ptrace == libc::EPERM && tamper.process_vm_write == libc::EPERM && tamper.pidfd_getfd == libc::EPERM;
+            let killed_broker =
+                rustix::process::pidfd_send_signal(&broker_fd, rustix::process::Signal::KILL);
+            let _ = rustix::process::waitpid(Some(broker), rustix::process::WaitOptions::empty());
+            let dead = rustix::process::kill_process(parent, rustix::process::Signal::KILL);
             let _ = rustix::process::pidfd_send_signal(&pidfd, rustix::process::Signal::KILL);
             let _ = sleeper.wait();
-            std::process::exit(if fcntl_ok && kill_denied && sent.is_ok() {
-                42
-            } else {
-                9
-            });
+            let kill_eperm = matches!(kill, Err(err) if err.raw_os_error() == libc::EPERM);
+            let listener_gone = matches!(dead, Err(err) if err.raw_os_error() == libc::ENOSYS);
+            let ok = fcntl_ok
+                && matches!(setown_veto, Ok(true))
+                && kill_eperm
+                && matches!(kill_veto, Ok(true))
+                && sent.is_ok()
+                && tamper_ok
+                && killed_broker.is_ok()
+                && listener_gone;
+            if !ok {
+                eprintln!(
+                    "fcntl={probe:?} setown_veto={setown_veto:?} kill={kill:?} kill_veto={kill_veto:?} sent={sent:?} tamper={tamper:?} broker={killed_broker:?} dead={dead:?}"
+                );
+            }
+            std::process::exit(if ok { 42 } else { 9 });
         }
 
         let exe = std::env::current_exe().unwrap();
         let status = std::process::Command::new(exe)
             .env("SKYE_SIGNAL_CHILD", "1")
             .arg("--exact")
-            .arg("seccomp_comp::tests::kill_is_sigsys_and_fcntl_owner_is_eperm_and_pidfd_is_not_trapped")
+            .arg("seccomp_comp::tests::user_notif_denies_kill_and_fcntl_and_pidfd_is_not_trapped")
             .arg("--test-threads=1")
             .status()
             .unwrap();
         assert_eq!(
             status.code(),
             Some(42),
-            "signal boundary child failed: {status:?} (assert_kill_sigsys, assert_fcntl_setown_eperm, assert_pidfd_not_kill)"
+            "user-notif child failed: {status:?} (assert_kill_user_notif, assert_fcntl_setown_eperm, assert_broker_tamper_eperm, assert_kill_enosys_when_listener_closed)"
+        );
+    }
+
+    #[test]
+    fn trap_outranks_user_notif_and_the_supervisor_is_not_asked() {
+        if std::env::var("SKYE_TRAP_CHILD").ok().as_deref() == Some("1") {
+            if signal_lane::start_veto_broker().is_err()
+                || install_signal_boundary().is_err()
+                || install_kill_trap_for_precedence_test().is_err()
+            {
+                std::process::exit(8);
+            }
+            let parent = match rustix::process::getppid() {
+                Some(pid) => pid,
+                None => std::process::exit(7),
+            };
+            let kill = rustix::process::kill_process(parent, rustix::process::Signal::KILL);
+            let trapped = signal_lane::take_sigsys();
+            let veto = signal_lane::wait_for_veto(
+                |line| signal_lane::veto_matches(line, libc::SYS_kill as i64, libc::SIGKILL as u64),
+                std::time::Duration::from_millis(200),
+            );
+            let trap_won = kill.is_err()
+                && trapped.is_some_and(|ev| {
+                    ev.syscall == libc::SYS_kill as i32 && ev.arg1 == libc::SIGKILL as u64
+                })
+                && matches!(veto, Ok(false));
+            std::process::exit(if trap_won { 42 } else { 9 });
+        }
+
+        let exe = std::env::current_exe().unwrap();
+        let status = std::process::Command::new(exe)
+            .env("SKYE_TRAP_CHILD", "1")
+            .arg("--exact")
+            .arg("seccomp_comp::tests::trap_outranks_user_notif_and_the_supervisor_is_not_asked")
+            .arg("--test-threads=1")
+            .status()
+            .unwrap();
+        assert_eq!(
+            status.code(),
+            Some(42),
+            "precedence child failed: {status:?} (TRAP must outrank USER_NOTIF)"
         );
     }
 }

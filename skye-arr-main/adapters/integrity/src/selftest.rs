@@ -204,7 +204,7 @@ fn prove_lane(expect: Lane) -> i32 {
         || !deny.stdout.contains("canary_mkdir: EACCES")
         || !deny.stdout.contains("canary_signal: EPERM")
         || !deny.stdout.contains("canary_pidfd: EPERM")
-        || !deny.stdout.contains("canary_sigkill: SIGSYS")
+        || !deny.stdout.contains("canary_sigkill: USER_NOTIF")
         || !deny.stdout.contains("canary_fcntl_setown: EPERM")
         || !deny.stdout.contains("canary_fcntl_async: EPERM")
         || !deny.stdout.contains("canary_udp: EPERM")
