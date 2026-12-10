@@ -74,7 +74,8 @@ struct Alert {
 
 /// `alert` is the alert log opened write-only append by the caller, before
 /// confinement. After confine, this descriptor is the only way the process
-/// can record an alert: the ruleset grants no path to it.
+/// can record an alert: the ruleset grants no path to it. The stop handler
+/// is installed only after confine succeeds, so its thread is in the domain.
 pub fn check_confined(
     root: PathBuf,
     alert: fs::File,
@@ -92,8 +93,14 @@ pub fn check_confined(
             wd.quar_dir().display()
         );
     }
+    let signal_alert = alert
+        .try_clone()
+        .context("clone alert descriptor for the signal thread")?;
     wd.set_alert_fd(alert);
     crate::harden::confine(wd.root(), wd.quar_dir(), lock_file, quarantine)?;
+    // The handler thread inherits the domain only if it is created after
+    // restrict_self. A thread that already exists stays outside until ABI v8.
+    crate::lifecycle::install_signal_handler(signal_alert)?;
     wd.check_once(fast)
 }
 
@@ -116,8 +123,12 @@ pub fn watch_confined(
             wd.quar_dir().display()
         );
     }
+    let signal_alert = alert
+        .try_clone()
+        .context("clone alert descriptor for the signal thread")?;
     wd.set_alert_fd(alert);
     crate::harden::confine(wd.root(), wd.quar_dir(), lock_file, quarantine)?;
+    crate::lifecycle::install_signal_handler(signal_alert)?;
     wd.watch(interval, fast)
 }
 

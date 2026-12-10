@@ -21,7 +21,7 @@
 //!
 //! This binary does not call Landlock. The adapter confines only on
 //! `check` and `watch`, after the lock is held and the public keys are
-//! loaded, and before the watcher is constructed.
+//! loaded. The stop handler is installed there, after confinement.
 
 #![forbid(unsafe_code)]
 #![deny(rust_2018_idioms)]
@@ -320,7 +320,6 @@ fn cmd_check(
 
     let pubs = load_public_keys(&public_key_paths)?;
     let alert = open_alert_sink(&paths.alert_path)?;
-    lifecycle::install_signal_handler(alert.try_clone().context("clone alert descriptor")?)?;
     if quarantine {
         watchdog::refuse_quarantine_symlink(&paths.quarantine_dir)?;
         fs::create_dir_all(&paths.quarantine_dir)?;
@@ -362,7 +361,6 @@ fn cmd_watch(
 
     let pubs = load_public_keys(&public_key_paths)?;
     let alert = open_alert_sink(&paths.alert_path)?;
-    lifecycle::install_signal_handler(alert.try_clone().context("clone alert descriptor")?)?;
     if quarantine {
         watchdog::refuse_quarantine_symlink(&paths.quarantine_dir)?;
         fs::create_dir_all(&paths.quarantine_dir)?;

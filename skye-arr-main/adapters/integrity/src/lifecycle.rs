@@ -1,7 +1,11 @@
 //! Process lock, panic log, and signal stop.
 //!
 //! `ctrlc` calls one handler for both SIGINT and SIGTERM and does not say
-//! which signal arrived. The process exits 130 in either case.
+//! which signal arrived. The process exits 130 in either case. The host can
+//! still deliver those signals; this process does not catch SIGKILL.
+//! `install_signal_handler` must run after Landlock `restrict_self`. The
+//! handler runs on a thread `ctrlc` creates at that call, and that thread
+//! inherits the domain. A thread created earlier would not.
 //! `std::process::exit` does not run `Drop`. The lock is an flock on an
 //! open file, so the kernel releases it when the process exits.
 //!
@@ -43,6 +47,9 @@ pub fn acquire_singleton(lock_path: &Path) -> Result<LockGuard> {
 }
 
 /// Records SIGINT and SIGTERM on the alert descriptor, then exits 130.
+///
+/// Call this only after a successful `confine`. The handler thread is
+/// created here and must inherit the Landlock domain.
 pub fn install_signal_handler(alert: File) -> Result<()> {
     if ALERT_FD.set(Mutex::new(alert)).is_err() {
         bail!("signal handler is already installed");
