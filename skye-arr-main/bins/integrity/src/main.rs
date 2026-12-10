@@ -174,12 +174,26 @@ fn load_public_keys(paths: &[PathBuf]) -> Result<Vec<crypto::PublicBundle>> {
 /// ruleset grants no path rights to the log, so it cannot be truncated or
 /// replaced from inside the confined process.
 fn open_alert_sink(path: &Path) -> Result<fs::File> {
-    fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .append(true)
-        .open(path)
-        .with_context(|| format!("cannot open {}", path.display()))
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).append(true);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Do not follow a symlink planted at the excluded alert path.
+        opts.custom_flags(libc_o_nofollow());
+    }
+    match opts.open(path) {
+        Ok(file) => Ok(file),
+        Err(err) if err.raw_os_error() == Some(40) => {
+            bail!("alert log {} is a symlink; refusing to follow it", path.display())
+        }
+        Err(err) => Err(err).with_context(|| format!("cannot open {}", path.display())),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn libc_o_nofollow() -> i32 {
+    0o400000
 }
 
 fn write_new_secret(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -363,4 +377,26 @@ fn cmd_watch(
         fast,
     )?;
     Ok(0)
-  }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alert_sink_does_not_follow_a_symlink() {
+        let dir = std::env::temp_dir().join(format!("skye-alert-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let outside = dir.join("outside.log");
+        fs::write(&outside, b"secret").unwrap();
+        let link = dir.join(".watchdog_alerts.log");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let err = open_alert_sink(&link).unwrap_err();
+        assert!(err.to_string().contains("symlink"), "{err}");
+        assert_eq!(fs::read(&outside).unwrap(), b"secret");
+        let plain = dir.join("plain.log");
+        open_alert_sink(&plain).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

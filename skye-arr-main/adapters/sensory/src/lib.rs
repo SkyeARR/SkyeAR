@@ -271,11 +271,15 @@ fn dechunk(body: &[u8]) -> Result<Vec<u8>, SensoryError> {
         if size == 0 {
             break;
         }
-        if pos + size > body.len() {
+        let data_end = pos.checked_add(size)
+            .ok_or_else(|| SensoryError::Exchange("chunk size overflow".into()))?;
+        let next = data_end.checked_add(2)
+            .ok_or_else(|| SensoryError::Exchange("chunk size overflow".into()))?;
+        if next > body.len() || &body[data_end..next] != b"\r\n" {
             return Err(SensoryError::Exchange("truncated chunk".into()));
         }
-        out.extend_from_slice(&body[pos..pos + size]);
-        pos += size + 2; // trailing CRLF
+        out.extend_from_slice(&body[pos..data_end]);
+        pos = next;
     }
     Ok(out)
 }
@@ -538,6 +542,12 @@ mod tests {
         assert!(matches!(err, SensoryError::SequenceGap { expected: 11, got: 10 }));
         assert_eq!(rate.last_sequence.get("BTCUSDT"), Some(&10));
         commit_sequence(&mut rate, "BTCUSDT", 11).unwrap();
+    }
+
+    #[test]
+    fn a_truncated_chunk_is_an_error_not_a_panic() {
+        assert!(dechunk(b"1\r\na").is_err());
+        assert_eq!(dechunk(b"1\r\na\r\n0\r\n\r\n").unwrap(), b"a");
     }
 
     #[test]
