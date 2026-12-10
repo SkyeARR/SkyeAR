@@ -4,6 +4,8 @@
 #   EX_SANDBOX_UNAVAILABLE = 3  (ENOSYS, DENY lane)
 #   EX_SANDBOX_TOO_OLD = 4      (required ABI missing, or EOPNOTSUPP)
 #   EX_SANDBOX_MISCONFIGURED = 5
+# Every status: required row names on_missing: hard_exit(code=EX_SANDBOX_TOO_OLD).
+# A required row without that clause does not load.
 # A row whose enforced_by is not landlock stays active even when the ABI
 # is new enough: the ruleset does not silently grow a right it does not list.
 abi_controls:
@@ -11,6 +13,7 @@ abi_controls:
     abi: 1
     status: required
     enforced_by: landlock
+    on_missing: hard_exit(code=EX_SANDBOX_TOO_OLD)
   - feature: SIGNAL_SCOPE
     abi: 6
     status: required

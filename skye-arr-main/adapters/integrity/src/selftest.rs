@@ -282,8 +282,12 @@ fn signal_evidence_matches(stdout: &str) -> bool {
     }
     if closed {
         stdout.contains("canary_sigkill: USER_NOTIF")
+            && stdout.contains("canary_sigkill_authority: user_notif")
     } else {
-        stdout.contains("canary_sigkill: EPERM") && !stdout.contains("canary_sigkill: USER_NOTIF")
+        stdout.contains("canary_sigkill: EPERM")
+            && !stdout.contains("canary_sigkill: USER_NOTIF")
+            && stdout.contains("canary_sigkill_authority: seccomp_errno")
+            && !stdout.contains("canary_sigkill_authority: user_notif")
     }
 }
 
@@ -487,5 +491,38 @@ mod tests {
         let dir = temp_dir("append");
         assert_rewrite_attempt_detected(&dir).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sigkill_authority_is_named_and_does_not_collapse() {
+        let closed = "\
+canary_notif_state: closed
+canary_sigkill: USER_NOTIF
+canary_sigkill_authority: user_notif
+";
+        assert!(signal_evidence_matches(closed));
+        let errno = "\
+canary_notif_state: replied
+canary_sigkill: EPERM
+canary_sigkill_authority: seccomp_errno
+";
+        assert!(signal_evidence_matches(errno));
+        let collapsed = "\
+canary_notif_state: replied
+canary_sigkill: EPERM
+";
+        assert!(!signal_evidence_matches(collapsed));
+        let crossed = "\
+canary_notif_state: closed
+canary_sigkill: USER_NOTIF
+canary_sigkill_authority: seccomp_errno
+";
+        assert!(!signal_evidence_matches(crossed));
+        let claimed = "\
+canary_notif_state: poll
+canary_sigkill: EPERM
+canary_sigkill_authority: user_notif
+";
+        assert!(!signal_evidence_matches(claimed));
     }
 }

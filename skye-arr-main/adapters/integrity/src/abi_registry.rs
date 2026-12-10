@@ -181,7 +181,37 @@ fn finish_row(row: Row) -> Result<Row> {
             row.feature
         );
     }
+    if row.status == RowStatus::Required {
+        let clause = row.on_missing.as_deref().unwrap_or("");
+        let code = hard_exit_code(clause).with_context(|| {
+            format!(
+                "{} is required and has no hard_exit on_missing",
+                row.feature
+            )
+        })?;
+        if code != EX_SANDBOX_TOO_OLD {
+            bail!(
+                "{} on_missing must be hard_exit(code=EX_SANDBOX_TOO_OLD)",
+                row.feature
+            );
+        }
+    }
     Ok(row)
+}
+
+/// Exit code named by `hard_exit(code=EX_SANDBOX_TOO_OLD)`.
+/// Anything else is a registry bug, not a quieter lane.
+fn hard_exit_code(on_missing: &str) -> Result<i32> {
+    let Some(rest) = on_missing.strip_prefix("hard_exit(code=") else {
+        bail!("on_missing {on_missing:?} is not hard_exit(code=...)");
+    };
+    let Some(name) = rest.strip_suffix(')') else {
+        bail!("on_missing {on_missing:?} is not hard_exit(code=...)");
+    };
+    match name {
+        "EX_SANDBOX_TOO_OLD" => Ok(EX_SANDBOX_TOO_OLD),
+        other => bail!("unknown hard_exit code {other}"),
+    }
 }
 
 fn unquote(value: &str) -> String {
@@ -277,15 +307,24 @@ fn hard_exit(lane: Lane, code: i32, diagnostic: &str, abi: Option<u32>, rows: &[
 
 fn plan_abi(abi: u32, rows: &[Row]) -> Result<Plan> {
     let mut missing_required = Vec::new();
+    let mut exit_code = None;
     for row in rows {
         if row.status == RowStatus::Required && !required_met(row, abi) {
+            let clause = row.on_missing.as_deref().unwrap_or("");
+            let code = hard_exit_code(clause)?;
+            if let Some(prev) = exit_code {
+                if prev != code {
+                    bail!("required rows name different hard_exit codes");
+                }
+            }
+            exit_code = Some(code);
             missing_required.push(row.feature.clone());
         }
     }
-    if !missing_required.is_empty() {
+    if let Some(code) = exit_code {
         let plan = hard_exit(
             Lane::Deny,
-            EX_SANDBOX_TOO_OLD,
+            code,
             &format!(
                 "{TOO_OLD_DIAGNOSTIC} (missing {})",
                 missing_required.join(", ")
@@ -390,6 +429,15 @@ mod tests {
             signal.on_missing.as_deref(),
             Some("hard_exit(code=EX_SANDBOX_TOO_OLD)")
         );
+        let mkdir = file
+            .abi_controls
+            .iter()
+            .find(|r| r.feature == "MAKE_DIR_DENY")
+            .unwrap();
+        assert_eq!(
+            mkdir.on_missing.as_deref(),
+            Some("hard_exit(code=EX_SANDBOX_TOO_OLD)")
+        );
         let udp = file
             .abi_controls
             .iter()
@@ -432,7 +480,35 @@ mod tests {
         );
         assert!(plan.diagnostic.contains("SIGNAL_SCOPE"));
         assert!(plan.diagnostic.contains("ABSTRACT_UNIX_SCOPE"));
+        assert!(!plan.diagnostic.contains("MAKE_DIR_DENY"));
         assert!(plan.controls.is_empty());
+    }
+
+    #[test]
+    fn abi_below_one_names_make_dir_and_uses_the_row_exit() {
+        let plan = plan(Ok(0)).unwrap();
+        assert_eq!(plan.exit_code, Some(EX_SANDBOX_TOO_OLD));
+        assert!(
+            plan.diagnostic.contains("MAKE_DIR_DENY"),
+            "{}",
+            plan.diagnostic
+        );
+        assert!(plan.controls.is_empty());
+    }
+
+    #[test]
+    fn required_row_without_on_missing_does_not_load() {
+        let text = "\
+abi_controls:
+  - feature: MAKE_DIR_DENY
+    abi: 1
+    status: required
+    enforced_by: landlock
+";
+        let err = parse_registry(text).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("MAKE_DIR_DENY"), "{msg}");
+        assert!(msg.contains("hard_exit"), "{msg}");
     }
 
     #[test]

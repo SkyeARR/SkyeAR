@@ -494,12 +494,13 @@ fn kill_and_fcntl_prog(matched: u32) -> Vec<libc::sock_filter> {
         prog.push(jump(jeq, nr as u32, 0, 1));
         prog.push(stmt(ret, eperm));
     }
-    // not fcntl: skip the 11-instruction owner tail and land on ALLOW.
-    // ld arg1, jeq SETOWN, ret, jeq SETOWN_EX, ret, jeq SETSIG, ret,
-    // jeq SETFL, ld arg2, jset O_ASYNC, ret user. Changing that tail
-    // without changing 11 lets F_SETOWN fall through to ALLOW.
-    prog.extend([
-        jump(jeq, libc::SYS_fcntl as u32, 0, 11),
+    // not fcntl: skip the owner tail and land on the ALLOW that follows it.
+    // The skip is the tail's length. A longer or shorter tail does not
+    // compile against FCNTL_OWNER_SKIP, so F_SETOWN cannot fall through
+    // to ALLOW because a literal offset was left behind.
+    const FCNTL_OWNER_SKIP: usize = 11;
+    const _: () = assert!(FCNTL_OWNER_SKIP <= u8::MAX as usize);
+    let owner: [libc::sock_filter; FCNTL_OWNER_SKIP] = [
         stmt(ld, OFF_ARG1),
         jump(jeq, libc::F_SETOWN as u32, 0, 1),
         stmt(ret, user),
@@ -511,8 +512,10 @@ fn kill_and_fcntl_prog(matched: u32) -> Vec<libc::sock_filter> {
         stmt(ld, OFF_ARG2),
         jump(jset, libc::O_ASYNC as u32, 0, 1),
         stmt(ret, user),
-        stmt(ret, allow),
-    ]);
+    ];
+    prog.push(jump(jeq, libc::SYS_fcntl as u32, 0, FCNTL_OWNER_SKIP as u8));
+    prog.extend(owner);
+    prog.push(stmt(ret, allow));
     prog
 }
 
@@ -532,4 +535,28 @@ pub fn veto_matches(line: &str, nr: i64, arg1: u64) -> bool {
         return false;
     };
     got_nr == nr && got_arg1 == arg1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fcntl_false_edge_lands_on_allow() {
+        let prog = kill_and_fcntl_prog(libc::SECCOMP_RET_ERRNO | (libc::EPERM as u32));
+        let jeq = (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16;
+        let fcntl_at = prog
+            .iter()
+            .position(|insn| insn.code == jeq && insn.k == libc::SYS_fcntl as u32)
+            .expect("fcntl compare");
+        let skip = prog[fcntl_at].jf as usize;
+        let land = fcntl_at + 1 + skip;
+        assert_eq!(
+            land + 1,
+            prog.len(),
+            "false edge must be the final instruction"
+        );
+        assert_eq!(prog[land].k, libc::SECCOMP_RET_ALLOW);
+        assert_eq!(prog[land].code, (libc::BPF_RET | libc::BPF_K) as u16);
+    }
 }
