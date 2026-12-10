@@ -23,6 +23,7 @@ use std::io;
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+pub use user_notif::install_errno_signal_filter;
 pub use user_notif::install_user_notif_handoff;
 pub use user_notif::start_veto_broker;
 pub use user_notif::veto_broker_pid;

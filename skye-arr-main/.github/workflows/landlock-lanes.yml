@@ -74,8 +74,16 @@ jobs:
           grep -q "canary_mkdir: EACCES" /tmp/enf.out
           grep -q "canary_signal: EPERM" /tmp/enf.out
           grep -q "canary_pidfd: EPERM" /tmp/enf.out
-          grep -q "canary_sigkill: USER_NOTIF" /tmp/enf.out
-          grep -q "canary_notif_state: closed" /tmp/enf.out
+          if grep -q "canary_notif_state: closed" /tmp/enf.out; then
+            grep -q "canary_sigkill: USER_NOTIF" /tmp/enf.out
+          else
+            grep -E -q "canary_notif_state: (replied|poll|unproven)" /tmp/enf.out
+            grep -q "canary_sigkill: EPERM" /tmp/enf.out
+            if grep -q "canary_sigkill: USER_NOTIF" /tmp/enf.out; then
+              echo "errno path claimed a user-notif veto" >&2
+              exit 1
+            fi
+          fi
           grep -q "canary_fcntl_setown: EPERM" /tmp/enf.out
           grep -q "canary_fcntl_async: EPERM" /tmp/enf.out
           grep -q "canary_sigio_group: EPERM" /tmp/enf.out
@@ -111,8 +119,16 @@ jobs:
           test "$code" -eq 0
           grep -q "optional_gap: true" /tmp/deg.out
           grep -q "restrict_self: 0" /tmp/deg.out
-          grep -q "canary_sigkill: USER_NOTIF" /tmp/deg.out
-          grep -q "canary_notif_state: closed" /tmp/deg.out
+          if grep -q "canary_notif_state: closed" /tmp/deg.out; then
+            grep -q "canary_sigkill: USER_NOTIF" /tmp/deg.out
+          else
+            grep -E -q "canary_notif_state: (replied|poll|unproven)" /tmp/deg.out
+            grep -q "canary_sigkill: EPERM" /tmp/deg.out
+            if grep -q "canary_sigkill: USER_NOTIF" /tmp/deg.out; then
+              echo "errno path claimed a user-notif veto" >&2
+              exit 1
+            fi
+          fi
           grep -q "canary_fcntl_setown: EPERM" /tmp/deg.out
           grep -q "canary_sigio_group: EPERM" /tmp/deg.out
           grep -q "canary_fcntl_high: EPERM" /tmp/deg.out

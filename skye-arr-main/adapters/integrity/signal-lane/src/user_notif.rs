@@ -353,7 +353,7 @@ unsafe fn install_and_send(sock: RawFd) -> io::Result<()> {
     if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
         return Err(io::Error::last_os_error());
     }
-    let mut prog = kill_and_fcntl_prog();
+    let mut prog = kill_and_fcntl_prog(libc::SECCOMP_RET_USER_NOTIF);
     let mut fprog = libc::sock_fprog {
         len: prog.len() as libc::c_ushort,
         filter: prog.as_mut_ptr(),
@@ -403,6 +403,37 @@ unsafe fn send_fd(sock: RawFd, fd: RawFd) -> io::Result<()> {
     }
 }
 
+/// Direct `EPERM` for the same syscalls the broker would answer.
+///
+/// Used when this kernel's addfd state machine is not `closed`. There is no
+/// listener and no `SECCOMP_ADDFD_FLAG_SEND`, so the interrupted-reply race
+/// does not exist. The kernel writes `-EPERM` itself.
+pub fn install_errno_signal_filter() -> io::Result<()> {
+    // SAFETY: the program is the production filter with ERRNO instead of
+    // USER_NOTIF. No fd is installed in another task.
+    unsafe {
+        if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut prog = kill_and_fcntl_prog(libc::SECCOMP_RET_ERRNO | (libc::EPERM as u32));
+        let mut fprog = libc::sock_fprog {
+            len: prog.len() as libc::c_ushort,
+            filter: prog.as_mut_ptr(),
+        };
+        let rc = libc::syscall(
+            libc::SYS_seccomp,
+            libc::SECCOMP_SET_MODE_FILTER,
+            0,
+            &mut fprog,
+        );
+        if rc < 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    }
+}
+
 fn stmt(code: u32, k: u32) -> libc::sock_filter {
     libc::sock_filter {
         code: code as u16,
@@ -421,7 +452,7 @@ fn jump(code: u32, k: u32, jt: u8, jf: u8) -> libc::sock_filter {
     }
 }
 
-fn kill_and_fcntl_prog() -> Vec<libc::sock_filter> {
+fn kill_and_fcntl_prog(matched: u32) -> Vec<libc::sock_filter> {
     const AUDIT_ARCH_X86_64: u32 = 0xc000_003e;
     const OFF_NR: u32 = 0;
     const OFF_ARCH: u32 = 4;
@@ -431,7 +462,7 @@ fn kill_and_fcntl_prog() -> Vec<libc::sock_filter> {
     let jeq = libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K;
     let jset = libc::BPF_JMP | libc::BPF_JSET | libc::BPF_K;
     let ret = libc::BPF_RET | libc::BPF_K;
-    let user = libc::SECCOMP_RET_USER_NOTIF;
+    let user = matched;
     let allow = libc::SECCOMP_RET_ALLOW;
     let kill = libc::SECCOMP_RET_KILL_PROCESS;
     let eperm = libc::SECCOMP_RET_ERRNO | (libc::EPERM as u32);

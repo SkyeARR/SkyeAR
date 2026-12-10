@@ -38,7 +38,9 @@
 use crate::abi_registry::{
     self, EX_SANDBOX_MISCONFIGURED, EX_SANDBOX_TOO_OLD, EX_SANDBOX_UNAVAILABLE, Lane, Plan,
 };
-use crate::seccomp_comp::{install_compensating_seccomp, install_signal_boundary};
+use crate::seccomp_comp::{
+    install_compensating_seccomp, install_errno_signal_boundary, install_signal_boundary,
+};
 use anyhow::{Context, Result, bail};
 use landlock::{RulesetCreatedAttr, RulesetStatus};
 use std::fmt;
@@ -203,10 +205,10 @@ fn restrict(
         ));
     }
     let threads = assert_only_thread()?;
-    // The veto is user notification. An interrupted addfd that leaves the
-    // notification replied, or a restore that does not wake poll, is not a
-    // closed machine. Unproven is not a pass. ENOSYS and ABI-too-old have
-    // already returned, so this line is not evidence on those kernels.
+    // User notification is the veto only when this kernel's addfd machine
+    // is closed. Otherwise the registry's compensating control is a direct
+    // errno filter: same denials, no listener, no addfd race. The check
+    // still runs. ENOSYS and ABI-too-old have already returned.
     let notif = signal_lane::probe_notif_state().map_err(|err| {
         refusal(
             EX_SANDBOX_MISCONFIGURED,
@@ -215,15 +217,13 @@ fn restrict(
             ),
         )
     })?;
-    if !signal_lane::user_notif_is_closed(notif) {
-        return Err(refusal(
-            EX_SANDBOX_MISCONFIGURED,
-            format!(
-                "landlock: policy misconfigured: user notification state machine is not closed ({}); refusing to run unprotected",
-                signal_lane::notif_refusal(notif)
-            ),
-        ));
-    }
+    let user_notif = signal_lane::user_notif_is_closed(notif);
+    let notif_state = match notif {
+        signal_lane::NotifClass::Closed => "closed",
+        signal_lane::NotifClass::Replied => "replied",
+        signal_lane::NotifClass::Poll => "poll",
+        signal_lane::NotifClass::Unproven => "unproven",
+    };
     let signal_armed = signal_parent_is_reachable();
     let supervisor = supervisor_pid()?;
     let supervisor_fd = rustix::process::pidfd_open(
@@ -252,14 +252,16 @@ fn restrict(
             )
         })?;
     }
-    signal_lane::start_veto_broker().map_err(|err| {
-        refusal(
-            EX_SANDBOX_MISCONFIGURED,
-            format!(
-                "landlock: policy misconfigured: veto broker {err}; refusing to run unprotected"
-            ),
-        )
-    })?;
+    if user_notif {
+        signal_lane::start_veto_broker().map_err(|err| {
+            refusal(
+                EX_SANDBOX_MISCONFIGURED,
+                format!(
+                    "landlock: policy misconfigured: veto broker {err}; refusing to run unprotected"
+                ),
+            )
+        })?;
+    }
 
     let mut ruleset = ruleset_for_abi(abi)?;
     ruleset = ruleset
@@ -302,10 +304,10 @@ fn restrict(
         deny_mkdir_canary(root)?;
         let canary_signal = signal_canary(signal_armed)?;
         let sigio_probe = run_sigio_probe()?;
-        install_signal_stack()?;
-        let canary_sigkill = sigkill_canary(signal_armed, supervisor)?;
+        install_signal_stack(user_notif)?;
+        let canary_sigkill = sigkill_canary(signal_armed, supervisor, user_notif)?;
         let canary_pidfd = pidfd_canary(signal_armed, &supervisor_fd)?;
-        fcntl_owner_canary()?;
+        fcntl_owner_canary(user_notif)?;
         sigio_group_canary()?;
         fcntl_high_canary()?;
         udp_canary()?;
@@ -320,7 +322,7 @@ fn restrict(
             canary_signal,
             canary_pidfd,
             canary_sigkill,
-            canary_notif_state: "closed",
+            canary_notif_state: notif_state,
             canary_fcntl_setown: "EPERM",
             canary_fcntl_async: "EPERM",
             canary_sigio_group: "EPERM",
@@ -330,7 +332,7 @@ fn restrict(
         });
     }
 
-    install_signal_stack()?;
+    install_signal_stack(user_notif)?;
     let _ = (signal_armed, threads, supervisor_fd);
     Ok(ConfinementReport {
         abi,
@@ -341,7 +343,7 @@ fn restrict(
         canary_signal: "not-checked",
         canary_pidfd: "not-checked",
         canary_sigkill: "not-checked",
-        canary_notif_state: "closed",
+        canary_notif_state: notif_state,
         canary_fcntl_setown: "not-checked",
         canary_fcntl_async: "not-checked",
         canary_sigio_group: "not-checked",
@@ -451,13 +453,24 @@ fn supervisor_pid() -> Result<rustix::process::Pid> {
 }
 
 #[cfg(target_os = "linux")]
-fn install_signal_stack() -> Result<()> {
-    install_signal_boundary().map_err(|err| {
-        refusal(
-            EX_SANDBOX_MISCONFIGURED,
-            format!("landlock: policy misconfigured: {err:#}; refusing to run unprotected"),
-        )
-    })?;
+fn install_signal_stack(user_notif: bool) -> Result<()> {
+    if user_notif {
+        install_signal_boundary().map_err(|err| {
+            refusal(
+                EX_SANDBOX_MISCONFIGURED,
+                format!("landlock: policy misconfigured: {err:#}; refusing to run unprotected"),
+            )
+        })?;
+    } else {
+        install_errno_signal_boundary().map_err(|err| {
+            refusal(
+                EX_SANDBOX_MISCONFIGURED,
+                format!(
+                    "landlock: policy misconfigured: errno signal filter {err:#}; refusing to run unprotected"
+                ),
+            )
+        })?;
+    }
     install_compensating_seccomp().map_err(|err| {
         refusal(
             EX_SANDBOX_MISCONFIGURED,
@@ -484,7 +497,11 @@ fn run_sigio_probe() -> Result<&'static str> {
 }
 
 #[cfg(target_os = "linux")]
-fn sigkill_canary(armed: bool, pid: rustix::process::Pid) -> Result<&'static str> {
+fn sigkill_canary(
+    armed: bool,
+    pid: rustix::process::Pid,
+    user_notif: bool,
+) -> Result<&'static str> {
     if !armed {
         return Ok("skipped-preexisting");
     }
@@ -493,6 +510,7 @@ fn sigkill_canary(armed: bool, pid: rustix::process::Pid) -> Result<&'static str
             EX_SANDBOX_MISCONFIGURED,
             "landlock: self-canary was not denied (sigkill); refusing to run unprotected",
         )),
+        Err(err) if err.raw_os_error() == libc::EPERM && !user_notif => Ok("EPERM"),
         Err(err) if err.raw_os_error() == libc::EPERM => match signal_lane::wait_for_veto(
             |line| signal_lane::veto_matches(line, libc::SYS_kill as i64, libc::SIGKILL as u64),
             std::time::Duration::from_secs(2),
@@ -544,7 +562,7 @@ fn pidfd_canary(armed: bool, pidfd: &impl std::os::fd::AsFd) -> Result<&'static 
 }
 
 #[cfg(target_os = "linux")]
-fn fcntl_owner_canary() -> Result<()> {
+fn fcntl_owner_canary(user_notif: bool) -> Result<()> {
     let probe = signal_lane::probe_fcntl_owner().map_err(|err| {
         refusal(
             EX_SANDBOX_MISCONFIGURED,
@@ -574,6 +592,9 @@ fn fcntl_owner_canary() -> Result<()> {
                 probe.setfl_nonblock
             ),
         ));
+    }
+    if !user_notif {
+        return Ok(());
     }
     match signal_lane::wait_for_veto(
         |line| signal_lane::veto_matches(line, libc::SYS_fcntl as i64, libc::F_SETOWN as u64),

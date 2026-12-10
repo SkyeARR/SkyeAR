@@ -33,9 +33,17 @@ pub(crate) fn install_compensating_seccomp() -> Result<()> {
 }
 
 /// Hands the kill and SIGIO-arming syscalls to the broker started before
-/// `restrict_self`. This process does not keep the listener.
+/// `restrict_self`. This process does not keep the listener. Only when this
+/// kernel's addfd state machine was classified `closed`.
 pub(crate) fn install_signal_boundary() -> Result<()> {
     signal_lane::install_user_notif_handoff().context("seccomp user notification")
+}
+
+/// Same denials as [`install_signal_boundary`], returned by the kernel.
+/// No broker and no notification fd. This is the compensating control when
+/// the addfd machine is not `closed`.
+pub(crate) fn install_errno_signal_boundary() -> Result<()> {
+    signal_lane::install_errno_signal_filter().context("seccomp errno signal filter")
 }
 
 /// Stacks `SECCOMP_RET_TRAP` on the kill syscalls. Not used in production.
@@ -151,6 +159,62 @@ mod tests {
             status.code(),
             Some(42),
             "seccomp child failed: {status:?} (assert_socket_dgram_EPERM, assert_connect_to_unlisted_path_EPERM)"
+        );
+    }
+
+    #[test]
+    fn errno_filter_denies_kill_and_fcntl_without_a_broker() {
+        if std::env::var("SKYE_ERRNO_CHILD").ok().as_deref() == Some("1") {
+            if install_errno_signal_boundary().is_err() {
+                std::process::exit(8);
+            }
+            if signal_lane::veto_broker_pid().is_ok() {
+                std::process::exit(9);
+            }
+            let parent = match rustix::process::getppid() {
+                Some(pid) => pid,
+                None => std::process::exit(7),
+            };
+            let kill = rustix::process::kill_process(parent, rustix::process::Signal::KILL);
+            let kill_eperm = matches!(kill, Err(err) if err.raw_os_error() == libc::EPERM);
+            let probe = match signal_lane::probe_fcntl_owner() {
+                Ok(probe) => probe,
+                Err(_) => std::process::exit(7),
+            };
+            let fcntl_ok = probe.setown == libc::EPERM
+                && probe.setown_ex == libc::EPERM
+                && probe.setsig == libc::EPERM
+                && probe.setfl_async == libc::EPERM
+                && probe.setfl_nonblock == 0;
+            let group = signal_lane::probe_sigio_group();
+            let group_ok = matches!(
+                group,
+                Ok(probe)
+                    if probe.setsig == libc::EPERM
+                        && probe.setown == libc::EPERM
+                        && probe.setfl_async == libc::EPERM
+            );
+            let high = signal_lane::probe_fcntl_high_bit();
+            let high_ok = matches!(high, Ok(err) if err == libc::EPERM);
+            if !(kill_eperm && fcntl_ok && group_ok && high_ok) {
+                eprintln!("kill={kill:?} fcntl={probe:?} group={group:?} high={high:?}");
+                std::process::exit(9);
+            }
+            std::process::exit(42);
+        }
+
+        let exe = std::env::current_exe().unwrap();
+        let status = std::process::Command::new(exe)
+            .env("SKYE_ERRNO_CHILD", "1")
+            .arg("--exact")
+            .arg("seccomp_comp::tests::errno_filter_denies_kill_and_fcntl_without_a_broker")
+            .arg("--test-threads=1")
+            .status()
+            .unwrap();
+        assert_eq!(
+            status.code(),
+            Some(42),
+            "errno-filter child failed: {status:?} (assert_errno_filter_when_notif_not_closed)"
         );
     }
 

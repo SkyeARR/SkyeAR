@@ -221,8 +221,7 @@ fn prove_lane(expect: Lane) -> i32 {
         || !deny.stdout.contains("canary_mkdir: EACCES")
         || !deny.stdout.contains("canary_signal: EPERM")
         || !deny.stdout.contains("canary_pidfd: EPERM")
-        || !deny.stdout.contains("canary_sigkill: USER_NOTIF")
-        || !deny.stdout.contains("canary_notif_state: closed")
+        || !signal_evidence_matches(&deny.stdout)
         || !deny.stdout.contains("canary_fcntl_setown: EPERM")
         || !deny.stdout.contains("canary_fcntl_async: EPERM")
         || !deny.stdout.contains("canary_sigio_group: EPERM")
@@ -269,6 +268,23 @@ fn prove_lane(expect: Lane) -> i32 {
     let _ = writeln!(stdout, "optional_gap: {}", planned.optional_gap);
     let _ = std::fs::remove_dir_all(&dir);
     0
+}
+
+/// `USER_NOTIF` is evidence only when the addfd machine was `closed`.
+/// Any other class uses the errno filter and must not claim the broker.
+fn signal_evidence_matches(stdout: &str) -> bool {
+    let closed = stdout.contains("canary_notif_state: closed");
+    let other = stdout.contains("canary_notif_state: replied")
+        || stdout.contains("canary_notif_state: poll")
+        || stdout.contains("canary_notif_state: unproven");
+    if closed == other {
+        return false;
+    }
+    if closed {
+        stdout.contains("canary_sigkill: USER_NOTIF")
+    } else {
+        stdout.contains("canary_sigkill: EPERM") && !stdout.contains("canary_sigkill: USER_NOTIF")
+    }
 }
 
 struct ChildOut {
