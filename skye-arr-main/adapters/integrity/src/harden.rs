@@ -24,13 +24,16 @@
 //! `EACCES`, a same-uid parent that was signalable must now return `EPERM`
 //! from `kill(pid, 0)`, and `pidfd_send_signal` of `SIGURG` to that same
 //! parent must return `EPERM`. Then the signal boundary is installed:
-//! `SECCOMP_RET_TRAP` on `kill`/`tkill`/`tgkill`/`rt_sigqueueinfo`/
-//! `rt_tgsigqueueinfo`, and `EPERM` on `fcntl` `F_SETOWN`, `F_SETOWN_EX`,
-//! `F_SETSIG`, and `F_SETFL` with `O_ASYNC`. The self-canary then calls
-//! `kill(supervisor, SIGKILL)` and requires `SIGSYS` (or `EPERM` if the trap
-//! was not what denied it). A canary that succeeds is
-//! `EX_SANDBOX_MISCONFIGURED`. `pidfd_send_signal` is not trapped. It is the
-//! only outbound signal path, and Landlock still chooses the recipient.
+//! `SECCOMP_RET_USER_NOTIF` on `kill`/`tkill`/`tgkill`/`rt_sigqueueinfo`/
+//! `rt_tgsigqueueinfo` and on the `fcntl` commands that arm `SIGIO`. The
+//! listener is held by a process forked before `restrict_self`. That process
+//! is outside the domain. It answers `EPERM` and nothing else. `SECCOMP_RET_TRAP`
+//! is not installed on those syscalls: it outranks user notification, so the
+//! sender's `SIGSYS` handler would become the authority. The self-canary calls
+//! `kill(supervisor, SIGKILL)` and requires a supervisor veto line. A canary
+//! that succeeds is `EX_SANDBOX_MISCONFIGURED`. `pidfd_send_signal` is not
+//! notified. It is the only outbound signal path, and Landlock still chooses
+//! the recipient.
 
 use crate::abi_registry::{
     self, Lane, Plan, EX_SANDBOX_MISCONFIGURED, EX_SANDBOX_TOO_OLD, EX_SANDBOX_UNAVAILABLE,
@@ -84,7 +87,7 @@ pub(crate) struct ConfinementReport {
     pub canary_signal: &'static str,
     /// `EPERM` from `pidfd_send_signal` to the supervisor, or `skipped-preexisting`.
     pub canary_pidfd: &'static str,
-    /// `SIGSYS` from the post-filter `kill(SIGKILL)` canary, or `EPERM`.
+    /// `USER_NOTIF` when the outside broker vetoed `kill(SIGKILL)`.
     pub canary_sigkill: &'static str,
     /// `EPERM` from `fcntl(F_SETOWN)` after the fd-owner filter.
     pub canary_fcntl_setown: &'static str,
@@ -211,6 +214,14 @@ fn restrict(
             )
         })?;
     }
+    signal_lane::start_veto_broker().map_err(|err| {
+        refusal(
+            EX_SANDBOX_MISCONFIGURED,
+            format!(
+                "landlock: policy misconfigured: veto broker {err}; refusing to run unprotected"
+            ),
+        )
+    })?;
 
     let mut ruleset = ruleset_for_abi(abi)?;
     ruleset = ruleset
@@ -428,32 +439,27 @@ fn sigkill_canary(armed: bool, pid: rustix::process::Pid) -> Result<&'static str
     if !armed {
         return Ok("skipped-preexisting");
     }
-    let _ = signal_lane::take_sigsys();
     match rustix::process::kill_process(pid, rustix::process::Signal::KILL) {
         Ok(()) => Err(refusal(
             EX_SANDBOX_MISCONFIGURED,
             "landlock: self-canary was not denied (sigkill); refusing to run unprotected",
         )),
-        Err(err) => match signal_lane::take_sigsys() {
-            Some(event)
-                if event.syscall == libc::SYS_kill as i32
-                    && event.arg1 == libc::SIGKILL as u64 =>
-            {
-                Ok("SIGSYS")
-            }
-            Some(event) => Err(refusal(
+        Err(err) => match signal_lane::wait_for_veto(
+            |line| signal_lane::veto_matches(line, libc::SYS_kill as i64, libc::SIGKILL as u64),
+            std::time::Duration::from_secs(2),
+        ) {
+            Ok(true) => Ok("USER_NOTIF"),
+            Ok(false) => Err(refusal(
                 EX_SANDBOX_MISCONFIGURED,
                 format!(
-                    "landlock: policy misconfigured: sigkill trap syscall {} arg1 {}; refusing to run unprotected",
-                    event.syscall, event.arg1
+                    "landlock: policy misconfigured: sigkill errno {} was not vetoed by the supervisor; refusing to run unprotected",
+                    err.raw_os_error()
                 ),
             )),
-            None if err.raw_os_error() == libc::EPERM => Ok("EPERM"),
-            None => Err(refusal(
+            Err(wait) => Err(refusal(
                 EX_SANDBOX_MISCONFIGURED,
                 format!(
-                    "landlock: policy misconfigured: sigkill canary errno {}; refusing to run unprotected",
-                    err.raw_os_error()
+                    "landlock: policy misconfigured: sigkill veto {wait}; refusing to run unprotected"
                 ),
             )),
         },
@@ -491,13 +497,16 @@ fn fcntl_owner_canary() -> Result<()> {
             ),
         )
     })?;
-    if probe.setown != libc::EPERM || probe.setsig != libc::EPERM || probe.setfl_async != libc::EPERM
+    if probe.setown != libc::EPERM
+        || probe.setown_ex != libc::EPERM
+        || probe.setsig != libc::EPERM
+        || probe.setfl_async != libc::EPERM
     {
         return Err(refusal(
             EX_SANDBOX_MISCONFIGURED,
             format!(
-                "landlock: self-canary was not denied (fcntl owner setown={} setsig={} async={}); refusing to run unprotected",
-                probe.setown, probe.setsig, probe.setfl_async
+                "landlock: self-canary was not denied (fcntl owner setown={} setown_ex={} setsig={} async={}); refusing to run unprotected",
+                probe.setown, probe.setown_ex, probe.setsig, probe.setfl_async
             ),
         ));
     }
@@ -510,7 +519,22 @@ fn fcntl_owner_canary() -> Result<()> {
             ),
         ));
     }
-    Ok(())
+    match signal_lane::wait_for_veto(
+        |line| signal_lane::veto_matches(line, libc::SYS_fcntl as i64, libc::F_SETOWN as u64),
+        std::time::Duration::from_secs(2),
+    ) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(refusal(
+            EX_SANDBOX_MISCONFIGURED,
+            "landlock: policy misconfigured: F_SETOWN was not vetoed by the supervisor; refusing to run unprotected",
+        )),
+        Err(err) => Err(refusal(
+            EX_SANDBOX_MISCONFIGURED,
+            format!(
+                "landlock: policy misconfigured: fcntl veto {err}; refusing to run unprotected"
+            ),
+        )),
+    }
 }
 
 #[cfg(target_os = "linux")]

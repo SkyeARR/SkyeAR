@@ -74,7 +74,7 @@ jobs:
           grep -q "canary_mkdir: EACCES" /tmp/enf.out
           grep -q "canary_signal: EPERM" /tmp/enf.out
           grep -q "canary_pidfd: EPERM" /tmp/enf.out
-          grep -q "canary_sigkill: SIGSYS" /tmp/enf.out
+          grep -q "canary_sigkill: USER_NOTIF" /tmp/enf.out
           grep -q "canary_fcntl_setown: EPERM" /tmp/enf.out
           grep -q "canary_fcntl_async: EPERM" /tmp/enf.out
           grep -q "canary_udp: EPERM" /tmp/enf.out
@@ -108,7 +108,7 @@ jobs:
           test "$code" -eq 0
           grep -q "optional_gap: true" /tmp/deg.out
           grep -q "restrict_self: 0" /tmp/deg.out
-          grep -q "canary_sigkill: SIGSYS" /tmp/deg.out
+          grep -q "canary_sigkill: USER_NOTIF" /tmp/deg.out
           grep -q "canary_fcntl_setown: EPERM" /tmp/deg.out
           grep -q "canary_udp: EPERM" /tmp/deg.out
           grep -q "canary_connect: EPERM" /tmp/deg.out

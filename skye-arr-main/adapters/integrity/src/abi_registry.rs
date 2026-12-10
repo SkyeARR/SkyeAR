@@ -367,11 +367,13 @@ mod tests {
                 "PATHNAME_UNIX_SOCKETS",
                 "UDP_BIND_CONNECT",
                 "FCNTL_O_APPEND_IMMUTABLE",
-                "SIGNAL_SYSCALL_TRAP",
+                "SIGNAL_USER_NOTIF",
                 "FCNTL_OWNER_ASYNC_DENY",
                 "SIGNALFD_COOPERATIVE",
                 "PIDFD_RECEIVER_IDENTITY",
                 "HEARTBEAT_OOB",
+                "BROKER_TAMPER_DENY",
+                "USER_NOTIF_LISTENER_CLOSED",
             ]
         );
         let signal = file
@@ -437,11 +439,13 @@ mod tests {
                 "seccomp_unix_path",
                 "seccomp_udp",
                 "append_verifier",
-                "seccomp_signal_trap",
+                "seccomp_user_notif",
                 "seccomp_fcntl_owner",
                 "signalfd_receiver",
                 "pidfd_identity",
                 "heartbeat_pipe",
+                "seccomp_broker_tamper",
+                "seccomp_listener_enosys",
             ]
         );
         assert!(plan.evidence.iter().any(|e| e.feature == "MAKE_DIR_DENY" && e.result == "landlock"));

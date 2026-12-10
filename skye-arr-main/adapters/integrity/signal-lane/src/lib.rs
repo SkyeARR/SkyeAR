@@ -11,6 +11,13 @@
 
 #![allow(unsafe_code)]
 
+mod user_notif;
+
+pub use user_notif::install_user_notif_handoff;
+pub use user_notif::start_veto_broker;
+pub use user_notif::veto_broker_pid;
+pub use user_notif::veto_matches;
+pub use user_notif::wait_for_veto;
 use std::io;
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
@@ -278,6 +285,8 @@ impl Drop for Sigusr1Watch {
 pub struct FcntlProbe {
     /// `fcntl(F_SETOWN)`.
     pub setown: i32,
+    /// `fcntl(F_SETOWN_EX)` aimed at this pid.
+    pub setown_ex: i32,
     /// `fcntl(F_SETSIG, SIGKILL)`.
     pub setsig: i32,
     /// `fcntl(F_SETFL)` with `O_ASYNC` set.
@@ -286,16 +295,36 @@ pub struct FcntlProbe {
     pub setfl_nonblock: i32,
 }
 
-/// Issues the four `fcntl` calls on a fresh pipe.
+/// `F_OWNER_PID` from `asm-generic/fcntl.h`. libc does not export it.
+const F_OWNER_PID: i32 = 1;
+
+#[repr(C)]
+struct FOwnerEx {
+    type_: libc::c_int,
+    pid: libc::pid_t,
+}
+
+/// Issues the owner and `O_ASYNC` calls on a fresh pipe.
 pub fn probe_fcntl_owner() -> io::Result<FcntlProbe> {
     // SAFETY: pipe2 returns two owned fds. Both are closed before return.
+    // F_SETOWN_EX only needs a pointer the kernel would read; the filter
+    // denies the command before that read.
     unsafe {
         let mut fds = [0; 2];
         if libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
             return Err(io::Error::last_os_error());
         }
+        let mut owner = FOwnerEx {
+            type_: F_OWNER_PID,
+            pid: libc::getpid(),
+        };
         let probe = FcntlProbe {
             setown: fcntl_errno(fds[0], libc::F_SETOWN, libc::getpid() as libc::c_long),
+            setown_ex: fcntl_errno(
+                fds[0],
+                F_SETOWN_EX,
+                &mut owner as *mut FOwnerEx as libc::c_long,
+            ),
             setsig: fcntl_errno(fds[0], F_SETSIG, libc::SIGKILL as libc::c_long),
             setfl_async: fcntl_errno(
                 fds[0],
@@ -347,6 +376,66 @@ pub fn arm_sigio_probe() -> io::Result<()> {
             return Err(err);
         }
         Ok(())
+    }
+}
+
+/// Errnos from the calls that could rewrite the broker or steal its listener.
+/// Zero means the kernel accepted the call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TamperProbe {
+    /// `ptrace(PTRACE_ATTACH)`.
+    pub ptrace: i32,
+    /// `process_vm_writev`.
+    pub process_vm_write: i32,
+    /// `pidfd_getfd` of the child's stdout.
+    pub pidfd_getfd: i32,
+}
+
+/// Tries to attach to `child`, write its memory, and duplicate fd 1 from `pidfd`.
+///
+/// These three syscalls are not mediated by Landlock. The signal filter
+/// returns `EPERM` for each of them. A zero result means the filter missed.
+pub fn probe_broker_tamper(child: libc::pid_t, pidfd: RawFd) -> TamperProbe {
+    // SAFETY: ptrace attach on failure does not stop the child. The iovecs
+    // point at local stack bytes. A stolen fd, if the filter misses, is closed.
+    unsafe {
+        let attach = libc::ptrace(
+            libc::PTRACE_ATTACH,
+            child,
+            std::ptr::null_mut::<libc::c_void>(),
+            std::ptr::null_mut::<libc::c_void>(),
+        );
+        let ptrace = raw_errno(attach);
+        let mut local = [0u8; 1];
+        let liov = libc::iovec {
+            iov_base: local.as_mut_ptr() as *mut libc::c_void,
+            iov_len: 1,
+        };
+        let mut remote = 0u8;
+        let riov = libc::iovec {
+            iov_base: &mut remote as *mut u8 as *mut libc::c_void,
+            iov_len: 1,
+        };
+        let wrote = libc::process_vm_writev(child, &liov, 1, &riov, 1, 0);
+        let process_vm_write = raw_errno(wrote as libc::c_long);
+        let stolen = libc::syscall(libc::SYS_pidfd_getfd, pidfd, 1, 0);
+        let pidfd_getfd = raw_errno(stolen);
+        if stolen >= 0 {
+            libc::close(stolen as RawFd);
+        }
+        TamperProbe {
+            ptrace,
+            process_vm_write,
+            pidfd_getfd,
+        }
+    }
+}
+
+fn raw_errno(rc: libc::c_long) -> i32 {
+    if rc >= 0 {
+        0
+    } else {
+        io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO)
     }
 }
 

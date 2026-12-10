@@ -45,12 +45,12 @@ abi_controls:
     enforced_by: append_verifier(monotonic_offset)
     on_missing: activate_control(append_verifier)
     control_test: assert_rewrite_attempt_detected
-  - feature: SIGNAL_SYSCALL_TRAP
+  - feature: SIGNAL_USER_NOTIF
     abi: "n/a"
     status: optional
-    enforced_by: seccomp(trap, kill/tgkill/tkill/rt_sigqueueinfo)
-    on_missing: activate_control(seccomp_signal_trap)
-    control_test: assert_kill_sigsys
+    enforced_by: seccomp(user_notif, kill)
+    on_missing: activate_control(seccomp_user_notif)
+    control_test: assert_kill_user_notif
   - feature: FCNTL_OWNER_ASYNC_DENY
     abi: "n/a"
     status: optional
@@ -75,3 +75,15 @@ abi_controls:
     enforced_by: heartbeat_pipe
     on_missing: activate_control(heartbeat_pipe)
     control_test: assert_heartbeat_byte
+  - feature: BROKER_TAMPER_DENY
+    abi: "n/a"
+    status: optional
+    enforced_by: seccomp(ptrace/process_vm/pidfd_getfd, EPERM)
+    on_missing: activate_control(seccomp_broker_tamper)
+    control_test: assert_broker_tamper_eperm
+  - feature: USER_NOTIF_LISTENER_CLOSED
+    abi: "n/a"
+    status: optional
+    enforced_by: seccomp(user_notif, closed listener returns ENOSYS)
+    on_missing: activate_control(seccomp_listener_enosys)
+    control_test: assert_kill_enosys_when_listener_closed

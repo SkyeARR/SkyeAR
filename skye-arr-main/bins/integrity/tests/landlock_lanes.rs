@@ -45,7 +45,7 @@ fn lanes_match_this_kernel_and_never_claim_a_quiet_pass() {
             "canary_mkdir: EACCES",
             "canary_signal: EPERM",
             "canary_pidfd: EPERM",
-            "canary_sigkill: SIGSYS",
+            "canary_sigkill: USER_NOTIF",
             "canary_fcntl_setown: EPERM",
             "canary_fcntl_async: EPERM",
             "canary_udp: EPERM",
