@@ -323,13 +323,14 @@ impl ConfirmedLiquidityEntry {
         }
         let operation_id = format!("entry:{}:{}", event.event_id, unix_ms());
         let reservation = self.capital.reserve(&operation_id, amount)?;
-        let result = self.execute_reserved(event, &operation_id, amount, &reservation, started);
-        if result.is_err() { let _ = self.capital.release(&reservation); }
+        let mut submitted = false;
+        let result = self.execute_reserved(event, &operation_id, amount, &reservation, started, &mut submitted);
+        if result.is_err() && !submitted { let _ = self.capital.release(&reservation); }
         result
     }
 
     fn execute_reserved(&self, event: &PromotionEvent, operation_id: &str,
-        amount: u128, reservation: &ReservationId, started: Instant)
+        amount: u128, reservation: &ReservationId, started: Instant, submitted: &mut bool)
         -> Result<EntryOutcome, EntryError> {
         let order = self.router.prepare(&OrderRequest {
             operation_id: operation_id.into(), input_asset_id: self.base_asset_id.clone(),
@@ -350,6 +351,7 @@ impl ConfirmedLiquidityEntry {
             amount_atomic: amount, route_id: order.route_id.clone(),
             wall_ms: unix_ms(), mono_ms: millis(self.started.elapsed()) },
             self.policy.journal_timeout)?;
+        *submitted = true;
         let receipt = self.executor.execute(operation_id, &order)?;
         if !receipt.confirmed || receipt.transaction_id.trim().is_empty() {
             return Err(EntryError::new(ErrorKind::Broadcast,
