@@ -412,11 +412,15 @@ where
             });
         }
 
-        // Evidence is durable; only now does in-memory state change.
+        // Evidence is durable. A desk that is already degraded does not
+        // replace the last accepted decision and cannot yield a proposal.
         let mut state = lock_state(&self.state);
-        state.accepted = Some(decision.clone());
-        state.journal_ack = true;
-        state.dual_signed = true;
+        let degraded = state.sensory_degraded;
+        if !degraded {
+            state.accepted = Some(decision.clone());
+            state.journal_ack = true;
+            state.dual_signed = true;
+        }
         state.records_written = state.records_written.saturating_add(1);
         Ok(SensoryOutcome {
             journal_id: proposal.id.clone(),
@@ -424,7 +428,7 @@ where
             conditioning,
             journal_ack: true,
             dual_signed: true,
-            sensory_degraded: state.sensory_degraded,
+            sensory_degraded: degraded,
         })
     }
 

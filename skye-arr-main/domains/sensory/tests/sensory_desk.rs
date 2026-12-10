@@ -221,6 +221,24 @@ fn proposal_source_only_from_fully_evidenced_outcomes() {
         desk2.observe(&snap(T0, 100, 100.0, 100.01)).expect("observe")
     };
     assert!(degraded.into_proposal_source().is_none());
+
+    let desk3 = desk();
+    let first = desk3.observe(&snap(T0, 100, 100.0, 100.01)).expect("observe");
+    assert!(first.into_proposal_source().is_some());
+    desk3.journal().set_fail(true);
+    let failed = desk3.observe(&snap(T0 + 1, 100, 100.0, 100.01)).expect("observe");
+    assert!(failed.into_proposal_source().is_none());
+    desk3.journal().set_fail(false);
+    let later = desk3.observe(&snap(T0 + 2, 6_000, 100.0, 100.01)).expect("observe");
+    assert!(later.journal_ack && later.dual_signed && later.sensory_degraded);
+    assert!(later.into_proposal_source().is_none());
+    assert_eq!(desk3.status().last_action, Some(SensoryAction::Hold));
+
+    let desk4 = desk();
+    desk4.mark_source_degraded();
+    let marked = desk4.observe(&snap(T0, 100, 100.0, 100.01)).expect("observe");
+    assert!(marked.into_proposal_source().is_none());
+    assert!(desk4.status().last_action.is_none());
 }
 
 #[cfg(feature = "learned-policy")]

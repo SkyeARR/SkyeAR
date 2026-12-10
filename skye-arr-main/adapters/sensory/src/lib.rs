@@ -20,12 +20,12 @@ use port_sensory::{
     AppendOnlySink, ArtifactVerifier, DualSigner, HybridSignatureHex, OrderBookSnapshot,
     SensoryError, SensorySource,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
@@ -35,6 +35,10 @@ struct RateState {
     used_weight_1m: Option<u32>,
     penalty_until: Option<Instant>,
     last_sequence: HashMap<String, u64>,
+    /// Symbols whose read has been reserved but not finished. The reservation
+    /// is taken before the network read, so a second caller cannot observe
+    /// the same book before the first one marks its sequence.
+    in_flight: HashSet<String>,
 }
 
 /// Environment configuration. Secrets are zeroized on drop. Note: values in
@@ -132,6 +136,7 @@ pub struct RustlsExchangeClient {
     config: EnvConfig,
     tls: std::sync::Arc<rustls::ClientConfig>,
     rate: Mutex<RateState>,
+    rate_cv: Condvar,
     /// Budget for the venue's published per-minute weight limit. Requests
     /// pause (via a penalty window) once observed weight reaches this.
     pub weight_budget: u32,
@@ -153,6 +158,7 @@ impl RustlsExchangeClient {
             config,
             tls: std::sync::Arc::new(tls),
             rate: Mutex::new(RateState::default()),
+            rate_cv: Condvar::new(),
             weight_budget: 5_500,
             depth_limit: 5,
         })
@@ -276,14 +282,38 @@ fn dechunk(body: &[u8]) -> Result<Vec<u8>, SensoryError> {
 
 impl SensorySource for RustlsExchangeClient {
     fn fetch_order_book(&self, symbol: &str, timeout: Duration) -> Result<OrderBookSnapshot, SensoryError> {
-        {
-            let rate = self.rate.lock().unwrap_or_else(|e| e.into_inner());
+        self.reserve(symbol)?;
+        let result = self.fetch_reserved(symbol, timeout);
+        self.release(symbol);
+        result
+    }
+}
+
+impl RustlsExchangeClient {
+    /// Reserve `symbol` before any network read. A second caller waits until
+    /// the first releases, so it cannot accept a book the first has not marked.
+    fn reserve(&self, symbol: &str) -> Result<(), SensoryError> {
+        let mut rate = self.rate.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
             if let Some(until) = rate.penalty_until {
                 if Instant::now() < until {
                     return Err(SensoryError::RateLimited);
                 }
             }
+            if rate.in_flight.insert(symbol.to_owned()) {
+                return Ok(());
+            }
+            rate = self.rate_cv.wait(rate).unwrap_or_else(|e| e.into_inner());
         }
+    }
+
+    fn release(&self, symbol: &str) {
+        let mut rate = self.rate.lock().unwrap_or_else(|e| e.into_inner());
+        rate.in_flight.remove(symbol);
+        self.rate_cv.notify_all();
+    }
+
+    fn fetch_reserved(&self, symbol: &str, timeout: Duration) -> Result<OrderBookSnapshot, SensoryError> {
         let path = format!("/api/v3/depth?symbol={symbol}&limit={}", self.depth_limit);
         let (status, headers, body) = self.http_get(&path, timeout)?;
         self.note_headers(&headers);
@@ -306,15 +336,6 @@ impl SensorySource for RustlsExchangeClient {
             .get("lastUpdateId")
             .and_then(serde_json::Value::as_u64)
             .ok_or_else(|| SensoryError::Exchange("missing lastUpdateId".into()))?;
-        {
-            let mut rate = self.rate.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(last) = rate.last_sequence.get(symbol) {
-                if seq <= *last {
-                    return Err(SensoryError::SequenceGap { expected: last.saturating_add(1), got: seq });
-                }
-            }
-            rate.last_sequence.insert(symbol.to_owned(), seq);
-        }
         let level = |key: &str, idx: usize| -> Result<f64, SensoryError> {
             json.get(key)
                 .and_then(|v| v.get(idx))
@@ -328,8 +349,11 @@ impl SensorySource for RustlsExchangeClient {
         let ask = level("asks", 0)?;
         let far_bid = level("bids", (self.depth_limit as usize).saturating_sub(1))?;
         let far_ask = level("asks", (self.depth_limit as usize).saturating_sub(1))?;
+        {
+            let mut rate = self.rate.lock().unwrap_or_else(|e| e.into_inner());
+            commit_sequence(&mut rate, symbol, seq)?;
+        }
         let mid = (bid + ask) / 2.0;
-        // Book-width volatility proxy: span of the fetched depth around mid.
         let volatility_ppm = if mid > 0.0 {
             let width = ((far_ask - far_bid) / mid * 1_000_000.0).max(0.0);
             if width >= f64::from(u32::MAX) { u32::MAX } else { width as u32 }
@@ -349,6 +373,16 @@ impl SensorySource for RustlsExchangeClient {
             timestamp_ms,
         })
     }
+}
+
+fn commit_sequence(rate: &mut RateState, symbol: &str, seq: u64) -> Result<(), SensoryError> {
+    if let Some(last) = rate.last_sequence.get(symbol) {
+        if seq <= *last {
+            return Err(SensoryError::SequenceGap { expected: last.saturating_add(1), got: seq });
+        }
+    }
+    rate.last_sequence.insert(symbol.to_owned(), seq);
+    Ok(())
 }
 
 /// Dual signer over the existing integrity key bundle. The private bundle is
@@ -456,5 +490,76 @@ impl AppendOnlySink for AppendOnlyFileSink {
         file.write_all(record)
             .and_then(|()| file.sync_data())
             .map_err(|e| SensoryError::Sink(format!("append: {e}")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingSource {
+        active: AtomicUsize,
+        peak: AtomicUsize,
+    }
+
+    impl SensorySource for CountingSource {
+        fn fetch_order_book(&self, symbol: &str, _: Duration) -> Result<OrderBookSnapshot, SensoryError> {
+            let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+            self.peak.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(30));
+            self.active.fetch_sub(1, Ordering::SeqCst);
+            Ok(OrderBookSnapshot {
+                symbol: symbol.into(), bid: 1.0, ask: 1.0, mid: 1.0,
+                volatility_ppm: 0, timestamp_ms: 0,
+            })
+        }
+    }
+
+    #[test]
+    fn the_limiter_marks_the_slot_before_the_inner_read() {
+        let inner = CountingSource { active: AtomicUsize::new(0), peak: AtomicUsize::new(0) };
+        let limited = RateLimitedSource::new(inner, Duration::from_millis(80));
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    limited.fetch_order_book("BTCUSDT", Duration::from_secs(1)).unwrap();
+                });
+            }
+        });
+        assert_eq!(limited.inner.peak.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_failed_book_does_not_advance_the_sequence_and_a_duplicate_is_rejected() {
+        let mut rate = RateState::default();
+        commit_sequence(&mut rate, "BTCUSDT", 10).unwrap();
+        let err = commit_sequence(&mut rate, "BTCUSDT", 10).unwrap_err();
+        assert!(matches!(err, SensoryError::SequenceGap { expected: 11, got: 10 }));
+        assert_eq!(rate.last_sequence.get("BTCUSDT"), Some(&10));
+        commit_sequence(&mut rate, "BTCUSDT", 11).unwrap();
+    }
+
+    #[test]
+    fn the_symbol_is_reserved_before_a_second_caller_can_read() {
+        let client = RustlsExchangeClient::new(EnvConfig {
+            api_key: Zeroizing::new("test-key".into()),
+            api_secret: None,
+            exchange: "binance".into(),
+            base_url: "https://api.binance.com".into(),
+        }).unwrap();
+        client.reserve("BTCUSDT").unwrap();
+        let entered = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                client.reserve("BTCUSDT").unwrap();
+                entered.fetch_add(1, Ordering::SeqCst);
+                client.release("BTCUSDT");
+            });
+            std::thread::sleep(Duration::from_millis(40));
+            assert_eq!(entered.load(Ordering::SeqCst), 0);
+            client.release("BTCUSDT");
+        });
+        assert_eq!(entered.load(Ordering::SeqCst), 1);
     }
 }
