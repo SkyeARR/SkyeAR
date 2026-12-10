@@ -1,0 +1,11 @@
+[package]
+name = "signal-lane"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "SIGSYS trap recorder, signalfd, and the fcntl SIGIO probe. adapter-integrity forbids unsafe."
+
+[dependencies]
+libc = "0.2"

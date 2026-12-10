@@ -1,0 +1,77 @@
+# Single source of truth for the watchdog's Landlock startup probe,
+# the CI lane generator, and the audit evidence lines.
+# Numeric exits live next to the names in abi_registry.rs:
+#   EX_SANDBOX_UNAVAILABLE = 3  (ENOSYS, DENY lane)
+#   EX_SANDBOX_TOO_OLD = 4      (required ABI missing, or EOPNOTSUPP)
+#   EX_SANDBOX_MISCONFIGURED = 5
+# A row whose enforced_by is not landlock stays active even when the ABI
+# is new enough: the ruleset does not silently grow a right it does not list.
+abi_controls:
+  - feature: MAKE_DIR_DENY
+    abi: 1
+    status: required
+    enforced_by: landlock
+  - feature: SIGNAL_SCOPE
+    abi: 6
+    status: required
+    enforced_by: landlock
+    on_missing: hard_exit(code=EX_SANDBOX_TOO_OLD)
+  - feature: ABSTRACT_UNIX_SCOPE
+    abi: 6
+    status: required
+    enforced_by: landlock
+    on_missing: hard_exit(code=EX_SANDBOX_TOO_OLD)
+  - feature: TSYNC_ALL_THREADS
+    abi: 8
+    status: optional
+    enforced_by: single_thread_until_restricted
+    on_missing: activate_control(single_threaded_model)
+    control_test: assert_no_thread_created_pre_restrict
+  - feature: PATHNAME_UNIX_SOCKETS
+    abi: 9
+    status: optional
+    enforced_by: seccomp(connect, sun_path_allowlist)
+    on_missing: activate_control(seccomp_unix_path)
+    control_test: assert_connect_to_unlisted_path_EPERM
+  - feature: UDP_BIND_CONNECT
+    abi: 10
+    status: optional
+    enforced_by: seccomp(socket, SOCK_DGRAM)
+    on_missing: activate_control(seccomp_udp)
+    control_test: assert_socket_dgram_EPERM
+  - feature: FCNTL_O_APPEND_IMMUTABLE
+    abi: "n/a"
+    status: optional
+    enforced_by: append_verifier(monotonic_offset)
+    on_missing: activate_control(append_verifier)
+    control_test: assert_rewrite_attempt_detected
+  - feature: SIGNAL_SYSCALL_TRAP
+    abi: "n/a"
+    status: optional
+    enforced_by: seccomp(trap, kill/tgkill/tkill/rt_sigqueueinfo)
+    on_missing: activate_control(seccomp_signal_trap)
+    control_test: assert_kill_sigsys
+  - feature: FCNTL_OWNER_ASYNC_DENY
+    abi: "n/a"
+    status: optional
+    enforced_by: seccomp(fcntl, F_SETOWN/F_SETSIG/O_ASYNC)
+    on_missing: activate_control(seccomp_fcntl_owner)
+    control_test: assert_fcntl_setown_eperm
+  - feature: SIGNALFD_COOPERATIVE
+    abi: "n/a"
+    status: optional
+    enforced_by: signalfd(SIGINT,SIGTERM)
+    on_missing: activate_control(signalfd_receiver)
+    control_test: assert_signalfd_reads_sigterm
+  - feature: PIDFD_RECEIVER_IDENTITY
+    abi: "n/a"
+    status: optional
+    enforced_by: pidfd_send_signal
+    on_missing: activate_control(pidfd_identity)
+    control_test: assert_pidfd_not_kill
+  - feature: HEARTBEAT_OOB
+    abi: "n/a"
+    status: optional
+    enforced_by: heartbeat_pipe
+    on_missing: activate_control(heartbeat_pipe)
+    control_test: assert_heartbeat_byte

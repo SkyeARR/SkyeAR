@@ -27,8 +27,11 @@ rpassword = "7"
 zeroize = { workspace = true }
 subtle = { workspace = true }
 landlock = "0.4"
-ctrlc = "3"
 fs4 = { version = "0.9", features = ["sync"] }
+rustix = { version = "1", features = ["fs", "process", "net"] }
+seccompiler = "0.4"
+landlock-abi = { path = "landlock-abi" }
+signal-lane = { path = "signal-lane" }
 
 [lints]
 workspace = true

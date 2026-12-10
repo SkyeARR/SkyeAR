@@ -74,8 +74,8 @@ struct Alert {
 
 /// `alert` is the alert log opened write-only append by the caller, before
 /// confinement. After confine, this descriptor is the only way the process
-/// can record an alert: the ruleset grants no path to it. The stop handler
-/// is installed only after confine succeeds, so its thread is in the domain.
+/// can record an alert: the ruleset grants no path to it. Cooperative stops
+/// are read from a `signalfd` on this thread. No helper thread is started.
 pub fn check_confined(
     root: PathBuf,
     alert: fs::File,
@@ -98,8 +98,8 @@ pub fn check_confined(
         .context("clone alert descriptor for the signal thread")?;
     wd.set_alert_fd(alert);
     crate::harden::confine(wd.root(), wd.quar_dir(), lock_file, quarantine)?;
-    // The handler thread inherits the domain only if it is created after
-    // restrict_self. A thread that already exists stays outside until ABI v8.
+    // signalfd does not create a thread. A thread created before restrict_self
+    // would stay outside the domain until ABI v8.
     crate::lifecycle::install_signal_handler(signal_alert)?;
     wd.check_once(fast)
 }
@@ -381,19 +381,19 @@ impl Watchdog {
             one_line(&a.why)
         );
         println!("{line}");
+        let bytes = format!("{line}\n");
         let mut borrowed = self.alert_fd.borrow_mut();
         if let Some(f) = borrowed.as_mut() {
             // The pre-opened descriptor: the only channel once confined.
-            let _ = writeln!(f, "{line}");
-            let _ = f.flush();
-        } else if let Ok(mut f) = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.alert_path)
-        {
-            // Unconfined paths (baseline, examples) fall back to the path.
-            let _ = writeln!(f, "{line}");
-            let _ = f.flush();
+            if let Err(err) = crate::lifecycle::write_append_checked(f, bytes.as_bytes()) {
+                eprintln!("[fatal] {err:#}");
+                std::process::exit(2);
+            }
+        } else if let Ok(mut f) = crate::lifecycle::open_alert_append(&self.alert_path) {
+            if let Err(err) = crate::lifecycle::write_append_checked(&mut f, bytes.as_bytes()) {
+                eprintln!("[fatal] {err:#}");
+                std::process::exit(2);
+            }
         }
         if self.quarantine && matches!(a.sev, Severity::High | Severity::Crit) {
             self.move_to_quarantine(&a.rel);
@@ -690,6 +690,11 @@ impl Watchdog {
             self.root.display(),
             interval
         );
+        if !crate::lifecycle::heartbeat_wired() {
+            eprintln!(
+                "heartbeat: unwired; SIGKILL cannot be observed here, and this process will not signal a supervisor to claim it is alive"
+            );
+        }
         let mut active: HashSet<(String, String)> = HashSet::new();
         loop {
             let alerts = self.collect_alerts(fast)?;
@@ -702,7 +707,10 @@ impl Watchdog {
                 }
             }
             active = now;
-            std::thread::sleep(interval);
+            crate::lifecycle::pulse_heartbeat()?;
+            if crate::lifecycle::wait_cooperative(interval)? {
+                crate::lifecycle::exit_on_cooperative_stop()?;
+            }
         }
     }
 

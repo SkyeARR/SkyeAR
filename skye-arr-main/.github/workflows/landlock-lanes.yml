@@ -1,0 +1,119 @@
+# A green enforce job is the only evidence restrict_self ran.
+# Do not mark a lane continue-on-error: a quiet log is not a pass.
+name: landlock-lanes
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  controls:
+    name: registry and compensating controls
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: unit tests do not treat ENOSYS as enforcement
+        working-directory: skye-arr-main
+        run: cargo test --locked -p adapter-integrity --lib
+
+  deny:
+    name: DENY lane (ENOSYS shim)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: build the ENOSYS shim
+        working-directory: skye-arr-main
+        run: gcc -shared -fPIC -o /tmp/landlock_enosys.so adapters/integrity/testdata/landlock_enosys.c -ldl
+      - name: binary
+        working-directory: skye-arr-main
+        run: cargo build --locked -p integrity
+      - name: negative kernel must exit 3 and must not claim restrict_self
+        working-directory: skye-arr-main
+        run: |
+          set +e
+          mark=$(mktemp)
+          LD_PRELOAD=/tmp/landlock_enosys.so SKYE_SHIM_MARK="$mark" \
+            ./target/debug/codebase-watchdog landlock-selftest --lane deny > /tmp/deny.out 2> /tmp/deny.err
+          code=$?
+          set -e
+          echo "exit=$code"
+          cat /tmp/deny.out
+          cat /tmp/deny.err >&2
+          test "$code" -eq 3
+          grep -q "landlock: ENOSYS: CONFIG_SECURITY_LANDLOCK is not enabled; refusing to run unprotected" /tmp/deny.err
+          grep -q "restrict_self: skipped" /tmp/deny.out
+          if grep -q "restrict_self: 0" /tmp/deny.out; then
+            echo "deny lane claimed restrict_self succeeded" >&2
+            exit 1
+          fi
+          test -s "$mark"
+
+  enforce:
+    name: ENFORCE lane (ABI >= 6)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: binary
+        working-directory: skye-arr-main
+        run: cargo build --locked -p integrity
+      - name: restrict_self must return 0 and every negative test must fail
+        working-directory: skye-arr-main
+        run: |
+          set +e
+          ./target/debug/codebase-watchdog landlock-selftest --lane enforce > /tmp/enf.out 2> /tmp/enf.err
+          code=$?
+          set -e
+          echo "exit=$code"
+          cat /tmp/enf.out
+          cat /tmp/enf.err >&2
+          test "$code" -eq 0
+          grep -q "restrict_self: 0" /tmp/enf.out
+          grep -q "canary_mkdir: EACCES" /tmp/enf.out
+          grep -q "canary_signal: EPERM" /tmp/enf.out
+          grep -q "canary_pidfd: EPERM" /tmp/enf.out
+          grep -q "canary_sigkill: SIGSYS" /tmp/enf.out
+          grep -q "canary_fcntl_setown: EPERM" /tmp/enf.out
+          grep -q "canary_fcntl_async: EPERM" /tmp/enf.out
+          grep -q "canary_udp: EPERM" /tmp/enf.out
+          grep -q "canary_connect: EPERM" /tmp/enf.out
+          grep -q "heartbeat: wrote" /tmp/enf.out
+          grep -q "sigio_probe: armed" /tmp/enf.out
+          grep -q "sigio_scope: contained" /tmp/enf.out
+          grep -q "signalfd: SIGTERM" /tmp/enf.out
+          grep -q "mkdir_grant: ok" /tmp/enf.out
+          grep -q "append_rewrite: detected" /tmp/enf.out
+
+  degrade:
+    name: DEGRADE lane (required ABI, optional ABI missing)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: binary
+        working-directory: skye-arr-main
+        run: cargo build --locked -p integrity
+      - name: each compensating control must fire
+        working-directory: skye-arr-main
+        run: |
+          set +e
+          ./target/debug/codebase-watchdog landlock-selftest --lane degrade > /tmp/deg.out 2> /tmp/deg.err
+          code=$?
+          set -e
+          echo "exit=$code"
+          cat /tmp/deg.out
+          cat /tmp/deg.err >&2
+          test "$code" -eq 0
+          grep -q "optional_gap: true" /tmp/deg.out
+          grep -q "restrict_self: 0" /tmp/deg.out
+          grep -q "canary_sigkill: SIGSYS" /tmp/deg.out
+          grep -q "canary_fcntl_setown: EPERM" /tmp/deg.out
+          grep -q "canary_udp: EPERM" /tmp/deg.out
+          grep -q "canary_connect: EPERM" /tmp/deg.out
+          grep -q "heartbeat: wrote" /tmp/deg.out
+          grep -q "signalfd: SIGTERM" /tmp/deg.out
+          grep -q "sigio_scope: contained" /tmp/deg.out
+          grep -q "append_rewrite: detected" /tmp/deg.out
+          grep -q "threads_before_restrict: 1" /tmp/deg.out
