@@ -23,7 +23,7 @@ use std::path::Path;
 /// before this call, so the confined process holds an appending descriptor
 /// and has no path rights to truncate or replace it.
 #[cfg(target_os = "linux")]
-pub fn confine(
+pub(crate) fn confine(
     root: &Path,
     quarantine_dir: &Path,
     lock_file: &Path,
@@ -119,7 +119,7 @@ pub fn confine(
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn confine(
+pub(crate) fn confine(
     _root: &Path,
     _alert_log: &Path,
     _quarantine_dir: &Path,

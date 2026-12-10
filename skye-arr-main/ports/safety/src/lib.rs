@@ -1,3 +1,7 @@
+//! Safety port types shared by the integrity watcher and the execution gate.
+//!
+//! This crate does not walk the disk and does not confine a process.
+
 #![forbid(unsafe_code)]
 
 pub mod execution_safety_port;
@@ -27,11 +31,16 @@ pub use execution_safety_port::fail_closed;
 /// Returns evidence. Does not walk the disk and does not confine the process.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IntegrityEvidence {
+    /// The baseline signature did not verify.
     pub bad_signature: bool,
+    /// A path was added, removed, or its bytes changed.
     pub path_difference: bool,
+    /// A decoy file under the trap directory changed.
     pub decoy_touched: bool,
 }
 
+/// Reads the latest integrity evidence. Implementations must not scan the tree.
 pub trait WorkspaceIntegrity {
+    /// The last recorded evidence. An empty result is not a clean tree.
     fn evidence(&self) -> IntegrityEvidence;
 }
