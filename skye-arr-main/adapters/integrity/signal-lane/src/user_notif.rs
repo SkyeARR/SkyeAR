@@ -188,6 +188,12 @@ unsafe fn fork_broker() -> io::Result<Started> {
 unsafe fn broker_child(sock: RawFd, report: RawFd) -> ! {
     // Same-uid parent must not open /proc/<pid>/mem and rewrite the answer.
     libc::prctl(libc::PR_SET_DUMPABLE, 0);
+    // Blocked signals do not interrupt NOTIF_RECV or NOTIF_SEND. SIGKILL
+    // and the parent's death signal still land. This is not a substitute
+    // for the kernel state-machine canary.
+    let mut blocked: libc::sigset_t = std::mem::zeroed();
+    libc::sigfillset(&mut blocked);
+    libc::sigprocmask(libc::SIG_BLOCK, &blocked, std::ptr::null_mut());
     let listener = match recv_fd(sock) {
         Ok(fd) => fd,
         Err(code) => libc::_exit(code),
@@ -238,7 +244,6 @@ unsafe fn veto_loop(listener: RawFd, report: RawFd) -> ! {
         if libc::ioctl(listener, libc::SECCOMP_IOCTL_NOTIF_ID_VALID, &mut id) < 0 {
             continue;
         }
-        write_veto(report, notif.data.nr, notif.data.args[0], notif.data.args[1]);
         // The kernel writes `error` into the syscall return register as-is.
         // -EPERM is the failure. A positive EPERM is the success value 1,
         // which is how F_SETOWN would look installed. flags stays 0: CONTINUE
@@ -250,8 +255,16 @@ unsafe fn veto_loop(listener: RawFd, report: RawFd) -> ! {
             flags: 0,
         };
         if libc::ioctl(listener, libc::SECCOMP_IOCTL_NOTIF_SEND, &resp) < 0 {
-            continue;
+            // EINPROGRESS means the notification is stuck replied. Writing
+            // the veto line would claim a refusal the tracee did not receive.
+            libc::_exit(6);
         }
+        write_veto(
+            report,
+            notif.data.nr,
+            notif.data.args[0],
+            notif.data.args[1],
+        );
     }
 }
 
@@ -273,11 +286,7 @@ unsafe fn write_veto(fd: RawFd, nr: i32, arg0: u64, arg1: u64) {
     i += 1;
     let mut off = 0;
     while off < i {
-        let n = libc::write(
-            fd,
-            buf[off..].as_ptr() as *const libc::c_void,
-            i - off,
-        );
+        let n = libc::write(fd, buf[off..].as_ptr() as *const libc::c_void, i - off);
         if n < 0 {
             let err = io::Error::last_os_error().raw_os_error().unwrap_or(0);
             if err == libc::EINTR {

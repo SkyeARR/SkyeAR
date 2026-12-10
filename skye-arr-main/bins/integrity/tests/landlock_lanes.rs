@@ -28,13 +28,22 @@ fn lanes_match_this_kernel_and_never_claim_a_quiet_pass() {
     let (deg_code, deg_out, deg_err) = run("degrade");
 
     if deny_err.contains("CONFIG_SECURITY_LANDLOCK is not enabled") {
-        assert_eq!(deny_code, 3, "deny stderr:\n{deny_err}\nstdout:\n{deny_out}");
+        assert_eq!(
+            deny_code, 3,
+            "deny stderr:\n{deny_err}\nstdout:\n{deny_out}"
+        );
         assert!(deny_out.contains("restrict_self: skipped"), "{deny_out}");
         assert!(!deny_out.contains("restrict_self: 0"), "{deny_out}");
-        assert_eq!(enf_code, 3, "enforce on ENOSYS must not pass\n{enf_err}\n{enf_out}");
+        assert_eq!(
+            enf_code, 3,
+            "enforce on ENOSYS must not pass\n{enf_err}\n{enf_out}"
+        );
         assert!(enf_out.contains("restrict_self: skipped"), "{enf_out}");
         assert!(!enf_out.contains("restrict_self: 0"), "{enf_out}");
-        assert_eq!(deg_code, 3, "degrade on ENOSYS must not pass\n{deg_err}\n{deg_out}");
+        assert_eq!(
+            deg_code, 3,
+            "degrade on ENOSYS must not pass\n{deg_err}\n{deg_out}"
+        );
         assert!(!deg_out.contains("restrict_self: 0"), "{deg_out}");
         return;
     }
@@ -46,8 +55,11 @@ fn lanes_match_this_kernel_and_never_claim_a_quiet_pass() {
             "canary_signal: EPERM",
             "canary_pidfd: EPERM",
             "canary_sigkill: USER_NOTIF",
+            "canary_notif_state: closed",
             "canary_fcntl_setown: EPERM",
             "canary_fcntl_async: EPERM",
+            "canary_sigio_group: EPERM",
+            "canary_fcntl_high: EPERM",
             "canary_udp: EPERM",
             "canary_connect: EPERM",
             "heartbeat: wrote",
