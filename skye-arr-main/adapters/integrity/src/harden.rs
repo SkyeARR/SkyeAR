@@ -219,7 +219,8 @@ fn restrict(
         return Err(refusal(
             EX_SANDBOX_MISCONFIGURED,
             format!(
-                "landlock: policy misconfigured: user notification state machine is not closed ({notif}); refusing to run unprotected"
+                "landlock: policy misconfigured: user notification state machine is not closed ({}); refusing to run unprotected",
+                signal_lane::notif_refusal(notif)
             ),
         ));
     }

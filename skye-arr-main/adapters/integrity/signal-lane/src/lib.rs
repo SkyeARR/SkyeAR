@@ -15,6 +15,7 @@ mod notif_state;
 mod user_notif;
 
 pub use notif_state::NotifClass;
+pub use notif_state::notif_refusal;
 pub use notif_state::probe_notif_state;
 pub use notif_state::user_notif_is_closed;
 
@@ -594,6 +595,10 @@ mod tests {
         assert!(!user_notif_is_closed(NotifClass::Poll));
         assert!(!user_notif_is_closed(NotifClass::Replied));
         assert!(user_notif_is_closed(NotifClass::Closed));
+        assert!(notif_refusal(NotifClass::Replied).contains("NOTIFY_REPLIED"));
+        assert!(notif_refusal(NotifClass::Poll).contains("EPOLLOUT|EPOLLWRNORM"));
+        assert!(notif_refusal(NotifClass::Unproven).contains("not entered"));
+        assert_eq!(notif_refusal(NotifClass::Closed), "closed");
         assert_eq!(NotifClass::Replied.to_string(), "replied");
         assert_eq!(NotifClass::Poll.to_string(), "poll");
         assert_eq!(NotifClass::Unproven.to_string(), "unproven");

@@ -1,20 +1,22 @@
 //! Live classification of the user-notification state machine on this kernel.
 //!
 //! An interrupted `SECCOMP_IOCTL_NOTIF_ADDFD` with `SECCOMP_ADDFD_FLAG_SEND`
-//! used to leave the notification in `NOTIFY_REPLIED` with `error == 0` and
-//! `val == 0`. The trapped syscall then returns 0, and a retry fails with
-//! `EINPROGRESS`. Restoring `NOTIFY_SENT` is not the whole fix: poll waiters
-//! blocked across that transition must be woken, or the supervisor loses the
-//! notification. A name in a CVE database is not evidence either happened.
+//! has two independent failures. The first leaves `knotif->state` at
+//! `NOTIFY_REPLIED` with `error == 0` and `val == 0`: the tracee returns 0,
+//! and a retry is `EINPROGRESS`. Restoring `NOTIFY_SENT` is a separate patch
+//! from the one that must then `wake_up_poll` with `EPOLLOUT|EPOLLWRNORM`.
+//! Shipping the restore alone leaves the supervisor blocked in `EPOLLET`.
+//! A CVE id or a version string is not evidence either patch is in this kernel.
 //!
 //! `Closed` is returned only after an attempt actually entered that window
 //! (the addfd ioctl returned `EINTR` after the tracee had been woken) and both
-//! the state restore and the `EPOLLOUT` wake held. `SCHED_FIFO` is not
+//! the state restore and the poll wake were observed. `SCHED_FIFO` is not
 //! available here. The tracee is `SCHED_IDLE` on one CPU. A normal-priority
 //! helper is already runnable on that CPU, so when this thread blocks, the
 //! helper runs instead of the idle tracee, delivers one signal, and keeps
 //! the CPU until the ioctl has returned. A `SIGALRM` backstop covers the
-//! attempt whose signal was delivered before the ioctl. A miss is not a pass.
+//! attempt whose signal was delivered before the ioctl. An addfd ioctl that
+//! returns the installed fd did not enter the window.
 
 #![allow(unsafe_op_in_unsafe_fn)]
 
@@ -25,16 +27,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 /// What this kernel did with an interrupted atomic addfd.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotifClass {
-    /// The syscall stayed blocked, a negative reply could be sent, and the
-    /// listener became writable again.
+    /// `NOTIFY_SENT` was restored and an `EPOLLOUT|EPOLLWRNORM` waiter was woken.
     Closed,
-    /// The tracee observed success, or the supervisor could not answer
-    /// because the notification was stuck replied.
+    /// State stayed `NOTIFY_REPLIED`. The restore to `SENT` was not observed.
     Replied,
-    /// State was restored but a waiter blocked across the transition was
-    /// not woken.
+    /// `SENT` was restored, but the waiter blocked across that edge was not woken.
     Poll,
-    /// The window was not reached. That is not a pass.
+    /// The window was not reached. An installed fd is this outcome, not a pass.
     Unproven,
 }
 
@@ -54,26 +53,29 @@ pub fn user_notif_is_closed(class: NotifClass) -> bool {
     matches!(class, NotifClass::Closed)
 }
 
+/// Words for the exit-5 diagnostic. The short token is [`NotifClass`]'s `Display`.
+pub fn notif_refusal(class: NotifClass) -> &'static str {
+    match class {
+        NotifClass::Closed => "closed",
+        NotifClass::Replied => "replied: state stayed NOTIFY_REPLIED",
+        NotifClass::Poll => "poll: SENT restored, EPOLLOUT|EPOLLWRNORM waiter not woken",
+        NotifClass::Unproven => "unproven: interrupted addfd window was not entered",
+    }
+}
+
 /// Runs the interrupted addfd window on this kernel.
 pub fn probe_notif_state() -> io::Result<NotifClass> {
-    let mut saw_poll = false;
-    // The helper can be preempted into the signal before the ioctl. That
-    // attempt is not the window. A hit returns immediately.
     // Entering the wait is a race against the idle tracee. A miss is not
     // evidence. The first real classification stops the loop.
     for _ in 0..160 {
         match unsafe { attempt() }? {
             Attempt::Replied => return Ok(NotifClass::Replied),
-            Attempt::Poll => saw_poll = true,
+            Attempt::Poll => return Ok(NotifClass::Poll),
             Attempt::Closed => return Ok(NotifClass::Closed),
             Attempt::Again => {}
         }
     }
-    if saw_poll {
-        Ok(NotifClass::Poll)
-    } else {
-        Ok(NotifClass::Unproven)
-    }
+    Ok(NotifClass::Unproven)
 }
 
 enum Attempt {
@@ -411,6 +413,8 @@ unsafe fn attempt() -> io::Result<Attempt> {
 
     let woke = read_poll_bit(poll_rep[0]);
     if !woke {
+        // The tracee ran and went back to sleep, so SENT was restored.
+        // The waiter blocked across that edge was not woken.
         cleanup_people(tracee, waiter, -1);
         drop_fds(fds);
         return Ok(Attempt::Poll);
@@ -527,7 +531,7 @@ unsafe fn fork_waiter(listener: RawFd, report: RawFd) -> libc::pid_t {
         libc::_exit(0);
     }
     let mut event = libc::epoll_event {
-        events: (libc::EPOLLOUT as u32) | (libc::EPOLLET as u32),
+        events: (libc::EPOLLOUT as u32) | (libc::EPOLLWRNORM as u32) | (libc::EPOLLET as u32),
         u64: 0,
     };
     if libc::epoll_ctl(ep, libc::EPOLL_CTL_ADD, listener, &mut event) != 0 {
@@ -541,7 +545,12 @@ unsafe fn fork_waiter(listener: RawFd, report: RawFd) -> libc::pid_t {
     let armed = [1u8];
     libc::write(report, armed.as_ptr() as *const libc::c_void, 1);
     let n = libc::epoll_wait(ep, &mut out, 1, 800);
-    let bit = [if n > 0 { 1u8 } else { 0u8 }];
+    let wake = (libc::EPOLLOUT as u32) | (libc::EPOLLWRNORM as u32);
+    let bit = [if n > 0 && (out.events & wake) != 0 {
+        1u8
+    } else {
+        0u8
+    }];
     libc::write(report, bit.as_ptr() as *const libc::c_void, 1);
     libc::_exit(0);
 }
