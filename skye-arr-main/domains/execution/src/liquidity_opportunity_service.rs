@@ -335,8 +335,10 @@ impl LiquidityOpportunityService {
             return Err(ServiceError::new(ErrorKind::Balance,
                 "confirmed entry produced no observable asset balance", true));
         }
-        insert_processed(&mut self.state.lock().map_err(poison)?,
-            opportunity.asset_id.clone(), self.policy.processed_capacity);
+        {
+            let mut state = self.state.lock().map_err(poison)?;
+            insert_processed(&mut state, opportunity.asset_id.clone(), self.policy.processed_capacity);
+        }
         self.sleeper.sleep(self.policy.minimum_hold);
         let monitor_started = Instant::now();
         let mut best: Option<ExitQuote> = None;

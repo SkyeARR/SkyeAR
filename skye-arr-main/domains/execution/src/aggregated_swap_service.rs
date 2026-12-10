@@ -132,7 +132,7 @@ pub trait OrderProvider: Send + Sync + 'static {
 }
 pub trait TransactionSigner: Send + Sync + 'static {
     fn signer_id(&self) -> Result<String, SwapError>;
-    fn sign(&self, transaction: &[u8]) -> Result<SignedTransaction, SwapError>;
+    fn sign(&self, request: &SwapRequest, order: &OrderEnvelope) -> Result<SignedTransaction, SwapError>;
 }
 pub trait ManagedExecutor: Send + Sync + 'static {
     fn execute(&self, order: &OrderEnvelope, transaction: &SignedTransaction,
@@ -331,7 +331,7 @@ impl AggregatedSwapService {
             expected_output_atomic: order.expected_output_atomic,
             route_count: order.route_count, wall_ms: unix_ms(),
             mono_ms: millis(self.started.elapsed()) }, self.policy.journal_timeout)?;
-        let signed = self.signer.sign(&order.unsigned_transaction)?;
+        let signed = self.signer.sign(request, &order)?;
         if signed.bytes.is_empty() {
             return Err(SwapError::new(FailureClass::Signing,
                 "signer returned an empty transaction", false));
@@ -419,15 +419,44 @@ fn validate_request(request: &SwapRequest, policy: &SwapPolicy) -> Result<(), Sw
 fn validate_order(order: &OrderEnvelope, request: &SwapRequest, policy: &SwapPolicy)
     -> Result<(), SwapError> {
     validated(&order.order_id, policy.max_identifier_len)?;
+    let floor = slippage_floor(order.expected_output_atomic, request.slippage_bps)?;
+    let bound = authorized_transaction(request, order);
     if order.input_asset_id != request.input_asset_id
         || order.output_asset_id != request.output_asset_id
         || order.input_amount_atomic != request.amount_atomic
         || order.expected_output_atomic == 0
+        || order.minimum_output_atomic == 0
+        || order.minimum_output_atomic < floor
         || order.minimum_output_atomic > order.expected_output_atomic
-        || order.unsigned_transaction.is_empty() {
+        || order.unsigned_transaction != bound {
         Err(SwapError::new(FailureClass::Execution,
             "order response failed consistency validation", false))
     } else { Ok(()) }
+}
+fn slippage_floor(expected: u128, slippage_bps: u16) -> Result<u128, SwapError> {
+    let kept = 10_000u128.checked_sub(u128::from(slippage_bps))
+        .ok_or_else(|| SwapError::invalid("slippage exceeds 10000 bps"))?;
+    expected.checked_mul(kept).and_then(|value| value.checked_div(10_000))
+        .ok_or_else(|| SwapError::new(FailureClass::Execution, "slippage floor overflow", false))
+}
+fn authorized_transaction(request: &SwapRequest, order: &OrderEnvelope) -> Vec<u8> {
+    let mut out = b"skye-swap-authorized-v1".to_vec();
+    for part in [
+        request.operation_id.as_bytes(),
+        request.taker_id.as_bytes(),
+        request.input_asset_id.as_bytes(),
+        request.output_asset_id.as_bytes(),
+        order.order_id.as_bytes(),
+    ] {
+        let len = u32::try_from(part.len()).unwrap_or(u32::MAX);
+        out.extend_from_slice(&len.to_be_bytes());
+        out.extend_from_slice(&part[..len as usize]);
+    }
+    out.extend_from_slice(&request.amount_atomic.to_be_bytes());
+    out.extend_from_slice(&order.expected_output_atomic.to_be_bytes());
+    out.extend_from_slice(&order.minimum_output_atomic.to_be_bytes());
+    out.extend_from_slice(&request.slippage_bps.to_be_bytes());
+    out
 }
 fn retry_backoff(policy: &SwapPolicy, attempt: u32) -> Duration {
     let multiplier = 1u32.checked_shl(attempt.min(31)).unwrap_or(u32::MAX);
@@ -452,3 +481,35 @@ fn poison<T>(_error: std::sync::PoisonError<T>) -> SwapError {
 }
 fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
 fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request() -> SwapRequest {
+        SwapRequest { operation_id: "op".into(), input_asset_id: "in".into(),
+            output_asset_id: "out".into(), amount_atomic: 1_000,
+            slippage_bps: 100, taker_id: "taker".into() }
+    }
+    fn order(minimum: u128, tx: Vec<u8>) -> OrderEnvelope {
+        OrderEnvelope { order_id: "ord".into(), input_asset_id: "in".into(),
+            output_asset_id: "out".into(), input_amount_atomic: 1_000,
+            expected_output_atomic: 10_000, minimum_output_atomic: minimum,
+            price_impact_ppm: 0, route_count: 1, unsigned_transaction: tx,
+            provider_metadata: HashMap::new() }
+    }
+
+    #[test]
+    fn zero_or_unbound_output_is_rejected_and_the_canonical_tx_is_accepted() {
+        let policy = SwapPolicy::default();
+        let request = request();
+        assert!(validate_order(&order(0, vec![1]), &request, &policy).is_err());
+        let floor = slippage_floor(10_000, 100).unwrap();
+        assert_eq!(floor, 9_900);
+        let mut bound = order(floor, Vec::new());
+        bound.unsigned_transaction = authorized_transaction(&request, &bound);
+        assert!(validate_order(&bound, &request, &policy).is_ok());
+        bound.unsigned_transaction = b"attacker-transfer".to_vec();
+        assert!(validate_order(&bound, &request, &policy).is_err());
+    }
+}
