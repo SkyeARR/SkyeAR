@@ -25,6 +25,7 @@ argon2 = "0.5"
 chacha20poly1305 = "0.10"
 rpassword = "7"
 zeroize = { workspace = true }
+subtle = { workspace = true }
 landlock = "0.4"
 ctrlc = "3"
 fs4 = { version = "0.9", features = ["sync"] }

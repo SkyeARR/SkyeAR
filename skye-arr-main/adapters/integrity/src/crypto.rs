@@ -28,8 +28,11 @@ use std::fs;
 use std::path::Path;
 use zeroize::{Zeroize, Zeroizing};
 
+/// Algorithm name stored in every bundle and baseline.
 pub const ALGO_ID: &str = "ed25519+ml-dsa-65";
+/// Baseline file format this crate will sign and accept.
 pub const BASELINE_VERSION: u32 = 2;
+/// Domain-separation prefix required on every signed baseline message.
 pub const DOMAIN_CTX: &[u8] = b"codebase-watchdog/baseline/v2";
 
 const ARGON2_M_KIB: u32 = 64 * 1024; // 64 MiB
@@ -37,24 +40,37 @@ const ARGON2_T: u32 = 3;
 const ARGON2_P: u32 = 1;
 const KEY_ID_BYTES: usize = 16;
 
+/// Public half of an Ed25519 + ML-DSA-65 key. This file is what verifiers load.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PublicBundle {
+    /// Bundle format version.
     pub version: u32,
+    /// Must be `ALGO_ID`.
     pub algo: String,
+    /// Hex of the first 16 bytes of SHA3-256 over the two raw public keys.
     pub key_id: String,
+    /// Hex-encoded Ed25519 verifying key.
     pub ed25519: String,
+    /// Hex-encoded ML-DSA-65 public key.
     pub ml_dsa_65: String,
 }
 
+/// Private half. The seed and ML-DSA secret are zeroized on drop.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrivateBundle {
+    /// Bundle format version.
     pub version: u32,
+    /// Must be `ALGO_ID`.
     pub algo: String,
+    /// Hex-encoded Ed25519 seed. Zeroized on drop.
     pub ed25519_seed: String,
+    /// Hex-encoded Ed25519 verifying key that matches the seed.
     pub ed25519_pub: String,
+    /// Hex-encoded ML-DSA-65 secret key. Zeroized on drop.
     pub ml_dsa_65_sk: String,
+    /// Hex-encoded ML-DSA-65 public key.
     pub ml_dsa_65_pk: String,
 }
 
@@ -65,31 +81,47 @@ impl Drop for PrivateBundle {
     }
 }
 
+/// Private bundle sealed with Argon2id and XChaCha20-Poly1305.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EncryptedPrivateBundle {
+    /// Sealed-file format version.
     pub version: u32,
+    /// Must be `ALGO_ID`.
     pub algo: String,
+    /// Must be the Argon2id label this crate accepts.
     pub kdf: String,
+    /// Argon2 costs. Any cost other than the crate constants is rejected.
     pub kdf_params: Argon2Params,
+    /// Must be the XChaCha20-Poly1305 label this crate accepts.
     pub cipher: String,
+    /// Hex-encoded Argon2 salt.
     pub salt: String,
+    /// Hex-encoded XChaCha20-Poly1305 nonce.
     pub nonce: String,
+    /// Hex-encoded ciphertext of the private bundle.
     pub ct: String,
 }
 
+/// Argon2id costs recorded in a sealed private key.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Argon2Params {
+    /// Memory cost in kibibytes.
     pub m_cost_kib: u32,
+    /// Time cost.
     pub t_cost: u32,
+    /// Parallelism.
     pub p_cost: u32,
 }
 
+/// Both signatures over one message. A verifier accepts the message only when both verify.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HybridSignature {
+    /// Hex-encoded Ed25519 signature.
     pub ed25519: String,
+    /// Hex-encoded ML-DSA-65 signature.
     pub ml_dsa_65: String,
 }
 
@@ -121,6 +153,7 @@ fn require_domain(msg: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Generates a new Ed25519 + ML-DSA-65 key pair.
 pub fn gen_keypair() -> Result<(PublicBundle, PrivateBundle)> {
     use rand::rngs::OsRng;
 
@@ -199,6 +232,7 @@ impl PrivateBundle {
     }
 }
 
+/// Hex key id from the two raw public keys. This names a key. It is not a signature.
 pub fn compute_key_id(ed_pk_hex: &str, ml_pk_hex: &str) -> Result<String> {
     let ed = decode_exact::<32>("Ed25519 public key", ed_pk_hex)?;
     let ml = decode_exact::<PK_LEN>("ML-DSA-65 public key", ml_pk_hex)?;
@@ -209,6 +243,7 @@ pub fn compute_key_id(ed_pk_hex: &str, ml_pk_hex: &str) -> Result<String> {
     Ok(hex::encode(&digest[..KEY_ID_BYTES]))
 }
 
+/// Signs `msg` with both algorithms. `msg` must already start with `DOMAIN_CTX`.
 pub fn sign_hybrid(pb: &PrivateBundle, msg: &[u8]) -> Result<HybridSignature> {
     require_domain(msg)?;
     let derived = pb.to_public()?;
@@ -234,6 +269,7 @@ pub fn sign_hybrid(pb: &PrivateBundle, msg: &[u8]) -> Result<HybridSignature> {
     Ok(signature)
 }
 
+/// Accepts `msg` only when both signatures verify and `msg` starts with `DOMAIN_CTX`.
 pub fn verify_hybrid(pk: &PublicBundle, msg: &[u8], sig: &HybridSignature) -> Result<()> {
     require_domain(msg)?;
     if pk.version != BASELINE_VERSION {
@@ -266,6 +302,7 @@ pub fn verify_hybrid(pk: &PublicBundle, msg: &[u8], sig: &HybridSignature) -> Re
     Ok(())
 }
 
+/// Builds the exact bytes a baseline signature covers.
 pub fn build_sign_message(
     created: &str,
     algorithm: &str,
@@ -282,6 +319,7 @@ pub fn build_sign_message(
     .into_bytes()
 }
 
+/// Seals a private bundle with Argon2id and XChaCha20-Poly1305.
 pub fn encrypt_private(pb: &PrivateBundle, passphrase: &str) -> Result<EncryptedPrivateBundle> {
     use argon2::{Algorithm, Argon2, Params, Version};
     use chacha20poly1305::{
@@ -328,6 +366,7 @@ pub fn encrypt_private(pb: &PrivateBundle, passphrase: &str) -> Result<Encrypted
     })
 }
 
+/// Opens a sealed private bundle. The passphrase is not retained.
 pub fn decrypt_private(enc: &EncryptedPrivateBundle, passphrase: &str) -> Result<PrivateBundle> {
     use argon2::{Algorithm, Argon2, Params, Version};
     use chacha20poly1305::{
@@ -382,6 +421,7 @@ pub fn decrypt_private(enc: &EncryptedPrivateBundle, passphrase: &str) -> Result
     Ok(pb)
 }
 
+/// Loads a public bundle from a JSON file.
 pub fn load_public(path: &Path) -> Result<PublicBundle> {
     let bytes = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
     let pb: PublicBundle = serde_json::from_slice(&bytes)?;

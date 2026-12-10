@@ -96,7 +96,7 @@ pub(crate) fn scan_content(path: &Path) -> Vec<(Severity, String)> {
     if meta.file_type().is_symlink() || !meta.is_file() {
         return Vec::new();
     }
-    let mut file = match open_nofollow(path) {
+    let file = match open_nofollow(path) {
         Ok(file) => file,
         Err(_) => return Vec::new(),
     };
@@ -118,7 +118,7 @@ pub(crate) fn scan_content(path: &Path) -> Vec<(Severity, String)> {
 }
 
 fn base_name(name: &str) -> &str {
-    name.rsplit(['/', '\\']).next().unwrap_or(name)
+    name.rsplit('/').next().unwrap_or(name)
 }
 
 fn open_nofollow(path: &Path) -> std::io::Result<File> {

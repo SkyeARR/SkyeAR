@@ -322,6 +322,7 @@ fn cmd_check(
     let alert = open_alert_sink(&paths.alert_path)?;
     lifecycle::install_signal_handler(alert.try_clone().context("clone alert descriptor")?)?;
     if quarantine {
+        watchdog::refuse_quarantine_symlink(&paths.quarantine_dir)?;
         fs::create_dir_all(&paths.quarantine_dir)?;
     }
 
@@ -363,6 +364,7 @@ fn cmd_watch(
     let alert = open_alert_sink(&paths.alert_path)?;
     lifecycle::install_signal_handler(alert.try_clone().context("clone alert descriptor")?)?;
     if quarantine {
+        watchdog::refuse_quarantine_symlink(&paths.quarantine_dir)?;
         fs::create_dir_all(&paths.quarantine_dir)?;
     }
 

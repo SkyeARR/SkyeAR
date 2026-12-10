@@ -35,6 +35,7 @@ use chrono::Utc;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha3::{Digest, Sha3_256, Sha3_512};
+use subtle::ConstantTimeEq;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
@@ -49,7 +50,6 @@ use crate::scan;
 use crate::trap;
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum Severity {
-    Low,
     Med,
     High,
     Crit,
@@ -58,7 +58,6 @@ pub(crate) enum Severity {
 impl Severity {
     fn as_str(&self) -> &'static str {
         match self {
-            Severity::Low => "LOW",
             Severity::Med => "MED",
             Severity::High => "HIGH",
             Severity::Crit => "CRIT",
@@ -86,6 +85,13 @@ pub fn check_confined(
     fast: bool,
 ) -> Result<usize> {
     let mut wd = Watchdog::new(root, quarantine, pubs)?;
+    if quarantine && quarantine_dir != wd.quar_dir() {
+        bail!(
+            "quarantine directory {} is not {}",
+            quarantine_dir.display(),
+            wd.quar_dir().display()
+        );
+    }
     wd.set_alert_fd(alert);
     crate::harden::confine(wd.root(), wd.quar_dir(), lock_file, quarantine)?;
     wd.check_once(fast)
@@ -103,6 +109,13 @@ pub fn watch_confined(
     fast: bool,
 ) -> Result<()> {
     let mut wd = Watchdog::new(root, quarantine, pubs)?;
+    if quarantine && quarantine_dir != wd.quar_dir() {
+        bail!(
+            "quarantine directory {} is not {}",
+            quarantine_dir.display(),
+            wd.quar_dir().display()
+        );
+    }
     wd.set_alert_fd(alert);
     crate::harden::confine(wd.root(), wd.quar_dir(), lock_file, quarantine)?;
     wd.watch(interval, fast)
@@ -130,6 +143,7 @@ const ROOT_FILES: &[&str] = &[
     ".watchdog.lock",
 ];
 
+/// One signed record in the baseline map.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileEntry {
@@ -138,11 +152,17 @@ pub struct FileEntry {
     /// socket, or device, the hash is of a fixed type tag and the file
     /// is not opened.
     pub sha3_256: String,
+    /// Length in bytes. Zero for a symlink or a non-regular file.
     pub size: u64,
+    /// True when any execute bit is set.
     pub exec: bool,
+    /// Permission bits other than the execute bit. Stored, not compared.
     pub mode: Option<u32>,
+    /// Whole-second modification time. `--fast` uses this for ordinary files.
     pub mtime: Option<i64>,
-    pub symlink_target: Option<String>,
+    /// Symlink target bytes. Not a lossy Unicode path. Absent for other files.
+    pub symlink_target: Option<Vec<u8>>,
+    /// True when this path is a decoy under `.watchdog_traps`.
     #[serde(default)]
     pub trap: bool,
 }
@@ -166,6 +186,7 @@ struct Observed {
     hashed_file: bool,
 }
 
+/// Compares a tree to a signed baseline. Does not run file contents.
 pub struct Watchdog {
     root: PathBuf,
     quarantine: bool,
@@ -178,7 +199,20 @@ pub struct Watchdog {
     alert_fd: RefCell<Option<fs::File>>,
 }
 
+/// Refuses when `dir` is a symlink. A missing path is not a symlink.
+pub fn refuse_quarantine_symlink(dir: &Path) -> Result<()> {
+    match fs::symlink_metadata(dir) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            bail!("{} is a symlink; refusing quarantine", dir.display());
+        }
+        Ok(_) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err).with_context(|| format!("lstat {}", dir.display())),
+    }
+}
+
 impl Watchdog {
+    /// Canonicalizes `root` and trusts only the public keys in `trusted_pubs`.
     pub fn new(root: PathBuf, quarantine: bool, trusted_pubs: Vec<PublicBundle>) -> Result<Self> {
         let root = fs::canonicalize(&root)
             .with_context(|| format!("cannot canonicalize {}", root.display()))?;
@@ -194,7 +228,9 @@ impl Watchdog {
         })
     }
 
+    /// The canonical watched root.
     pub fn root(&self) -> &Path { &self.root }
+    /// `<root>/.quarantine`. This is not followed if it is a symlink.
     pub fn quar_dir(&self) -> &Path { &self.quar_dir }
 
     /// Install the pre-opened alert descriptor. Must happen before
@@ -203,6 +239,7 @@ impl Watchdog {
         *self.alert_fd.borrow_mut() = Some(alert);
     }
 
+    /// Hashes the tree and writes `.watchdog_baseline.json` only when every symlink stays inside the tree.
     pub fn snapshot(&self, signing_key: &PrivateBundle, signing_pub: &PublicBundle) -> Result<()> {
         let derived = signing_key.to_public()?;
         if derived.key_id != signing_pub.key_id {
@@ -229,8 +266,8 @@ impl Watchdog {
                 Ok((rel, obs)) => {
                     if let Some(target) = &obs.entry.symlink_target {
                         if symlink_escapes(target) {
-                            eprintln!(
-                                "[baseline] warning: {rel} symlink target is absolute or contains .."
+                            bail!(
+                                "{rel} symlink target is absolute or contains .."
                             );
                         }
                     }
@@ -353,6 +390,10 @@ impl Watchdog {
     }
 
     fn move_to_quarantine(&self, rel: &str) {
+        if let Err(err) = refuse_quarantine_symlink(&self.quar_dir) {
+            println!("           -> quarantine refused: {err:#}");
+            return;
+        }
         if !safe_rel(rel) || is_excluded_rel(rel) || self.quarantined.borrow().contains(rel) {
             return;
         }
@@ -389,7 +430,7 @@ impl Watchdog {
         println!("           -> move to quarantine failed: destination names exhausted");
     }
 
-    pub fn collect_alerts(&self, fast: bool) -> Result<Vec<Alert>> {
+    fn collect_alerts(&self, fast: bool) -> Result<Vec<Alert>> {
         if fast && self.quarantine {
             bail!("--fast cannot be combined with --quarantine");
         }
@@ -514,7 +555,8 @@ impl Watchdog {
             }
         };
         let cur = &obs.entry;
-        if cur.sha3_256 != prev.sha3_256 {
+        let target_changed = symlink_targets_differ(&prev.symlink_target, &cur.symlink_target);
+        if cur.sha3_256 != prev.sha3_256 || target_changed {
             let why = if prev.trap || is_trap {
                 format!(
                     "decoy file differs from the baseline ({} -> {})",
@@ -590,18 +632,22 @@ impl Watchdog {
         obs: &Observed,
     ) {
         if let Some(target) = &obs.entry.symlink_target {
-            let changed = prev.map(|p| p.symlink_target.as_deref() != Some(target.as_str()));
-            if prev.is_none() || changed == Some(true) {
-                if symlink_escapes(target) {
-                    alerts.push(alert(
-                        Severity::High,
-                        rel.to_string(),
-                        format!(
-                            "symlink target is absolute or contains .. ({})",
-                            prefix(&obs.entry.sha3_256)
-                        ),
-                    ));
-                }
+            let changed = match prev {
+                None => true,
+                Some(prev) => match &prev.symlink_target {
+                    Some(old) => bytes_differ(old, target),
+                    None => true,
+                },
+            };
+            if changed && symlink_escapes(target) {
+                alerts.push(alert(
+                    Severity::High,
+                    rel.to_string(),
+                    format!(
+                        "symlink target is absolute or contains .. ({})",
+                        prefix(&obs.entry.sha3_256)
+                    ),
+                ));
             }
         }
         if obs.hashed_file && (prev.is_none() || obs.entry.sha3_256 != prev.unwrap().sha3_256) {
@@ -617,6 +663,7 @@ impl Watchdog {
         }
     }
 
+    /// Compares the tree once. Returns the number of alerts.
     pub fn check_once(&self, fast: bool) -> Result<usize> {
         let alerts = self.collect_alerts(fast)?;
         for a in &alerts {
@@ -625,6 +672,7 @@ impl Watchdog {
         Ok(alerts.len())
     }
 
+    /// Compares the tree until the process is stopped. Repeats a path only when its message changes.
     pub fn watch(&self, interval: Duration, fast: bool) -> Result<()> {
         println!(
             "[watchdog] comparing {} every {:?} (stop with SIGINT or SIGTERM)",
@@ -688,13 +736,10 @@ fn fingerprint(
     let meta = fs::symlink_metadata(path)
         .with_context(|| format!("metadata {}", path.display()))?;
     if meta.file_type().is_symlink() {
-        let target = fs::read_link(path)
-            .with_context(|| format!("readlink {}", path.display()))?
-            .to_string_lossy()
-            .into_owned();
+        let target = symlink_target_bytes(path)?;
         return Ok(Observed {
             entry: FileEntry {
-                sha3_256: sha3_256_bytes(target.as_bytes()),
+                sha3_256: sha3_256_bytes(&target),
                 size: 0,
                 exec: false,
                 mode: None,
@@ -934,13 +979,23 @@ fn is_skipped_dir(root: &Path, entry: &DirEntry) -> bool {
 }
 
 fn is_excluded_rel(rel: &str) -> bool {
-    if !rel.contains('/') && ROOT_FILES.contains(&rel) {
+    let comps: Vec<&str> = rel.split('/').filter(|part| !part.is_empty()).collect();
+    let Some(first) = comps.first().copied() else {
+        return false;
+    };
+    if comps.len() == 1 && ROOT_FILES.contains(&first) {
         return true;
     }
-    if rel == ".quarantine" || rel.starts_with(".quarantine/") {
+    if first == ".quarantine" {
         return true;
     }
-    rel == ".git" || (rel.starts_with(".git/") && !rel.starts_with(".git/hooks/"))
+    if first == ".git" {
+        return match comps.get(1).copied() {
+            Some("hooks") => comps.len() < 3,
+            _ => true,
+        };
+    }
+    false
 }
 
 fn safe_rel(rel: &str) -> bool {
@@ -957,16 +1012,57 @@ fn safe_rel(rel: &str) -> bool {
         })
 }
 
-fn symlink_escapes(target: &str) -> bool {
-    let path = Path::new(target);
+fn symlink_escapes(target: &[u8]) -> bool {
+    let path = path_from_target_bytes(target);
     path.is_absolute()
         || path
             .components()
             .any(|c| matches!(c, Component::ParentDir))
 }
 
+fn symlink_target_bytes(path: &Path) -> Result<Vec<u8>> {
+    let target = fs::read_link(path).with_context(|| format!("readlink {}", path.display()))?;
+    Ok(target.into_os_string().into_encoded_bytes())
+}
+
+#[cfg(unix)]
+fn path_from_target_bytes(target: &[u8]) -> &Path {
+    use std::os::unix::ffi::OsStrExt;
+    Path::new(std::ffi::OsStr::from_bytes(target))
+}
+
+#[cfg(not(unix))]
+fn path_from_target_bytes(target: &[u8]) -> &Path {
+    match std::str::from_utf8(target) {
+        Ok(text) => Path::new(text),
+        Err(_) => Path::new("."),
+    }
+}
+
+fn bytes_differ(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return true;
+    }
+    !bool::from(left.ct_eq(right))
+}
+
+fn symlink_targets_differ(prev: &Option<Vec<u8>>, cur: &Option<Vec<u8>>) -> bool {
+    match (prev, cur) {
+        (Some(left), Some(right)) => bytes_differ(left, right),
+        (None, None) => false,
+        _ => true,
+    }
+}
+
 fn rel_key(rel: &Path) -> String {
-    rel.to_string_lossy().replace('\\', "/")
+    rel.components()
+        .filter_map(|comp| match comp {
+            Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+            Component::CurDir => None,
+            other => Some(other.as_os_str().to_string_lossy().into_owned()),
+        })
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 fn display_rel(root: &Path, path: &Path) -> String {
@@ -992,4 +1088,129 @@ fn one_line(text: &str) -> String {
 
 fn alert(sev: Severity, rel: String, why: String) -> Alert {
     Alert { sev, rel, why }
+}
+
+#[cfg(test)]
+mod baseline_tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "skye-wd-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn keys() -> (PrivateBundle, PublicBundle) {
+        let (public, private) = crypto::gen_keypair().unwrap();
+        (private, public)
+    }
+
+    #[test]
+    fn an_escaping_symlink_is_not_signed() {
+        let (sk, pk) = keys();
+        for (label, dest) in [("abs", "/tmp"), ("dotdot", "../outside")] {
+            let root = temp_dir(label);
+            fs::write(root.join("keep.txt"), b"ok").unwrap();
+            symlink(dest, root.join(label)).unwrap();
+            let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
+            let err = wd.snapshot(&sk, &pk).unwrap_err();
+            let msg = format!("{err:#}");
+            assert!(msg.contains(label), "{msg}");
+            assert!(!root.join(".watchdog_baseline.json").exists(), "{label}");
+            let _ = fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn a_changed_non_utf8_symlink_byte_alerts() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let root = temp_dir("rawlink");
+        fs::write(root.join("keep.txt"), b"ok").unwrap();
+        let link = root.join("link");
+        symlink(OsStr::from_bytes(b"rel\x80"), &link).unwrap();
+        let (sk, pk) = keys();
+        let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
+        wd.snapshot(&sk, &pk).unwrap();
+        fs::remove_file(&link).unwrap();
+        symlink(OsStr::from_bytes(b"rel\x81"), &link).unwrap();
+        let alerts = wd.collect_alerts(false).unwrap();
+        assert!(
+            alerts.iter().any(|a| a.rel == "link"),
+            "expected an alert for the raw target change, got {alerts:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_symlinked_quarantine_creates_no_outside_file() {
+        let root = temp_dir("quar");
+        let outside = temp_dir("quar-out");
+        fs::write(root.join("keep.txt"), b"v1").unwrap();
+        let (sk, pk) = keys();
+        let wd = Watchdog::new(root.clone(), true, vec![pk.clone()]).unwrap();
+        wd.snapshot(&sk, &pk).unwrap();
+        symlink(&outside, root.join(".quarantine")).unwrap();
+        fs::write(root.join("keep.txt"), b"v2").unwrap();
+        let _ = wd.check_once(false);
+        let written: Vec<_> = fs::read_dir(&outside)
+            .unwrap()
+            .map(|ent| ent.unwrap().file_name())
+            .collect();
+        assert!(
+            written.is_empty(),
+            "quarantine wrote outside the tree: {written:?}"
+        );
+        assert!(
+            root.join("keep.txt").is_file(),
+            "source file was moved through the symlink"
+        );
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn a_backslash_filename_is_not_inside_git() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let root = temp_dir("bslash");
+        fs::write(root.join("keep.txt"), b"ok").unwrap();
+        let (sk, pk) = keys();
+        let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
+        wd.snapshot(&sk, &pk).unwrap();
+        let name = OsStr::from_bytes(b".git\\payload");
+        fs::write(root.join(name), b"added").unwrap();
+        let alerts = wd.collect_alerts(false).unwrap();
+        assert!(
+            alerts.iter().any(|a| a.rel == ".git\\payload"),
+            "expected the backslash name as its own path, got {alerts:?}"
+        );
+        assert!(
+            !alerts.iter().any(|a| a.rel.contains('/')),
+            "backslash was rewritten into a directory, got {alerts:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_committed_fixture_still_verifies() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/watched");
+        let pub_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/public.pub");
+        let pk = crypto::load_public(&pub_path).unwrap();
+        let wd = Watchdog::new(root, false, vec![pk]).unwrap();
+        let files = wd.load_and_verify_baseline().unwrap();
+        assert!(files.contains_key("policy.txt"));
+        assert!(files.contains_key("nested/data.txt"));
+    }
 }

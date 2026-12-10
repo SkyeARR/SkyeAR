@@ -10,16 +10,19 @@
 //!
 //! `install` does not take the process lock. Do not run it beside `check`
 //! or `watch`. Files are created mode 0400, with no execute bit.
-//! `is_trap` expects a relative path with one separator and no `.` or `..`
-//! components. A leading `./` is ignored.
+//! `is_trap` expects a relative path split on `/`, with no `.` or `..`
+//! components. A backslash is a filename byte, not a separator.
+//! A leading `./` is ignored.
 
 use anyhow::{bail, Context, Result};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
 
+/// Directory name, under the watched root, that holds decoy files.
 pub const TRAP_DIR: &str = ".watchdog_traps";
 
+/// Decoy filename and body pairs. The bodies are not credentials.
 pub const CANARIES: &[(&str, &[u8])] = &[
     (
         ".env",
@@ -51,6 +54,7 @@ pub const CANARIES: &[(&str, &[u8])] = &[
     ),
 ];
 
+/// Creates the decoy directory and writes each canary mode 0400.
 pub fn install(root: &Path) -> Result<()> {
     let dir = root.join(TRAP_DIR);
     if dir.exists() && !dir.is_dir() {
@@ -95,9 +99,10 @@ fn write_readonly(path: &Path, body: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// True when the first path component is the decoy directory.
 pub fn is_trap(rel: &str) -> bool {
     let rel = rel.strip_prefix("./").unwrap_or(rel);
-    rel == TRAP_DIR
-        || rel.starts_with(".watchdog_traps/")
-        || rel.starts_with(".watchdog_traps\\")
-  }
+    rel.split('/')
+        .find(|part| !part.is_empty())
+        == Some(TRAP_DIR)
+}

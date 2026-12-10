@@ -20,10 +20,12 @@ use std::sync::{Mutex, OnceLock};
 /// After confine there is no path to it; this descriptor is the channel.
 static ALERT_FD: OnceLock<Mutex<File>> = OnceLock::new();
 
+/// Holds the exclusive lock for the process lifetime. Drop releases the flock.
 pub struct LockGuard {
     _file: std::fs::File,
 }
 
+/// Takes the exclusive lock, or returns an error if another watchdog holds it.
 pub fn acquire_singleton(lock_path: &Path) -> Result<LockGuard> {
     let file = OpenOptions::new()
         .read(true)
@@ -40,6 +42,7 @@ pub fn acquire_singleton(lock_path: &Path) -> Result<LockGuard> {
     Ok(LockGuard { _file: file })
 }
 
+/// Records SIGINT and SIGTERM on the alert descriptor, then exits 130.
 pub fn install_signal_handler(alert: File) -> Result<()> {
     if ALERT_FD.set(Mutex::new(alert)).is_err() {
         bail!("signal handler is already installed");
@@ -52,6 +55,7 @@ pub fn install_signal_handler(alert: File) -> Result<()> {
     Ok(())
 }
 
+/// Writes panic location and payload to the alert descriptor.
 pub fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
         let loc = info

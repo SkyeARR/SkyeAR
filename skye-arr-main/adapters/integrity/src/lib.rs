@@ -1,3 +1,7 @@
+//! Integrity adapter: hybrid signatures, the signed baseline, decoys, and Landlock confinement.
+//!
+//! The binary in `bins/integrity` is the only caller of confinement. This crate does not open a network socket.
+
 #![forbid(unsafe_code)]
 
 pub mod crypto;
