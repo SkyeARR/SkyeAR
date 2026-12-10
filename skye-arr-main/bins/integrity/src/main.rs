@@ -21,7 +21,10 @@
 //!
 //! This binary does not call Landlock. The adapter confines only on
 //! `check` and `watch`, after the lock is held and the public keys are
-//! loaded. The stop handler is installed there, after confinement.
+//! loaded. Cooperative SIGINT and SIGTERM are read from a signalfd there,
+//! after confinement. Set `SKYE_HEARTBEAT_PATH` to a fifo the supervisor
+//! already has open for reading; absence of further writes is the liveness
+//! signal. This process does not signal the supervisor to claim it is alive.
 
 #![forbid(unsafe_code)]
 #![deny(rust_2018_idioms)]
@@ -41,7 +44,7 @@ use zeroize::{Zeroize, Zeroizing};
     name = "codebase-watchdog",
     version,
     about = "Directory-integrity watcher. A baseline counts only if both the Ed25519 and ML-DSA-65 signatures verify.",
-    after_help = "Exit codes: 0 no differences, 1 differences reported, 2 fatal error."
+    after_help = "Exit codes: 0 no differences, 1 differences reported, 2 fatal error, 3 Landlock ENOSYS, 4 Landlock ABI too old, 5 sandbox misconfigured."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -99,6 +102,13 @@ enum Cmd {
         #[arg(long)]
         fast: bool,
     },
+
+    /// Prove one Landlock lane. deny exits 3 only for ENOSYS. enforce exits 0 only when restrict_self and the canaries are proven.
+    LandlockSelftest {
+        /// `enforce`, `deny`, or `degrade`.
+        #[arg(long)]
+        lane: String,
+    },
 }
 
 fn main() {
@@ -123,13 +133,16 @@ fn main() {
             quarantine,
             fast,
         } => cmd_watch(dir, public_key, interval, quarantine, fast),
+        Cmd::LandlockSelftest { lane } => {
+            std::process::exit(adapter_integrity::landlock_selftest(&lane));
+        }
     };
 
     std::process::exit(match code {
         Ok(c) => c,
         Err(e) => {
             eprintln!("[fatal] {e:#}");
-            2
+            adapter_integrity::confinement_exit_code(&e).unwrap_or(2)
         }
     });
 }
@@ -174,26 +187,7 @@ fn load_public_keys(paths: &[PathBuf]) -> Result<Vec<crypto::PublicBundle>> {
 /// ruleset grants no path rights to the log, so it cannot be truncated or
 /// replaced from inside the confined process.
 fn open_alert_sink(path: &Path) -> Result<fs::File> {
-    let mut opts = fs::OpenOptions::new();
-    opts.write(true).create(true).append(true);
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // Do not follow a symlink planted at the excluded alert path.
-        opts.custom_flags(libc_o_nofollow());
-    }
-    match opts.open(path) {
-        Ok(file) => Ok(file),
-        Err(err) if err.raw_os_error() == Some(40) => {
-            bail!("alert log {} is a symlink; refusing to follow it", path.display())
-        }
-        Err(err) => Err(err).with_context(|| format!("cannot open {}", path.display())),
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn libc_o_nofollow() -> i32 {
-    0o400000
+    lifecycle::open_alert_append(path)
 }
 
 fn write_new_secret(path: &Path, bytes: &[u8]) -> Result<()> {

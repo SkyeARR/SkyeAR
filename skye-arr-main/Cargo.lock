@@ -17,21 +17,24 @@ dependencies = [
  "argon2",
  "chacha20poly1305",
  "chrono",
- "ctrlc",
  "ed25519-dalek",
  "fips204",
  "fs4",
  "hex",
  "landlock",
+ "landlock-abi",
  "libc",
  "port-safety",
  "rand",
  "rayon",
  "regex",
  "rpassword",
+ "rustix 1.1.6",
+ "seccompiler",
  "serde",
  "serde_json",
  "sha3",
+ "signal-lane",
  "subtle",
  "walkdir",
  "zeroize",
@@ -910,6 +913,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "landlock-abi"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1327,6 +1337,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "seccompiler"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "345a3e4dddf721a478089d4697b83c6c0a8f5bf16086f6c13397e4534eb6e2e5"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1410,6 +1429,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
 dependencies = [
  "errno",
+ "libc",
+]
+
+[[package]]
+name = "signal-lane"
+version = "0.1.0"
+dependencies = [
  "libc",
 ]
 

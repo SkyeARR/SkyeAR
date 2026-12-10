@@ -25,6 +25,8 @@ members = [
     "adapters/utxo",
     "adapters/rpc",
     "adapters/integrity",
+    "adapters/integrity/landlock-abi",
+    "adapters/integrity/signal-lane",
     "adapters/model",
     "adapters/observe",
     "adapters/sensory",

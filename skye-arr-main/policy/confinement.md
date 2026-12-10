@@ -1,19 +1,35 @@
-Landlock runs only inside `adapter-integrity`, and only on `check` and `watch`, after the lock is held and the public keys are loaded. `keygen`, `trap`, and `baseline` are not confined. No bin calls Landlock.
+Landlock runs only inside `adapter-integrity`, and only on `check` and `watch`, after the lock is held and the public keys are loaded. `keygen`, `trap`, and `baseline` are not confined. The binary does not call Landlock itself except for `landlock-selftest`, which is the lane proof and not a watcher.
 
-The ruleset is `HardRequirement` and must come back fully enforced with `no_new_privs`. The floor is Landlock ABI v6 (Linux 6.12): filesystem rights through `IoctlDev` (including `MakeDir`, which is handled and not granted), TCP bind and connect, and the scopes `Signal` and `AbstractUnixSocket`. A kernel that cannot enforce that set is an error. The process does not run the check unconfined.
+The ruleset is `HardRequirement` and must come back fully enforced with `no_new_privs`. The floor is Landlock ABI v6 (Linux 6.12): filesystem rights through `IoctlDev` (including `MakeDir`, handled and not granted), TCP bind and connect, and the scopes `Signal` and `AbstractUnixSocket`. A kernel that cannot enforce that set exits. The process does not run the check unconfined.
 
-`Signal` stops this process from signaling a process outside the domain. It does not block a signal the host sends in. `AbstractUnixSocket` stops connecting to an abstract socket created outside the domain. `MakeDir` and `MakeSym` are denied. The tree is granted `ReadFile` and `ReadDir` only, plus `RemoveFile` and `Refer` when quarantine is on. The quarantine directory is granted the rights used to receive a renamed regular file, not `Execute`, `MakeDir`, or `MakeSym`.
+`adapters/integrity/abi_controls.yaml` is the registry. Startup, `landlock-selftest`, and the audit lines all read it. Required rows hard-exit when the ABI is missing. Every other row names a compensating control that stays installed even when a newer ABI could have done the job in Landlock, because this ruleset does not silently grow a right it did not list.
 
-The alert log is opened write-only append before `confine` and passed in as a descriptor. The ruleset grants no path to it, so the confined process can append through that descriptor but cannot truncate or replace the file. The stop handler is installed after `restrict_self`, so the thread `ctrlc` creates inherits the domain. SIGINT and SIGTERM both exit 130. SIGKILL is not caught.
+Lanes, and what a pass is:
 
-Rule paths are opened with `O_NOFOLLOW`. A symlink at the root, the lock file, or `.quarantine` is refused before `landlock_create_ruleset`.
+- `enforce`: ABI at least 6. Exit 0 only when `restrict_self` is fully enforced, `mkdir` returns `EACCES`, a same-uid parent that was signalable now returns `EPERM` from `kill(pid, 0)` and from `pidfd_send_signal`, `kill(supervisor, SIGKILL)` is `SIGSYS`, `F_SETOWN` and `O_ASYNC` return `EPERM`, UDP `socket` returns `EPERM`, `connect` to an unlisted path returns `EPERM`, the heartbeat fifo received `beat`, `signalfd` read the parent's `SIGTERM`, and the parent's `SIGUSR1` watch stayed empty. A second process is granted `MakeDir` on that same path and the `mkdir` succeeds. Exit 0 without those lines is not a pass.
+- `deny`: the kernel or the `LD_PRELOAD` shim returns `ENOSYS`. Exit 3 with `landlock: ENOSYS: CONFIG_SECURITY_LANDLOCK is not enabled; refusing to run unprotected`. The process must still be able to write a file afterwards. A kernel that has Landlock is not a deny pass.
+- `degrade`: ABI at least 6 and at least one optional numeric ABI missing (no `all_threads`, pathname unix, or UDP). Exit 0 only when the same canaries as `enforce` pass, including the signal trap, the fcntl denials, the heartbeat byte, and `signalfd`. That is how the compensating controls prove they fired. ABI 10 is not this lane.
+
+Exit codes: 3 `ENOSYS`, 4 ABI below the required set or `EOPNOTSUPP`, 5 a canary, thread count, or filter did not match, 6 the requested lane is not this kernel.
+
+`Signal` stops this process from signaling a process outside the domain, including through `pidfd_send_signal`. It does not block a signal the host sends in, and it cannot catch `SIGKILL` or `SIGSTOP`. The supervisor therefore treats liveness as an out-of-band heartbeat fifo (`SKYE_HEARTBEAT_PATH`), not as a signal this process is allowed to send about itself. Cooperative `SIGINT` and `SIGTERM` are read from a `signalfd` on this thread. That receiver does not create a thread and does not call `kill`. A numeric `kill` after restriction is `SECCOMP_RET_TRAP`: the `SIGSYS` handler records the syscall and the target and forces `-EPERM`. It does not reissue the signal. `pidfd_send_signal` is the only outbound path, and only for a pidfd opened before enforcement. The self-canary, after both layers, calls `kill(supervisor, SIGKILL)` and exits unless the result is `SIGSYS` or `EPERM`.
+
+`fcntl(F_SETOWN)`, `fcntl(F_SETOWN_EX)`, `fcntl(F_SETSIG)`, and `fcntl(F_SETFL)` with `O_ASYNC` return `EPERM`. Those are the fd-side arming calls for the SIGIO bypass of `LANDLOCK_SCOPE_SIGNAL` (the 2026 fowner fix records the domain for every non-single-process target). Landlock's domain check and this filter are both required. The lane parent blocks `SIGUSR1` and fails the lane if that probe signal is delivered to it. `F_SETFL` without `O_ASYNC` stays allowed, so the append verifier can still clear `O_APPEND`.
+
+`AbstractUnixSocket` stops connecting to an abstract socket created outside the domain.
+
+Rule paths use `openat2` with `RESOLVE_NO_SYMLINKS`, so a symlink in any component is refused before `landlock_create_ruleset`. The alert log is opened `O_APPEND|O_CLOEXEC|O_NOFOLLOW|O_DSYNC` before confinement. Every append checks that `O_APPEND` is still set and that the size grew by exactly the write. Landlock does not mediate `fcntl`; that check is the compensating control.
+
+Compensating controls, always on once the required ABI is present:
+
+- One thread until `restrict_self`. Covering threads that already exist needs `all_threads` (ABI v8), which this ruleset does not require, because requiring it would refuse Linux 6.12. An extra thread is exit 5, not a quieter sandbox.
+- seccomp returns `EPERM` for `socket(AF_INET|AF_INET6, SOCK_DGRAM)` (flags masked off) and for every `connect`. Classic BPF cannot read `sun_path`, so the empty allowlist is deny-all `connect`.
+- seccomp returns `SIGSYS` for `kill`, `tkill`, `tgkill`, `rt_sigqueueinfo`, and `rt_tgsigqueueinfo`. The handler records the attempt and does not perform it.
+- seccomp returns `EPERM` for `fcntl` `F_SETOWN`, `F_SETOWN_EX`, `F_SETSIG`, and `F_SETFL` when `O_ASYNC` is set.
+- When the probe reports ABI v9 or v10, `ResolveUnix` or UDP is added to the same `HardRequirement` ruleset. The seccomp filter is not removed.
 
 Residual risks that remain:
 
-- File descriptors opened before `confine` keep the access they already have. The lock file and the alert descriptor are opened deliberately; anything else opened earlier is outside the ruleset's reach.
-- Threads that already exist are not restricted. Covering them requires `all_threads` (ABI v8, Linux 7.0), which this ruleset does not require, because requiring it would refuse Linux 6.12.
-- The alert descriptor is `O_APPEND`, but the process could clear that flag with `fcntl` and then overwrite earlier lines. Landlock does not mediate `fcntl`. An operator who needs a stronger guarantee should point the sink at another process or an append-only file (`chattr +a`).
-- UDP bind and send are Landlock rights only at ABI v10 (Linux 7.2). They are not handled, so they are not denied.
-- Connecting to a pathname Unix socket is a filesystem right only at ABI v9 (Linux 7.1). It is not handled.
-- `O_NOFOLLOW` applies to the final component. A symlink in a parent directory is still followed.
-- Landlock is Linux-only. On any other target `check` and `watch` refuse to run rather than run unconfined.
+- File descriptors opened before `confine` keep the access they already have. The lock file and the alert descriptor are opened deliberately.
+- The signal canary is skipped when the parent was already unsignalable (init, another uid). The self-test parent is the same uid, so that skip is a lane failure there, not a pass.
+- `landlock-selftest --lane enforce` on a kernel without ABI v6 exits 3 or 4. That is the kernel, not a Landlock version bug, and it is not evidence the sandbox exists.

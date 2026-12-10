@@ -5,8 +5,13 @@
 #![forbid(unsafe_code)]
 
 pub mod crypto;
+mod abi_registry;
 mod harden;
 mod scan;
+#[cfg(target_os = "linux")]
+mod seccomp_comp;
+#[cfg(target_os = "linux")]
+mod selftest;
 pub mod lifecycle;
 pub mod trap;
 pub mod watchdog;
@@ -29,6 +34,12 @@ pub use crypto::build_sign_message;
 pub use crypto::encrypt_private;
 pub use crypto::decrypt_private;
 pub use crypto::load_public;
+pub use harden::ConfinementRefusal;
+pub use harden::confinement_exit_code;
+pub use abi_registry::EX_LANE_KERNEL_MISMATCH;
+pub use abi_registry::EX_SANDBOX_MISCONFIGURED;
+pub use abi_registry::EX_SANDBOX_TOO_OLD;
+pub use abi_registry::EX_SANDBOX_UNAVAILABLE;
 pub use lifecycle::LockGuard;
 pub use lifecycle::acquire_singleton;
 pub use lifecycle::install_signal_handler;
@@ -39,3 +50,21 @@ pub use trap::install;
 pub use trap::is_trap;
 pub use watchdog::FileEntry;
 pub use watchdog::Watchdog;
+
+/// Runs one Landlock matrix lane.
+///
+/// `deny` returns [`EX_SANDBOX_UNAVAILABLE`] when the kernel (or the ENOSYS
+/// shim) has no Landlock. `enforce` and `degrade` return 0 only when
+/// `restrict_self` and the canaries were proven. This never returns 0 just
+/// because the build was quiet.
+#[cfg(target_os = "linux")]
+pub fn landlock_selftest(lane: &str) -> i32 {
+    selftest::landlock_selftest(lane)
+}
+
+/// Non-Linux targets have no Landlock. The lane refuses instead of passing.
+#[cfg(not(target_os = "linux"))]
+pub fn landlock_selftest(_lane: &str) -> i32 {
+    eprintln!("{}", abi_registry::ENOSYS_DIAGNOSTIC);
+    EX_SANDBOX_UNAVAILABLE
+}
