@@ -121,6 +121,11 @@ impl ConfinementReport {
         writeln!(out, "canary_signal: {}", self.canary_signal)?;
         writeln!(out, "canary_pidfd: {}", self.canary_pidfd)?;
         writeln!(out, "canary_sigkill: {}", self.canary_sigkill)?;
+        writeln!(
+            out,
+            "canary_sigkill_authority: {}",
+            sigkill_authority(self.canary_sigkill)
+        )?;
         writeln!(out, "canary_notif_state: {}", self.canary_notif_state)?;
         writeln!(out, "canary_fcntl_setown: {}", self.canary_fcntl_setown)?;
         writeln!(out, "canary_fcntl_async: {}", self.canary_fcntl_async)?;
@@ -132,6 +137,17 @@ impl ConfinementReport {
         writeln!(out, "sigio_probe: {}", self.sigio_probe)?;
         writeln!(out, "controls: {}", self.controls.join(","))?;
         Ok(())
+    }
+}
+
+/// Which filter produced the sigkill `EPERM`. Derived from the canary
+/// result so an `EPERM` line cannot be printed without naming `seccomp_errno`,
+/// and `user_notif` is printed only when the broker's veto was the denial.
+fn sigkill_authority(canary: &str) -> &'static str {
+    match canary {
+        "USER_NOTIF" => "user_notif",
+        "EPERM" => "seccomp_errno",
+        _ => "not-checked",
     }
 }
 

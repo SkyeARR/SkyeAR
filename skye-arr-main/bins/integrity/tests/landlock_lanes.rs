@@ -111,8 +111,12 @@ fn notif_evidence_matches(stdout: &str) -> bool {
     }
     if closed {
         stdout.contains("canary_sigkill: USER_NOTIF")
+            && stdout.contains("canary_sigkill_authority: user_notif")
     } else {
-        stdout.contains("canary_sigkill: EPERM") && !stdout.contains("canary_sigkill: USER_NOTIF")
+        stdout.contains("canary_sigkill: EPERM")
+            && !stdout.contains("canary_sigkill: USER_NOTIF")
+            && stdout.contains("canary_sigkill_authority: seccomp_errno")
+            && !stdout.contains("canary_sigkill_authority: user_notif")
     }
 }
 

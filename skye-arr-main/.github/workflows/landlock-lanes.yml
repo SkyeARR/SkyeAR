@@ -76,11 +76,17 @@ jobs:
           grep -q "canary_pidfd: EPERM" /tmp/enf.out
           if grep -q "canary_notif_state: closed" /tmp/enf.out; then
             grep -q "canary_sigkill: USER_NOTIF" /tmp/enf.out
+            grep -q "canary_sigkill_authority: user_notif" /tmp/enf.out
           else
             grep -E -q "canary_notif_state: (replied|poll|unproven)" /tmp/enf.out
             grep -q "canary_sigkill: EPERM" /tmp/enf.out
+            grep -q "canary_sigkill_authority: seccomp_errno" /tmp/enf.out
             if grep -q "canary_sigkill: USER_NOTIF" /tmp/enf.out; then
               echo "errno path claimed a user-notif veto" >&2
+              exit 1
+            fi
+            if grep -q "canary_sigkill_authority: user_notif" /tmp/enf.out; then
+              echo "errno path claimed a user-notif authority" >&2
               exit 1
             fi
           fi
@@ -121,11 +127,17 @@ jobs:
           grep -q "restrict_self: 0" /tmp/deg.out
           if grep -q "canary_notif_state: closed" /tmp/deg.out; then
             grep -q "canary_sigkill: USER_NOTIF" /tmp/deg.out
+            grep -q "canary_sigkill_authority: user_notif" /tmp/deg.out
           else
             grep -E -q "canary_notif_state: (replied|poll|unproven)" /tmp/deg.out
             grep -q "canary_sigkill: EPERM" /tmp/deg.out
+            grep -q "canary_sigkill_authority: seccomp_errno" /tmp/deg.out
             if grep -q "canary_sigkill: USER_NOTIF" /tmp/deg.out; then
               echo "errno path claimed a user-notif veto" >&2
+              exit 1
+            fi
+            if grep -q "canary_sigkill_authority: user_notif" /tmp/deg.out; then
+              echo "errno path claimed a user-notif authority" >&2
               exit 1
             fi
           fi
