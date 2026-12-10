@@ -366,8 +366,8 @@ impl PositionExitManager {
             }
         }
         let gain = signed_ratio_ppm(market.price_atomic, position.entry_price_atomic);
-        let peak_drop = signed_ratio_ppm(position.highest_price_atomic
-            .saturating_sub(market.price_atomic), position.highest_price_atomic).max(0);
+        let peak_drop = if market.price_atomic >= position.highest_price_atomic { 0 }
+            else { ratio_ppm(position.highest_price_atomic - market.price_atomic, position.highest_price_atomic) };
         if gain > self.policy.trailing_activation_ppm
             && peak_drop >= self.policy.trailing_drawdown_ppm {
             return Ok((Some(ExitReason::TrailingStop), Some(position.quantity_atomic)));
@@ -589,3 +589,44 @@ fn poison<T>(_error: std::sync::PoisonError<T>) -> ExitError {
 }
 fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
 fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct Noop;
+    impl MarketMonitor for Noop {
+        fn snapshot(&self, _: &str) -> Result<MarketSnapshot, ExitError> { unreachable!() }
+    }
+    impl CreatorRiskMonitor for Noop {
+        fn subscribe(&self, _: &str, _: &str) -> Result<(), ExitError> { Ok(()) }
+        fn unsubscribe(&self, _: &str, _: &str) -> Result<(), ExitError> { Ok(()) }
+        fn snapshot(&self, _: &Position) -> Result<RiskSnapshot, ExitError> { unreachable!() }
+    }
+    impl BalanceVerifier for Noop {
+        fn position_balance(&self, _: &str) -> Result<u128, ExitError> { Ok(1) }
+    }
+    impl ExitExecutor for Noop {
+        fn execute(&self, _: &ExitIntent) -> Result<ExitReceipt, ExitError> { unreachable!() }
+    }
+    impl ExitSink for Noop {
+        fn exited(&self, _: &Position, _: &ExitIntent, _: &ExitReceipt, _: i128) -> Result<(), ExitError> { Ok(()) }
+    }
+    impl Journal for Noop {
+        fn append(&self, _: &JournalEvent, _: Duration) -> Result<(), ExitError> { Ok(()) }
+    }
+    #[test]
+    fn a_drop_from_the_peak_can_trip_the_trailing_stop() {
+        let manager = PositionExitManager::new(Arc::new(Noop), Arc::new(Noop), Arc::new(Noop),
+            Arc::new(Noop), Arc::new(Noop), Arc::new(Noop), ExitPolicy::default()).unwrap();
+        let position = Position { position_id: "p".into(), asset_id: "a".into(), symbol: "s".into(),
+            creator_id: None, entry_price_atomic: 1_000, quantity_atomic: 10, cost_atomic: 10_000,
+            entered_wall_ms: unix_ms(), promoted: false, highest_price_atomic: 2_000,
+            take_profit_levels: Vec::new(), creator_last_balance_atomic: None, last_sequence: 1 };
+        let market = MarketSnapshot { price_atomic: 1_600, migration_progress_ppm: 0,
+            crowding_score_ppm: 0, sequence: 2, observed_wall_ms: unix_ms() };
+        let risk = RiskSnapshot { liquidity_removed: false, creator_balance_atomic: None,
+            creator_sale_ppm: None, transaction_id: None };
+        let (reason, _) = manager.choose_exit(&position, &market, &risk).unwrap();
+        assert_eq!(reason, Some(ExitReason::TrailingStop));
+    }
+}

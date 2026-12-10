@@ -367,14 +367,22 @@ where G: Gate, C: Consciousness, R: RegimeEngine, M: CapitalManager,
             if state.idempotency.contains(&hop_key) {
                 return Err(YieldArbError::new(ErrorKind::Conflict, "hop already executed", false));
             }
+            if state.active_hops.contains_key(&context.path_id) {
+                return Err(YieldArbError::new(ErrorKind::Conflict, "hop already active", false));
+            }
             if state.active_hops.len() >= self.config.max_active_hops {
                 return Err(YieldArbError::new(ErrorKind::Capacity, "active-hop capacity reached", false));
             }
             state.active_hops.insert(context.path_id.clone(), hop.clone());
         }
-        self.journal_first(JournalEvent::HopIntent { path_id: context.path_id.clone(),
+        if let Err(error) = self.journal_first(JournalEvent::HopIntent { path_id: context.path_id.clone(),
             step: hop.step, action: hop.action.as_str().into(), chain: hop.chain.clone(),
-            wall_ms: unix_ms() })?;
+            wall_ms: unix_ms() }) {
+            let _ = self.state.lock().map(|mut state| {
+                state.active_hops.remove(&context.path_id);
+            });
+            return Err(error);
+        }
         let started = Instant::now();
         let adapter = self.adapters.adapter(&hop.chain).ok_or_else(||
             YieldArbError::new(ErrorKind::MissingAdapter, "no chain adapter for hop", false))?;

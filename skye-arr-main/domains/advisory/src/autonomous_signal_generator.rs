@@ -321,6 +321,7 @@ struct State {
     unprofitable: ExpiringSet,
     execution_locks: ExpiringSet,
     daily_sold_atomic: u128,
+    reserved_atomic: u128,
     day_key: String,
     stats: SignalStats,
     emergency: VecDeque<JournalEvent>,
@@ -368,6 +369,7 @@ impl AutonomousSignalGenerator {
             unprofitable: ExpiringSet::new(capacity),
             execution_locks: ExpiringSet::new(capacity),
             daily_sold_atomic: 0,
+            reserved_atomic: 0,
             day_key: utc_day_key(),
             stats: SignalStats::default(), emergency: VecDeque::new(),
             healthy: true, shutting_down: false, executing: false,
@@ -448,7 +450,7 @@ impl AutonomousSignalGenerator {
             self.policy.maximum_daily_sold_ppm)?;
         {
             let state = self.state.lock().map_err(poison)?;
-            if state.daily_sold_atomic >= daily_limit {
+            if state.daily_sold_atomic.saturating_add(state.reserved_atomic) >= daily_limit {
                 drop(state);
                 return self.reject(candidate, "daily_sold_limit");
             }
@@ -458,8 +460,10 @@ impl AutonomousSignalGenerator {
         let policy_limit = apply_ppm(available,
             self.policy.maximum_position_ppm)?
             .min(gate.maximum_position_atomic.unwrap_or(u128::MAX))
-            .min(daily_limit.saturating_sub(
-                self.state.lock().map_err(poison)?.daily_sold_atomic));
+            .min(daily_limit.saturating_sub({
+                let state = self.state.lock().map_err(poison)?;
+                state.daily_sold_atomic.saturating_add(state.reserved_atomic)
+            }));
         let amount = self.sizer.size(candidate, &enrichment, &filter,
             &gate, &capital, policy_limit)?.min(policy_limit);
         if amount == 0 { return self.reject(candidate, "position_size_zero"); }
@@ -476,10 +480,10 @@ impl AutonomousSignalGenerator {
             mono_ms: millis(self.started.elapsed()) })?;
         self.journal_or_buffer(JournalEvent::IntentRecorded { intent: intent.clone(),
             wall_ms: unix_ms(), mono_ms: millis(self.started.elapsed()) })?;
-        self.execute_serialized(intent)
+        self.execute_serialized(intent, daily_limit)
     }
 
-    fn execute_serialized(&self, intent: ExecutionIntent)
+    fn execute_serialized(&self, intent: ExecutionIntent, daily_limit: u128)
         -> Result<ProcessOutcome, SignalError> {
         {
             let mut state = self.state.lock().map_err(poison)?;
@@ -490,6 +494,14 @@ impl AutonomousSignalGenerator {
                 return Err(SignalError::new(ErrorKind::ShuttingDown,
                     "signal generator is shutting down", false));
             }
+            let used = state.daily_sold_atomic.saturating_add(state.reserved_atomic);
+            if intent.amount_atomic == 0 || intent.amount_atomic > daily_limit.saturating_sub(used) {
+                return Err(SignalError::new(ErrorKind::Capacity,
+                    "daily sold limit", false));
+            }
+            state.reserved_atomic = state.reserved_atomic.checked_add(intent.amount_atomic)
+                .ok_or_else(|| SignalError::new(ErrorKind::Arithmetic,
+                    "reserved amount overflow", false))?;
             state.executing = true;
             state.attempted.insert(intent.asset_id.clone(), self.policy.attempt_cooldown);
         }
@@ -497,6 +509,7 @@ impl AutonomousSignalGenerator {
         let receipt = self.executor.execute(&intent);
         let mut state = self.state.lock().map_err(poison)?;
         state.executing = false;
+        state.reserved_atomic = state.reserved_atomic.saturating_sub(intent.amount_atomic);
         state.execution_locks.remove(&intent.asset_id);
         self.execution_cv.notify_all();
         match receipt {
