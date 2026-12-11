@@ -128,6 +128,62 @@ fn parse_https_base(base_url: &str) -> Result<(String, u16, String), SensoryErro
     Ok((host, port, prefix))
 }
 
+/// Binance spot symbols are ASCII uppercase letters and digits, 2–24 chars.
+/// Anything else is rejected before it can reach a request line.
+fn checked_symbol(symbol: &str) -> Result<&str, SensoryError> {
+    let ok = (2..=24).contains(&symbol.len())
+        && symbol
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+    if ok {
+        Ok(symbol)
+    } else {
+        Err(SensoryError::Config("invalid symbol".into()))
+    }
+}
+
+/// Percent-encode every byte that is not an unreserved URL character.
+/// Accepted symbols are unchanged. A later widening of [`checked_symbol`]
+/// still cannot turn `&`, space, or CR/LF into request structure.
+fn encode_query_value(value: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(value.len());
+    for &b in value.as_bytes() {
+        let unreserved =
+            b.is_ascii_uppercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.' | b'_' | b'~');
+        if unreserved {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+    }
+    out
+}
+
+fn depth_path(symbol: &str, limit: u32) -> Result<String, SensoryError> {
+    let symbol = checked_symbol(symbol)?;
+    let symbol_enc = encode_query_value(symbol);
+    let path = format!("/api/v3/depth?symbol={symbol_enc}&limit={limit}");
+    reject_request_text("path", &path)?;
+    Ok(path)
+}
+
+/// Refuse CR, LF, NUL, or space in a value that is written onto the request
+/// that carries `X-MBX-APIKEY`. This crate does not depend on `http::Uri`.
+fn reject_request_text(what: &str, value: &str) -> Result<(), SensoryError> {
+    if value
+        .bytes()
+        .any(|b| matches!(b, b'\r' | b'\n' | 0 | b' '))
+    {
+        return Err(SensoryError::Config(format!(
+            "{what} breaks the request line"
+        )));
+    }
+    Ok(())
+}
+
 /// Real exchange client: rustls, TLS 1.3 only, system roots from
 /// `webpki-roots`. Fetches the venue's top-of-book depth, tracks depth
 /// sequence numbers (a regressing sequence is rejected), and honors the
@@ -181,6 +237,10 @@ impl RustlsExchangeClient {
 
         let server_name = rustls::pki_types::ServerName::try_from(host.clone())
             .map_err(|_| SensoryError::Config(format!("invalid dns name: {host}")))?;
+        reject_request_text("path", path)?;
+        reject_request_text("prefix", &prefix)?;
+        reject_request_text("host", &host)?;
+        reject_request_text("api key", self.config.api_key.as_str())?;
         let mut conn = rustls::ClientConnection::new(self.tls.clone(), server_name)
             .map_err(|e| SensoryError::Unavailable(format!("tls init: {e}")))?;
         let mut stream = rustls::Stream::new(&mut conn, &mut tcp);
@@ -286,6 +346,7 @@ fn dechunk(body: &[u8]) -> Result<Vec<u8>, SensoryError> {
 
 impl SensorySource for RustlsExchangeClient {
     fn fetch_order_book(&self, symbol: &str, timeout: Duration) -> Result<OrderBookSnapshot, SensoryError> {
+        let symbol = checked_symbol(symbol)?;
         self.reserve(symbol)?;
         let result = self.fetch_reserved(symbol, timeout);
         self.release(symbol);
@@ -318,7 +379,7 @@ impl RustlsExchangeClient {
     }
 
     fn fetch_reserved(&self, symbol: &str, timeout: Duration) -> Result<OrderBookSnapshot, SensoryError> {
-        let path = format!("/api/v3/depth?symbol={symbol}&limit={}", self.depth_limit);
+        let path = depth_path(symbol, self.depth_limit)?;
         let (status, headers, body) = self.http_get(&path, timeout)?;
         self.note_headers(&headers);
         if status == 429 || status == 418 {
@@ -571,5 +632,31 @@ mod tests {
             client.release("BTCUSDT");
         });
         assert_eq!(entered.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn symbol_injection_is_rejected() {
+        for bad in [
+            "BTC&USDT",
+            "BTC USDT",
+            "BTC\r\nX-Evil: 1",
+            "BTC\nUSDT",
+            "BTC\x00USDT",
+            "btcusdt",
+            "../BTC",
+        ] {
+            assert!(checked_symbol(bad).is_err(), "{bad:?} was accepted");
+            assert!(depth_path(bad, 5).is_err(), "{bad:?} became a path");
+        }
+        assert_eq!(checked_symbol("BTCUSDT").unwrap(), "BTCUSDT");
+        assert_eq!(
+            depth_path("BTCUSDT", 5).unwrap(),
+            "/api/v3/depth?symbol=BTCUSDT&limit=5"
+        );
+        let encoded = encode_query_value("A& B\r\n");
+        assert_eq!(encoded, "A%26%20B%0D%0A");
+        assert!(encoded
+            .bytes()
+            .all(|b| !matches!(b, b'&' | b' ' | b'\r' | b'\n')));
     }
 }
