@@ -14,8 +14,8 @@ const MAX_BYTES: u64 = 1024 * 1024;
 
 const SCAN_EXT: &[&str] = &[
     "rs", "py", "pyi", "js", "jsx", "mjs", "cjs", "ts", "tsx", "go", "rb", "php", "pl", "sh",
-    "bash", "zsh", "toml", "json", "yml", "yaml", "lock", "md", "txt", "env", "ini", "cfg", "conf",
-    "html", "css", "xml", "sql", "mod", "sum",
+    "bash", "zsh", "toml", "json", "yml", "yaml", "lock", "md", "txt", "env", "ini", "cfg",
+    "conf", "html", "css", "xml", "sql", "mod", "sum",
 ];
 
 /// Scanned by name, not only by extension. `lib.rs` stays in the scan even
@@ -53,7 +53,10 @@ fn patterns() -> &'static [Pattern] {
     static PATTERNS: OnceLock<Vec<Pattern>> = OnceLock::new();
     PATTERNS.get_or_init(|| {
         [
-            (r"(?i)\beval\s*\(", "text contains eval("),
+            (
+                r"(?i)\beval\s*\(",
+                "text contains eval(",
+            ),
             (
                 r"(?i)(?:curl|wget)\b[^\n]{0,200}\|\s*(?:ba)?sh\b",
                 "text pipes a download into a shell",
@@ -187,11 +190,7 @@ mod tests {
             std::os::unix::fs::symlink(&real, &link).unwrap();
             assert!(scan_content(&link).is_empty());
         }
-        assert!(
-            scan_content(&real)
-                .iter()
-                .any(|(sev, _)| *sev == Severity::High)
-        );
+        assert!(scan_content(&real).iter().any(|(sev, _)| *sev == Severity::High));
         let _ = fs::remove_dir_all(&dir);
     }
 }

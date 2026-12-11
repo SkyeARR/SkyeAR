@@ -30,18 +30,18 @@
 //! critical. Permission bits other than the execute bit are stored and
 //! not compared.
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context, Result};
 use chrono::Utc;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha3::{Digest, Sha3_256, Sha3_512};
+use subtle::ConstantTimeEq;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
-use subtle::ConstantTimeEq;
 use walkdir::{DirEntry, WalkDir};
 
 use crate::crypto::{self, ALGO_ID, BASELINE_VERSION};
@@ -131,6 +131,7 @@ pub fn watch_confined(
     crate::lifecycle::install_signal_handler(signal_alert)?;
     wd.watch(interval, fast)
 }
+
 
 const SKIP_DIR_NAMES: &[&str] = &[
     ".git",
@@ -239,13 +240,9 @@ impl Watchdog {
     }
 
     /// The canonical watched root.
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
+    pub fn root(&self) -> &Path { &self.root }
     /// `<root>/.quarantine`. This is not followed if it is a symlink.
-    pub fn quar_dir(&self) -> &Path {
-        &self.quar_dir
-    }
+    pub fn quar_dir(&self) -> &Path { &self.quar_dir }
 
     /// Install the pre-opened alert descriptor. Must happen before
     /// `harden::confine`, which keeps no path rights to the alert log.
@@ -259,11 +256,7 @@ impl Watchdog {
         if derived.key_id != signing_pub.key_id {
             bail!("signing private key does not match the public key");
         }
-        if !self
-            .trusted_pubs
-            .iter()
-            .any(|k| k.key_id == signing_pub.key_id)
-        {
+        if !self.trusted_pubs.iter().any(|k| k.key_id == signing_pub.key_id) {
             bail!("signing public key is not in this process's trusted set");
         }
 
@@ -284,7 +277,9 @@ impl Watchdog {
                 Ok((rel, obs)) => {
                     if let Some(target) = &obs.entry.symlink_target {
                         if symlink_escapes(target) {
-                            bail!("{rel} symlink target is absolute or contains ..");
+                            bail!(
+                                "{rel} symlink target is absolute or contains .."
+                            );
                         }
                     }
                     map.insert(rel, obs.entry);
@@ -366,8 +361,12 @@ impl Watchdog {
         if computed != bf.files_sha3_512 {
             bail!("baseline file map does not match files_sha3_512");
         }
-        let msg =
-            crypto::build_sign_message(&bf.created, &bf.algorithm, &bf.key_id, &bf.files_sha3_512);
+        let msg = crypto::build_sign_message(
+            &bf.created,
+            &bf.algorithm,
+            &bf.key_id,
+            &bf.files_sha3_512,
+        );
         crypto::verify_hybrid(pk, &msg, &bf.signature)
             .context("baseline signature did not verify")?;
         Ok(bf.files.clone())
@@ -754,8 +753,8 @@ fn fingerprint(
     rel: &str,
     name: &Path,
 ) -> Result<Observed> {
-    let meta =
-        fs::symlink_metadata(path).with_context(|| format!("metadata {}", path.display()))?;
+    let meta = fs::symlink_metadata(path)
+        .with_context(|| format!("metadata {}", path.display()))?;
     if meta.file_type().is_symlink() {
         let target = symlink_target_bytes(path)?;
         return Ok(Observed {
@@ -841,7 +840,8 @@ fn fingerprint(
 }
 
 fn hash_regular_file(path: &Path) -> Result<(String, u64)> {
-    let mut file = open_nofollow(path).with_context(|| format!("open {}", path.display()))?;
+    let mut file = open_nofollow(path)
+        .with_context(|| format!("open {}", path.display()))?;
     let mut hasher = Sha3_256::new();
     let mut buf = [0u8; 64 * 1024];
     let mut total = 0u64;
@@ -1034,7 +1034,10 @@ fn safe_rel(rel: &str) -> bool {
 
 fn symlink_escapes(target: &[u8]) -> bool {
     let path = path_from_target_bytes(target);
-    path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir))
+    path.is_absolute()
+        || path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
 }
 
 fn symlink_target_bytes(path: &Path) -> Result<Vec<u8>> {
@@ -1242,19 +1245,15 @@ mod baseline_tests {
         fs::write(root.join("src/lib.rs"), b"fn lib() { eval(1); }\n").unwrap();
         fs::write(root.join("src/watchdog.rs"), b"fn wd() { eval(2); }\n").unwrap();
         fs::create_dir_all(root.join("target/debug")).unwrap();
-        fs::write(
-            root.join("target/debug/lib.rs"),
-            b"fn built() { eval(3); }\n",
-        )
-        .unwrap();
+        fs::write(root.join("target/debug/lib.rs"), b"fn built() { eval(3); }\n").unwrap();
         assert!(!is_excluded_rel("src/lib.rs"));
         assert!(!is_excluded_rel("src/watchdog.rs"));
         let alerts = wd.collect_alerts(false).unwrap();
         for rel in ["src/lib.rs", "src/watchdog.rs"] {
             assert!(
-                alerts
-                    .iter()
-                    .any(|a| a.rel == rel && a.sev == Severity::High && a.why.contains("eval(")),
+                alerts.iter().any(|a| {
+                    a.rel == rel && a.sev == Severity::High && a.why.contains("eval(")
+                }),
                 "missing content scan for {rel}: {alerts:?}"
             );
         }
