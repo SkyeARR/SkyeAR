@@ -662,6 +662,7 @@ impl Watchdog {
             }
         }
         if obs.hashed_file && (prev.is_none() || obs.entry.sha3_256 != prev.unwrap().sha3_256) {
+            // `*.rs` is a scan extension. `lib.rs` is also scanned by name.
             if prev.is_none() && !obs.entry.exec && !scan::has_scan_ext(name) {
                 return;
             }
@@ -1231,5 +1232,35 @@ mod baseline_tests {
         let files = wd.load_and_verify_baseline().unwrap();
         assert!(files.contains_key("policy.txt"));
         assert!(files.contains_key("nested/data.txt"));
+    }
+
+    #[test]
+    fn rust_sources_are_content_scanned_and_the_build_dir_is_not() {
+        let root = temp_dir("rustsrc");
+        fs::write(root.join("keep.txt"), b"ok").unwrap();
+        let (sk, pk) = keys();
+        let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
+        wd.snapshot(&sk, &pk).unwrap();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/lib.rs"), b"fn lib() { eval(1); }\n").unwrap();
+        fs::write(root.join("src/watchdog.rs"), b"fn wd() { eval(2); }\n").unwrap();
+        fs::create_dir_all(root.join("target/debug")).unwrap();
+        fs::write(root.join("target/debug/lib.rs"), b"fn built() { eval(3); }\n").unwrap();
+        assert!(!is_excluded_rel("src/lib.rs"));
+        assert!(!is_excluded_rel("src/watchdog.rs"));
+        let alerts = wd.collect_alerts(false).unwrap();
+        for rel in ["src/lib.rs", "src/watchdog.rs"] {
+            assert!(
+                alerts.iter().any(|a| {
+                    a.rel == rel && a.sev == Severity::High && a.why.contains("eval(")
+                }),
+                "missing content scan for {rel}: {alerts:?}"
+            );
+        }
+        assert!(
+            !alerts.iter().any(|a| a.rel.starts_with("target/")),
+            "build directory was scanned: {alerts:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -18,6 +18,11 @@ const SCAN_EXT: &[&str] = &[
     "conf", "html", "css", "xml", "sql", "mod", "sum",
 ];
 
+/// Scanned by name, not only by extension. `lib.rs` stays in the scan even
+/// if a later edit drops `rs` from [`SCAN_EXT`]. Every other `*.rs` file is
+/// still required through that extension.
+const SCAN_BASENAMES: &[&str] = &["lib.rs"];
+
 const MANIFESTS: &[&str] = &[
     "Cargo.toml",
     "Cargo.lock",
@@ -76,6 +81,9 @@ fn patterns() -> &'static [Pattern] {
 
 pub(crate) fn has_scan_ext(name: &str) -> bool {
     let base = base_name(name);
+    if SCAN_BASENAMES.iter().any(|n| base.eq_ignore_ascii_case(n)) {
+        return true;
+    }
     let ext = match base.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() => ext,
         _ => return false,
@@ -139,6 +147,10 @@ mod tests {
     #[test]
     fn extension_and_manifest_names() {
         assert!(has_scan_ext("lib.rs"));
+        assert!(has_scan_ext("src/lib.rs"));
+        assert!(has_scan_ext("Lib.RS"));
+        assert!(has_scan_ext("adapters/integrity/src/watchdog.rs"));
+        assert!(SCAN_EXT.contains(&"rs"));
         assert!(has_scan_ext("pkg.PY"));
         assert!(!has_scan_ext("lib.so"));
         assert!(!has_scan_ext("Dockerfile"));
