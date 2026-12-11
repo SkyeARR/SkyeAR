@@ -14,9 +14,14 @@ const MAX_BYTES: u64 = 1024 * 1024;
 
 const SCAN_EXT: &[&str] = &[
     "rs", "py", "pyi", "js", "jsx", "mjs", "cjs", "ts", "tsx", "go", "rb", "php", "pl", "sh",
-    "bash", "zsh", "toml", "json", "yml", "yaml", "lock", "md", "txt", "env", "ini", "cfg",
-    "conf", "html", "css", "xml", "sql", "mod", "sum",
+    "bash", "zsh", "toml", "json", "yml", "yaml", "lock", "md", "txt", "env", "ini", "cfg", "conf",
+    "html", "css", "xml", "sql", "mod", "sum",
 ];
+
+/// Scanned by name, not only by extension. `lib.rs` stays in the scan even
+/// if a later edit drops `rs` from [`SCAN_EXT`]. Every other `*.rs` file is
+/// still required through that extension.
+const SCAN_BASENAMES: &[&str] = &["lib.rs"];
 
 const MANIFESTS: &[&str] = &[
     "Cargo.toml",
@@ -48,10 +53,7 @@ fn patterns() -> &'static [Pattern] {
     static PATTERNS: OnceLock<Vec<Pattern>> = OnceLock::new();
     PATTERNS.get_or_init(|| {
         [
-            (
-                r"(?i)\beval\s*\(",
-                "text contains eval(",
-            ),
+            (r"(?i)\beval\s*\(", "text contains eval("),
             (
                 r"(?i)(?:curl|wget)\b[^\n]{0,200}\|\s*(?:ba)?sh\b",
                 "text pipes a download into a shell",
@@ -76,6 +78,9 @@ fn patterns() -> &'static [Pattern] {
 
 pub(crate) fn has_scan_ext(name: &str) -> bool {
     let base = base_name(name);
+    if SCAN_BASENAMES.iter().any(|n| base.eq_ignore_ascii_case(n)) {
+        return true;
+    }
     let ext = match base.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() => ext,
         _ => return false,
@@ -139,6 +144,10 @@ mod tests {
     #[test]
     fn extension_and_manifest_names() {
         assert!(has_scan_ext("lib.rs"));
+        assert!(has_scan_ext("src/lib.rs"));
+        assert!(has_scan_ext("Lib.RS"));
+        assert!(has_scan_ext("adapters/integrity/src/watchdog.rs"));
+        assert!(SCAN_EXT.contains(&"rs"));
         assert!(has_scan_ext("pkg.PY"));
         assert!(!has_scan_ext("lib.so"));
         assert!(!has_scan_ext("Dockerfile"));
@@ -178,7 +187,11 @@ mod tests {
             std::os::unix::fs::symlink(&real, &link).unwrap();
             assert!(scan_content(&link).is_empty());
         }
-        assert!(scan_content(&real).iter().any(|(sev, _)| *sev == Severity::High));
+        assert!(
+            scan_content(&real)
+                .iter()
+                .any(|(sev, _)| *sev == Severity::High)
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
