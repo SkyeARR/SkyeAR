@@ -84,6 +84,7 @@ A binary that builds is not the same as a binary that works. The two that don't 
 ### The desk refuses to start without transports
 
 `bins/skye/src/main.rs`:
+
 ```rust
 fn main() {
     let code = match compose() {
@@ -102,6 +103,8 @@ match wire(None, None, Vec::new()) {
 }
 ```
 A successful cargo build -p skye produces a binary that compiles, starts, and exits 2. That is the intended behavior of the composition root today, not a bug.
+
+---
 
 ## The mission CLI parses arguments, then refuses to run
 
@@ -126,15 +129,7 @@ The binary accepts <mission_id> <objective> [environment] [executor_provider_id]
 
 ## Why SkyeAR?
 >
-Trading systems usually hide their halt conditions. SkyeAR keeps them where you can read them, and the enforcement is in code rather than in a promise.
-
-The gates fail closed. A safety gate that cannot evaluate returns human review, not continue. A missing chain transport is a refused start, not a paper mode. An unverifiable seal is a red dashboard, not a warning.
-
-The domains cannot reach the chain. policy/dependency.md sets the matrix and review rejects a domain Cargo.toml that points outward. Landlock is named only inside adapters/integrity.
-
-The ordering is explicit. A sensory decision is journaled and the append acked before anything is dual-signed, and a dual-signed record is offered onward only after both succeed. That sequence lives in the domain crate, not in a caller.
-
-The unsafe surface is empty. unsafe_code = "forbid" on the workspace, #![forbid(unsafe_code)] in each crate, and Clippy denies unwrap, expect, and panic.
+The claim is not that SkyeAR is a safe trading desk today. The claim is that its halt conditions are written down, typed, and testable — a plan only safety can mint, a gate that returns human review on its own failure, a dependency graph that prevents a domain from reaching the chain. Those are things you can write a test against. A hidden halt can only be discovered by being burned by it.
 
 ---
 
@@ -573,13 +568,14 @@ The watcher’s --help output documents its exit codes, and the binary’s crate
 
 There is no paper-trading flag on skye and no config/local.toml. Replay of a recorded sensory stream is the path that does not touch a live venue; see policy/sensory.md.
 
----
-
 ## Watching the tree
 
 codebase-watchdog (bins/integrity) is the one binary that runs end to end. It walks a directory, signs what it finds, and reports a difference. The walk, the two signatures, the text scan, the decoys, the quarantine rename, and the Linux sandbox live in adapters/integrity. The decision to stop a proposal on a bad signature, a moved path, or a touched decoy lives in domains/safety.
 
+---
+
 ```text
+
 SUBCOMMAND   WHAT IT DOES                                               SANDBOXED           EXIT CODES
 ──────────────────────────────────────────────────────────────────────────────────────────────────────
 keygen       Writes a signing key and its public key to a directory.   No                  0 ok, 2 fatal
@@ -592,8 +588,12 @@ check        Walks the tree and compares against the baseline. Takes    Yes — 
              process.                                                                       4 ABI too old,
                                                                                             5 misconfigured
 watch        Repeats check on an interval.                              Yes — Landlock      Same as check
+
                                                                         ABI v6
+
 ```
+
+---
 
 Two flags change what check and watch do. --quarantine moves a differing entry into <dir>/.quarantine and does not put a replacement where the file was. --fast compares size and whole-second mtime instead of hashing, and cannot be combined with --quarantine. Changed text files are scanned for a few dangerous patterns. The file is not run, and a symlink is not followed.
 
@@ -702,7 +702,7 @@ The two-model agent defaults (domains/advisory): 8 turns, a reflection every 3 t
 ---
 
 > ## Contributing
->
+
 There is no CONTRIBUTING.md and no code of conduct in the repository yet. But feel free to contribute. Pull requests are still checked.
 
 Useful places to work: safety-gate failure tests, venue adapters behind the existing ports, deterministic replay, and documentation that names the file a behavior lives in.
@@ -710,15 +710,14 @@ Useful places to work: safety-gate failure tests, venue adapters behind the exis
 ---
 
 > ## Security
->
-This repository does not publish a security contact or a SECURITY.md yet.
 
-Treat the following as sensitive: watchdog private keys (keys/default.key), SKYE_API_KEY, SKYE_API_SECRET, SKYE_SIGN_PASSPHRASE, and any operator-grant credential for the API. The watchdog private key is passphrase-sealed; the environment variables are not.
+Assume the adversary can read this repository. Security must not depend on them not reading it.
+
+Reporting a vulnerability: there is no private channel yet. Until one exists, do not open a public issue; the absence of a contact is a known gap, not an invitation to disclose.
 
 Live trading is not enabled by the binaries in this tree. A fork that injects transports changes that, and is outside what this repository guarantees.
 
 ---
 
 > ## License
->
-> Apache License 2.0. See LICENSE.
+Apache License 2.0. See LICENSE.
