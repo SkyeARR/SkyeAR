@@ -375,37 +375,22 @@ The EthereumConfig default sets a 5-second RPC timeout, a 2-second journal timeo
 
 ---
 
-
-
----
-
-Safety model
+## Safety model
 
 The intended order of operations is fixed. A later step never runs if an earlier step fails.
 
-Step 1 — Collect
+**Step 1 — Collect.** Market and venue data come in through injected ports. No adapter is bundled.
 
-Market and venue data come in through injected ports. No adapter is bundled.
+**Step 2 — Analyze.** Market and advisory analysis run. Advisory modules produce a proposal. They do not execute.
 
-Step 2 — Analyze
+**Step 3 — Risk.** Risk and exposure limits are applied. The code default in `RiskPolicy` is a 20% global drawdown (`200_000` ppm) and 60% exposure per area (`600_000` ppm). Those are struct defaults, not a config file.
 
-Market and advisory analysis run. Advisory modules produce a proposal. They do not execute.
+**Step 4 — Integrity.** Integrity and security checks run. A proposal is not offered to risk while the integrity port reports a bad signature, a path difference, or a touched decoy. Both Ed25519 and ML-DSA-65 must verify.
 
-Step 3 — Risk
+**Step 5 — Safety gate.** The compound safety gate returns one of three actions: *continue*, *throttle*, or *human review*. Evaluation failure maps to *human review*, never to *continue*.
 
-Risk and exposure limits are applied. The code default in RiskPolicy is a 20% global drawdown (200_000 ppm) and 60% exposure per area (600_000 ppm). Those are struct defaults, not a config file.
+**Step 6 — Chain.** A chain adapter runs only a plan that safety has already accepted. The signer is the only place secrets for that path are supposed to live.
 
-Step 4 — Integrity
-
-Integrity and security checks run. A proposal is not offered to risk while the integrity port reports a bad signature, a path difference, or a touched decoy. Both Ed25519 and ML-DSA-65 must verify.
-
-Step 5 — Safety gate
-
-The compound safety gate returns one of three actions: continue, throttle, or human review. Evaluation failure maps to human review, never to continue.
-
-Step 6 — Chain
-
-A chain adapter runs only a plan that safety has already accepted. The signer is the only place secrets for that path are supposed to live.
 
 ## Architecture
 
