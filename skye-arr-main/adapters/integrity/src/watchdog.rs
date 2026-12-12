@@ -1764,6 +1764,11 @@ mod baseline_tests {
         let files = wd.verify_signed_baseline(&parsed).unwrap();
         assert!(files.contains_key("policy.txt"));
         assert!(files.contains_key("nested/data.txt"));
+        let alerts = wd.collect_alerts(false).unwrap();
+        assert!(
+            alerts.is_empty(),
+            "committed chain tip must match the baseline, got {alerts:?}"
+        );
     }
 
     #[test]
