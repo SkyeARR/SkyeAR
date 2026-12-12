@@ -125,7 +125,7 @@ The binary accepts <mission_id> <objective> [environment] [executor_provider_id]
 ---
 
 ## Why SkyeAR?
-
+>
 Trading systems usually hide their halt conditions. SkyeAR keeps them where you can read them, and the enforcement is in code rather than in a promise.
 
 The gates fail closed. A safety gate that cannot evaluate returns human review, not continue. A missing chain transport is a refused start, not a paper mode. An unverifiable seal is a red dashboard, not a warning.
@@ -475,7 +475,7 @@ Data enters through ports, passes through four domain layers in order, and leave
     </tr>
   </tbody>
 </table>
-```
+
 **Authority**, from [policy/authority.md](skye-arr-main/policy/authority.md): *advisory modules propose, risk constrains, safety authorizes.* That file does not order a journal write relative to a chain call; the sensory layer does. The journal append must succeed, then the dual-signed record, before an outcome may be offered onward. See [policy/sensory.md](skye-arr-main/policy/sensory.md).
 
 **Dependency rule**, documented in [policy/dependency.md](skye-arr-main/policy/dependency.md): a domain crate does not depend on an adapter. Landlock is named only by `adapters/integrity`. `bins/mission` is the one binary that calls a domain crate, because it is the process that starts the mission. The repository has a Landlock lane proof workflow at [.github/workflows/landlock-lanes.yml](.github/workflows/landlock-lanes.yml).
@@ -530,7 +530,7 @@ There is no switch in this repository that turns those gates off.
 
 ---
 
-Getting started
+### Getting started
 
 Prerequisites
 
