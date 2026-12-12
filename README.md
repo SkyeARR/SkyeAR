@@ -40,16 +40,47 @@ Two of the three binaries are deliberately incomplete. `skye` exits 2 until chai
 
 ---
 
-COMPONENT              BUILDS  WHAT IT DOES TODAY                                  VERDICT
-────────────────────────────────────────────────────────────────────────────────────────────
-Workspace              ✓       Compiles all 30 crates with `cargo build --release` Ready to read.
-Tests                  ✓       Passes with `cargo test`                            Ready to read.
-`skye` — the desk      ✓       Exits 2: composition root has no injected chain     Not a desk yet.
-                               transports
-`mission` — the agent  ✓       Exits 2: no runner or manifest is wired after       Not a mission yet.
-                               argument parsing
-`codebase-watchdog`    ✓       Runs keygen, trap, baseline, check, watch           Usable today.
-Live order routing     n/a     Not enabled by the composition root                 Off by design.
+Status at a glance
+
+Research prototype. Crates are publish = false. Three of the five rows are intentionally incomplete; the verdict column says which.
+
+<table>
+  <thead>
+    <tr><th>Component</th><th>What it does today</th><th>Verdict</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Workspace</strong></td>
+      <td>Compiles all 30 crates with <code>cargo build --release</code>. Tests pass with <code>cargo test</code>.</td>
+      <td>Ready to read.</td>
+    </tr>
+    <tr>
+      <td><strong><code>skye</code> — the desk</strong></td>
+      <td>Exits <code>2</code>: <code>composition root has no injected chain transports</code>.</td>
+      <td>Not a desk yet.</td>
+    </tr>
+    <tr>
+      <td><strong><code>mission</code> — the agent</strong></td>
+      <td>Exits <code>2</code>: no runner or manifest is wired after argument parsing.</td>
+      <td>Not a mission yet.</td>
+    </tr>
+    <tr>
+      <td><strong><code>codebase-watchdog</code></strong></td>
+      <td>Runs <code>keygen</code>, <code>trap</code>, <code>baseline</code>, <code>check</code>, <code>watch</code>.</td>
+      <td>Usable today.</td>
+    </tr>
+    <tr>
+      <td><strong>Live order routing</strong></td>
+      <td>Not enabled by the composition root.</td>
+      <td>Off by design.</td>
+    </tr>
+  </tbody>
+</table>
+
+A binary that builds is not the same as a binary that works. The two that don't are meant not to, for now. The full per-gate breakdown is in Safety model → What is not implemented as a running desk.
+
+---
+
 ### The desk refuses to start without transports
 
 `bins/skye/src/main.rs`:
