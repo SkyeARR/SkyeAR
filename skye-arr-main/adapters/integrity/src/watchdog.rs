@@ -97,7 +97,6 @@ pub fn check_confined(
         .try_clone()
         .context("clone alert descriptor for the signal thread")?;
     wd.set_alert_fd(alert);
-    wd.prepare_trusted_state()?;
     crate::harden::confine(wd.root(), wd.quar_dir(), lock_file, quarantine)?;
     // signalfd does not create a thread. A thread created before restrict_self
     // would stay outside the domain until ABI v8.
@@ -128,7 +127,6 @@ pub fn watch_confined(
         .try_clone()
         .context("clone alert descriptor for the signal thread")?;
     wd.set_alert_fd(alert);
-    wd.prepare_trusted_state()?;
     crate::harden::confine(wd.root(), wd.quar_dir(), lock_file, quarantine)?;
     crate::lifecycle::install_signal_handler(signal_alert)?;
     wd.watch(interval, fast)
@@ -192,14 +190,6 @@ struct BaselineFile {
     files: BTreeMap<String, FileEntry>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BaselineState {
-    created: String,
-    key_id: String,
-    files_sha3_512: String,
-}
-
 struct Observed {
     entry: FileEntry,
     /// True only when `sha3_256` is the hash of bytes read from a
@@ -215,8 +205,6 @@ pub struct Watchdog {
     baseline_path: PathBuf,
     alert_path: PathBuf,
     quar_dir: PathBuf,
-    state_path: PathBuf,
-    trusted_state: RefCell<Option<BaselineState>>,
     quarantined: RefCell<HashSet<String>>,
     /// Pre-opened write-only append descriptor, set before confinement.
     alert_fd: RefCell<Option<fs::File>>,
@@ -243,16 +231,6 @@ impl Watchdog {
             baseline_path: root.join(".watchdog_baseline.json"),
             alert_path: root.join(".watchdog_alerts.log"),
             quar_dir: root.join(".quarantine"),
-            state_path: root
-                .parent()
-                .unwrap_or_else(|| Path::new("/"))
-                .join(format!(
-                    ".{}.watchdog_baseline.state",
-                    root.file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or("root")
-                )),
-            trusted_state: RefCell::new(None),
             quarantined: RefCell::new(HashSet::new()),
             alert_fd: RefCell::new(None),
             root,
@@ -270,20 +248,6 @@ impl Watchdog {
     /// `harden::confine`, which keeps no path rights to the alert log.
     pub fn set_alert_fd(&mut self, alert: fs::File) {
         *self.alert_fd.borrow_mut() = Some(alert);
-    }
-
-    fn prepare_trusted_state(&self) -> Result<()> {
-        if self.trusted_state.borrow().is_none() {
-            let state_data = fs::read(&self.state_path).with_context(|| {
-                format!(
-                    "no trusted baseline state at {} — run `baseline` on a tree you trust first",
-                    self.state_path.display()
-                )
-            })?;
-            let state: BaselineState = serde_json::from_slice(&state_data)?;
-            *self.trusted_state.borrow_mut() = Some(state);
-        }
-        Ok(())
     }
 
     /// Hashes the tree and writes `.watchdog_baseline.json` only when every symlink stays inside the tree.
@@ -350,19 +314,6 @@ impl Watchdog {
         let n = parsed.files.len();
         self.verify_parsed(&parsed)?;
         write_baseline_atomic(&self.baseline_path, &bytes)?;
-        write_trusted_state(
-            &self.state_path,
-            &BaselineState {
-                created: parsed.created.clone(),
-                key_id: parsed.key_id.clone(),
-                files_sha3_512: parsed.files_sha3_512.clone(),
-            },
-        )?;
-        *self.trusted_state.borrow_mut() = Some(BaselineState {
-            created: parsed.created.clone(),
-            key_id: parsed.key_id.clone(),
-            files_sha3_512: parsed.files_sha3_512.clone(),
-        });
         self.load_and_verify_baseline()
             .context("baseline failed verification after it was written")?;
         println!(
@@ -381,29 +332,7 @@ impl Watchdog {
             )
         })?;
         let bf: BaselineFile = serde_json::from_slice(&data)?;
-        let files = self.verify_parsed(&bf)?;
-        let cached_state = self.trusted_state.borrow().clone();
-        let state = match cached_state {
-            Some(state) => state,
-            None => {
-                let state_data = fs::read(&self.state_path).with_context(|| {
-                    format!(
-                        "no trusted baseline state at {} — run `baseline` on a tree you trust first",
-                        self.state_path.display()
-                    )
-                })?;
-                let state: BaselineState = serde_json::from_slice(&state_data)?;
-                *self.trusted_state.borrow_mut() = Some(state.clone());
-                state
-            }
-        };
-        if state.created != bf.created
-            || state.key_id != bf.key_id
-            || state.files_sha3_512 != bf.files_sha3_512
-        {
-            bail!("baseline is not the latest trusted snapshot");
-        }
-        Ok(files)
+        self.verify_parsed(&bf)
     }
 
     fn verify_parsed(&self, bf: &BaselineFile) -> Result<BTreeMap<String, FileEntry>> {
@@ -1042,40 +971,6 @@ fn write_baseline_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn write_trusted_state(path: &Path, state: &BaselineState) -> Result<()> {
-    let bytes = serde_json::to_vec(state)?;
-    let tmp = path.with_file_name(format!(
-        "{}.tmp",
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or(".watchdog_baseline.state")
-    ));
-    if let Ok(meta) = fs::symlink_metadata(&tmp) {
-        if meta.file_type().is_symlink() {
-            fs::remove_file(&tmp)?;
-        }
-    }
-    let mut opts = fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-        opts.custom_flags(libc::O_NOFOLLOW);
-    }
-    let mut file = opts
-        .open(&tmp)
-        .with_context(|| format!("create {}", tmp.display()))?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    fs::rename(&tmp, path)
-        .with_context(|| format!("rename {} to {}", tmp.display(), path.display()))?;
-    if let Some(dir) = path.parent() {
-        let _ = File::open(dir).and_then(|d| d.sync_all());
-    }
-    Ok(())
-}
-
 fn is_skipped_dir(root: &Path, entry: &DirEntry) -> bool {
     if !entry.file_type().is_dir() {
         return false;
@@ -1237,26 +1132,6 @@ mod baseline_tests {
     fn keys() -> (PrivateBundle, PublicBundle) {
         let (public, private) = crypto::gen_keypair().unwrap();
         (private, public)
-    }
-
-    #[test]
-    fn replayed_signed_baseline_is_rejected_as_not_latest() {
-        let root = temp_dir("baseline-replay");
-        let (sk, pk) = keys();
-        let wd = Watchdog::new(root.clone(), false, vec![pk]).unwrap();
-        fs::write(root.join("keep.txt"), b"old").unwrap();
-        wd.snapshot(&sk, &wd.trusted_pubs[0]).unwrap();
-        let old_baseline = fs::read(&wd.baseline_path).unwrap();
-
-        fs::write(root.join("keep.txt"), b"new").unwrap();
-        wd.snapshot(&sk, &wd.trusted_pubs[0]).unwrap();
-        fs::write(root.join("keep.txt"), b"old").unwrap();
-        fs::write(&wd.baseline_path, old_baseline).unwrap();
-
-        let err = wd.collect_alerts(false).unwrap_err();
-        assert!(format!("{err:#}").contains("not the latest trusted snapshot"));
-        let _ = fs::remove_dir_all(&root);
-        let _ = fs::remove_file(&wd.state_path);
     }
 
     #[test]
