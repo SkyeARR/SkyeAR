@@ -42,16 +42,51 @@ Two of the three binaries are deliberately incomplete. `skye` exits 2 until chai
 
 ## Status at a glance
 
-**Research prototype.** Crates are `publish = false`. Live order routing is not enabled by the composition root.
+**Research prototype.** Crates are `publish = false`. The verdict column is the part to read first.
 
-| | |
-|---|---|
-| Builds? | Yes (`cargo build --release`) |
-| Tests? | Yes (`cargo test`) |
-| `skye` (desk) runs? | Exits 2 — no chain transports injected |
-| `mission` (agent) runs? | Exits 2 — no runner or manifest wired |
-| `codebase-watchdog` runs? | Yes (`check`, `watch`, `baseline`, `keygen`, `trap`) |
-| Trades live? | No |
+<table>
+  <thead>
+    <tr><th>Component</th><th>Builds?</th><th>What it does today</th><th>Verdict</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Workspace</td>
+      <td>✓</td>
+      <td>Compiles all 30 crates with <code>cargo build --release</code>.</td>
+      <td>Ready to read.</td>
+    </tr>
+    <tr>
+      <td>Tests</td>
+      <td>✓</td>
+      <td>Passes with <code>cargo test</code>.</td>
+      <td>Ready to read.</td>
+    </tr>
+    <tr>
+      <td><code>skye</code> — the desk</td>
+      <td>✓</td>
+      <td>Exits <code>2</code>: <code>composition root has no injected chain transports</code>.</td>
+      <td>Not a desk yet.</td>
+    </tr>
+    <tr>
+      <td><code>mission</code> — the agent</td>
+      <td>✓</td>
+      <td>Exits <code>2</code>: no runner or manifest is wired after argument parsing.</td>
+      <td>Not a mission yet.</td>
+    </tr>
+    <tr>
+      <td><code>codebase-watchdog</code></td>
+      <td>✓</td>
+      <td>Runs <code>keygen</code>, <code>trap</code>, <code>baseline</code>, <code>check</code>, <code>watch</code>.</td>
+      <td>Usable today.</td>
+    </tr>
+    <tr>
+      <td>Live order routing</td>
+      <td>n/a</td>
+      <td>Not enabled by the composition root.</td>
+      <td>Off by design.</td>
+    </tr>
+  </tbody>
+</table>
 
 ### The desk refuses to start without transports
 
