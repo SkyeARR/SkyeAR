@@ -12,8 +12,14 @@
 //! These root files are not signed: `.watchdog_baseline.json`,
 //! `.watchdog_baseline.json.tmp`, `.watchdog_alerts.log`, `.watchdog.lock`.
 //! The same names in a subdirectory are signed.
-//! The latest baseline digest is also recorded outside the watched root so an
-//! older signed baseline cannot be replayed.
+//! The baseline and the high-water file are written mode `0600`.
+//! The temporary file is a random name in the destination directory,
+//! created with `O_EXCL`. It is not `.watchdog_baseline.json.tmp`.
+//! A regular file larger than 32 MiB is not hashed.
+//! The signed payload includes `created` and a monotonic `seq`.
+//! The highest `seq` is stored outside the watched root. A lower `seq`
+//! is a replay. A baseline older than seven days is rejected even when
+//! that outside file has been rolled back with it.
 //!
 //! `--fast` compares size and whole-second mtime for ordinary files.
 //! It does not hash those files. Decoys, dependency manifests, and
@@ -32,18 +38,18 @@
 //! critical. Permission bits other than the execute bit are stored and
 //! not compared.
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use chrono::Utc;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha3::{Digest, Sha3_256, Sha3_512};
-use subtle::ConstantTimeEq;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
+use subtle::ConstantTimeEq;
 use walkdir::{DirEntry, WalkDir};
 
 use crate::crypto::{self, ALGO_ID, BASELINE_VERSION};
@@ -136,7 +142,6 @@ pub fn watch_confined(
     wd.watch(interval, fast)
 }
 
-
 const SKIP_DIR_NAMES: &[&str] = &[
     ".git",
     "node_modules",
@@ -157,6 +162,17 @@ const ROOT_FILES: &[&str] = &[
     ".watchdog_alerts.log",
     ".watchdog.lock",
 ];
+
+/// A regular file above this size is not hashed. Snapshot refuses it.
+/// A later check reports it and keeps going, so one huge file cannot
+/// pin the watcher in a read loop.
+const MAX_HASH_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Signed baselines older than this are rejected.
+const BASELINE_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// How far `created` may sit ahead of the local clock.
+const BASELINE_FUTURE_SKEW_SECS: i64 = 120;
 
 /// One signed record in the baseline map.
 #[derive(Clone, Serialize, Deserialize)]
@@ -187,6 +203,7 @@ pub struct FileEntry {
 struct BaselineFile {
     version: u32,
     created: String,
+    seq: u64,
     algorithm: String,
     key_id: String,
     files_sha3_512: String,
@@ -194,9 +211,10 @@ struct BaselineFile {
     files: BTreeMap<String, FileEntry>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BaselineState {
+    seq: u64,
     created: String,
     key_id: String,
     files_sha3_512: String,
@@ -215,8 +233,6 @@ pub struct Watchdog {
     quarantine: bool,
     trusted_pubs: Vec<PublicBundle>,
     baseline_path: PathBuf,
-    baseline_state_path: PathBuf,
-    latest_baseline: RefCell<Option<String>>,
     alert_path: PathBuf,
     quar_dir: PathBuf,
     state_path: PathBuf,
@@ -224,6 +240,7 @@ pub struct Watchdog {
     quarantined: RefCell<HashSet<String>>,
     /// Pre-opened write-only append descriptor, set before confinement.
     alert_fd: RefCell<Option<fs::File>>,
+    max_age: Duration,
 }
 
 /// Refuses when `dir` is a symlink. A missing path is not a symlink.
@@ -243,34 +260,17 @@ impl Watchdog {
     pub fn new(root: PathBuf, quarantine: bool, trusted_pubs: Vec<PublicBundle>) -> Result<Self> {
         let root = fs::canonicalize(&root)
             .with_context(|| format!("cannot canonicalize {}", root.display()))?;
-        let baseline_state_path = baseline_state_path(&root);
-        let latest_baseline = match fs::read_to_string(&baseline_state_path) {
-            Ok(digest) => Some(digest.trim().to_owned()),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-            Err(err) => {
-                return Err(err).with_context(|| {
-                    format!("read latest baseline state {}", baseline_state_path.display())
-                });
-            }
-        };
+        let state_path = baseline_state_path(&root);
+        let trusted_state = read_state_file(&state_path)?;
         Ok(Self {
             baseline_path: root.join(".watchdog_baseline.json"),
-            baseline_state_path,
-            latest_baseline: RefCell::new(latest_baseline),
             alert_path: root.join(".watchdog_alerts.log"),
             quar_dir: root.join(".quarantine"),
-            state_path: root
-                .parent()
-                .unwrap_or_else(|| Path::new("/"))
-                .join(format!(
-                    ".{}.watchdog_baseline.state",
-                    root.file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or("root")
-                )),
-            trusted_state: RefCell::new(None),
+            state_path,
+            trusted_state: RefCell::new(trusted_state),
             quarantined: RefCell::new(HashSet::new()),
             alert_fd: RefCell::new(None),
+            max_age: BASELINE_MAX_AGE,
             root,
             quarantine,
             trusted_pubs,
@@ -278,9 +278,13 @@ impl Watchdog {
     }
 
     /// The canonical watched root.
-    pub fn root(&self) -> &Path { &self.root }
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
     /// `<root>/.quarantine`. This is not followed if it is a symlink.
-    pub fn quar_dir(&self) -> &Path { &self.quar_dir }
+    pub fn quar_dir(&self) -> &Path {
+        &self.quar_dir
+    }
 
     /// Install the pre-opened alert descriptor. Must happen before
     /// `harden::confine`, which keeps no path rights to the alert log.
@@ -288,16 +292,48 @@ impl Watchdog {
         *self.alert_fd.borrow_mut() = Some(alert);
     }
 
+    /// Shortens the freshness window. The default is seven days.
+    #[cfg(test)]
+    fn set_max_age(&mut self, max_age: Duration) {
+        self.max_age = max_age;
+    }
+
     fn prepare_trusted_state(&self) -> Result<()> {
+        self.load_state_from_disk()?;
         if self.trusted_state.borrow().is_none() {
-            let state_data = fs::read(&self.state_path).with_context(|| {
-                format!(
-                    "no trusted baseline state at {} — run `baseline` on a tree you trust first",
-                    self.state_path.display()
-                )
-            })?;
-            let state: BaselineState = serde_json::from_slice(&state_data)?;
-            *self.trusted_state.borrow_mut() = Some(state);
+            bail!(
+                "no trusted baseline state at {} — run `baseline` on a tree you trust first",
+                self.state_path.display()
+            );
+        }
+        Ok(())
+    }
+
+    /// Reads the high-water file. A higher `seq` on disk replaces memory.
+    /// A lower `seq` does not: this process keeps the highest seq it has
+    /// already accepted. The file is not rewritten here. After confinement
+    /// the state path is outside the ruleset, and a failed rewrite must
+    /// not turn a check into a crash.
+    fn load_state_from_disk(&self) -> Result<()> {
+        let Some(disk) = read_state_file(&self.state_path)? else {
+            return Ok(());
+        };
+        let replace = match self.trusted_state.borrow().as_ref() {
+            None => true,
+            Some(mem) if disk.seq > mem.seq => true,
+            Some(mem) if disk.seq < mem.seq => false,
+            Some(mem) => {
+                if mem != &disk {
+                    bail!(
+                        "trusted baseline state at {} does not match this process",
+                        self.state_path.display()
+                    );
+                }
+                false
+            }
+        };
+        if replace {
+            *self.trusted_state.borrow_mut() = Some(disk);
         }
         Ok(())
     }
@@ -308,7 +344,11 @@ impl Watchdog {
         if derived.key_id != signing_pub.key_id {
             bail!("signing private key does not match the public key");
         }
-        if !self.trusted_pubs.iter().any(|k| k.key_id == signing_pub.key_id) {
+        if !self
+            .trusted_pubs
+            .iter()
+            .any(|k| k.key_id == signing_pub.key_id)
+        {
             bail!("signing public key is not in this process's trusted set");
         }
 
@@ -329,9 +369,7 @@ impl Watchdog {
                 Ok((rel, obs)) => {
                     if let Some(target) = &obs.entry.symlink_target {
                         if symlink_escapes(target) {
-                            bail!(
-                                "{rel} symlink target is absolute or contains .."
-                            );
+                            bail!("{rel} symlink target is absolute or contains ..");
                         }
                     }
                     map.insert(rel, obs.entry);
@@ -348,13 +386,23 @@ impl Watchdog {
             bail!("{msg} ({failures} paths could not be recorded)");
         }
 
+        self.load_state_from_disk()?;
+        let seq = match self.trusted_state.borrow().as_ref() {
+            Some(state) => state
+                .seq
+                .checked_add(1)
+                .ok_or_else(|| anyhow!("baseline sequence number is exhausted"))?,
+            None => 1,
+        };
         let files_hash = files_digest(&map)?;
         let created = Utc::now().to_rfc3339();
-        let msg = crypto::build_sign_message(&created, ALGO_ID, &signing_pub.key_id, &files_hash);
+        let msg =
+            crypto::build_sign_message(&created, seq, ALGO_ID, &signing_pub.key_id, &files_hash);
         let signature = crypto::sign_hybrid(signing_key, &msg)?;
         let bf = BaselineFile {
             version: BASELINE_VERSION,
             created,
+            seq,
             algorithm: ALGO_ID.into(),
             key_id: signing_pub.key_id.clone(),
             files_sha3_512: files_hash,
@@ -365,20 +413,15 @@ impl Watchdog {
         let parsed: BaselineFile = serde_json::from_slice(&bytes)?;
         let n = parsed.files.len();
         self.verify_signed_baseline(&parsed)?;
-        write_baseline_atomic(&self.baseline_path, &bytes)?;
-        write_trusted_state(
-            &self.state_path,
-            &BaselineState {
-                created: parsed.created.clone(),
-                key_id: parsed.key_id.clone(),
-                files_sha3_512: parsed.files_sha3_512.clone(),
-            },
-        )?;
-        *self.trusted_state.borrow_mut() = Some(BaselineState {
+        write_private_atomic(&self.baseline_path, &bytes)?;
+        let state = BaselineState {
+            seq: parsed.seq,
             created: parsed.created.clone(),
             key_id: parsed.key_id.clone(),
             files_sha3_512: parsed.files_sha3_512.clone(),
-        });
+        };
+        write_trusted_state(&self.state_path, &state)?;
+        *self.trusted_state.borrow_mut() = Some(state);
         self.load_and_verify_baseline()
             .context("baseline failed verification after it was written")?;
         println!(
@@ -397,40 +440,46 @@ impl Watchdog {
             )
         })?;
         let bf: BaselineFile = serde_json::from_slice(&data)?;
-        let files = self.verify_parsed(&bf)?;
-        let cached_state = self.trusted_state.borrow().clone();
-        let state = match cached_state {
-            Some(state) => state,
-            None => {
-                let state_data = fs::read(&self.state_path).with_context(|| {
-                    format!(
-                        "no trusted baseline state at {} — run `baseline` on a tree you trust first",
-                        self.state_path.display()
-                    )
-                })?;
-                let state: BaselineState = serde_json::from_slice(&state_data)?;
-                *self.trusted_state.borrow_mut() = Some(state.clone());
-                state
-            }
-        };
-        if state.created != bf.created
-            || state.key_id != bf.key_id
-            || state.files_sha3_512 != bf.files_sha3_512
-        {
-            bail!("baseline is not the latest trusted snapshot");
-        }
+        let files = self.verify_signed_baseline(&bf)?;
+        self.enforce_current(&bf)?;
         Ok(files)
     }
 
-    fn verify_parsed(&self, bf: &BaselineFile) -> Result<BTreeMap<String, FileEntry>> {
-        let files = self.verify_signed_baseline(bf)?;
-        if self.latest_baseline.borrow().as_deref() != Some(bf.files_sha3_512.as_str()) {
+    fn enforce_current(&self, bf: &BaselineFile) -> Result<()> {
+        let state = self.trusted_state.borrow().clone().ok_or_else(|| {
+            anyhow!(
+                "no trusted baseline state at {} — run `baseline` on a tree you trust first",
+                self.state_path.display()
+            )
+        })?;
+        if state.seq != bf.seq
+            || state.created != bf.created
+            || state.key_id != bf.key_id
+            || state.files_sha3_512 != bf.files_sha3_512
+        {
+            bail!("baseline is not the latest authorized snapshot");
+        }
+        self.enforce_age(&bf.created)
+    }
+
+    fn enforce_age(&self, created: &str) -> Result<()> {
+        let signed_at = chrono::DateTime::parse_from_rfc3339(created)
+            .with_context(|| format!("baseline created time {created} is not RFC3339"))?
+            .with_timezone(&Utc);
+        let now = Utc::now();
+        if signed_at > now + chrono::Duration::seconds(BASELINE_FUTURE_SKEW_SECS) {
+            bail!("baseline created time is too far in the future");
+        }
+        let age = now.signed_duration_since(signed_at);
+        let max_age = chrono::Duration::from_std(self.max_age)
+            .map_err(|_| anyhow!("baseline max age does not fit in a signed duration"))?;
+        if age > max_age {
             bail!(
-                "baseline is not the latest authorized snapshot; expected state at {}",
-                self.baseline_state_path.display()
+                "baseline is older than the allowed {}s window",
+                self.max_age.as_secs()
             );
         }
-        Ok(files)
+        Ok(())
     }
 
     fn verify_signed_baseline(&self, bf: &BaselineFile) -> Result<BTreeMap<String, FileEntry>> {
@@ -439,6 +488,9 @@ impl Watchdog {
         }
         if bf.algorithm != ALGO_ID {
             bail!("baseline algorithm {} is not {ALGO_ID}", bf.algorithm);
+        }
+        if bf.seq == 0 {
+            bail!("baseline has no sequence number");
         }
         let pk = self
             .trusted_pubs
@@ -461,6 +513,7 @@ impl Watchdog {
         }
         let msg = crypto::build_sign_message(
             &bf.created,
+            bf.seq,
             &bf.algorithm,
             &bf.key_id,
             &bf.files_sha3_512,
@@ -844,10 +897,35 @@ fn files_digest(map: &BTreeMap<String, FileEntry>) -> Result<String> {
 }
 
 fn baseline_state_path(root: &Path) -> PathBuf {
-    let root_id = hex::encode(Sha3_256::digest(root.as_os_str().to_string_lossy().as_bytes()));
     root.parent()
         .unwrap_or_else(|| Path::new("/"))
-        .join(format!(".codebase-watchdog-{root_id}.state"))
+        .join(format!(
+            ".{}.watchdog_baseline.state",
+            root.file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("root")
+        ))
+}
+
+fn read_state_file(path: &Path) -> Result<Option<BaselineState>> {
+    match fs::read(path) {
+        Ok(bytes) => {
+            let state: BaselineState = serde_json::from_slice(&bytes).with_context(|| {
+                format!("trusted baseline state {} is not valid", path.display())
+            })?;
+            if state.seq == 0 {
+                bail!(
+                    "trusted baseline state {} has no sequence number",
+                    path.display()
+                );
+            }
+            Ok(Some(state))
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => {
+            Err(err).with_context(|| format!("read trusted baseline state {}", path.display()))
+        }
+    }
 }
 
 fn fingerprint(
@@ -858,8 +936,8 @@ fn fingerprint(
     rel: &str,
     name: &Path,
 ) -> Result<Observed> {
-    let meta = fs::symlink_metadata(path)
-        .with_context(|| format!("metadata {}", path.display()))?;
+    let meta =
+        fs::symlink_metadata(path).with_context(|| format!("metadata {}", path.display()))?;
     if meta.file_type().is_symlink() {
         let target = symlink_target_bytes(path)?;
         return Ok(Observed {
@@ -945,8 +1023,19 @@ fn fingerprint(
 }
 
 fn hash_regular_file(path: &Path) -> Result<(String, u64)> {
-    let mut file = open_nofollow(path)
-        .with_context(|| format!("open {}", path.display()))?;
+    let meta =
+        fs::symlink_metadata(path).with_context(|| format!("metadata {}", path.display()))?;
+    if !meta.is_file() {
+        bail!("{} is not a regular file", path.display());
+    }
+    if meta.len() > MAX_HASH_BYTES {
+        bail!(
+            "{} is {} bytes, over the {MAX_HASH_BYTES} byte hash limit",
+            path.display(),
+            meta.len()
+        );
+    }
+    let mut file = open_nofollow(path).with_context(|| format!("open {}", path.display()))?;
     let mut hasher = Sha3_256::new();
     let mut buf = [0u8; 64 * 1024];
     let mut total = 0u64;
@@ -957,9 +1046,14 @@ fn hash_regular_file(path: &Path) -> Result<(String, u64)> {
         if n == 0 {
             break;
         }
-        total = total
-            .checked_add(n as u64)
-            .ok_or_else(|| anyhow!("{} is larger than u64::MAX", path.display()))?;
+        let next = total.saturating_add(n as u64);
+        if next > MAX_HASH_BYTES {
+            bail!(
+                "{} exceeded the {MAX_HASH_BYTES} byte hash limit while it was read",
+                path.display()
+            );
+        }
+        total = next;
         hasher.update(&buf[..n]);
     }
     Ok((hex::encode(hasher.finalize()), total))
@@ -1048,28 +1142,31 @@ fn make_readonly_file(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn write_baseline_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    let tmp = path.with_file_name(".watchdog_baseline.json.tmp");
-    if let Ok(meta) = fs::symlink_metadata(&tmp) {
-        if meta.file_type().is_symlink() {
-            fs::remove_file(&tmp)?;
-        }
-    }
-    let mut opts = fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".watchdog-").suffix(".tmp").rand_bytes(16);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o644);
-        opts.custom_flags(libc::O_NOFOLLOW);
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o600));
     }
-    let mut file = opts
-        .open(&tmp)
-        .with_context(|| format!("create {}", tmp.display()))?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    fs::rename(&tmp, path)
-        .with_context(|| format!("rename {} to {}", tmp.display(), path.display()))?;
+    let mut tmp = builder
+        .tempfile_in(parent)
+        .with_context(|| format!("create temporary file in {}", parent.display()))?;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path)
+        .with_context(|| format!("rename temporary file to {}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+            .with_context(|| format!("restrict permissions on {}", path.display()))?;
+    }
     if let Some(dir) = path.parent() {
         let _ = File::open(dir).and_then(|d| d.sync_all());
     }
@@ -1078,36 +1175,7 @@ fn write_baseline_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 
 fn write_trusted_state(path: &Path, state: &BaselineState) -> Result<()> {
     let bytes = serde_json::to_vec(state)?;
-    let tmp = path.with_file_name(format!(
-        "{}.tmp",
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or(".watchdog_baseline.state")
-    ));
-    if let Ok(meta) = fs::symlink_metadata(&tmp) {
-        if meta.file_type().is_symlink() {
-            fs::remove_file(&tmp)?;
-        }
-    }
-    let mut opts = fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-        opts.custom_flags(libc::O_NOFOLLOW);
-    }
-    let mut file = opts
-        .open(&tmp)
-        .with_context(|| format!("create {}", tmp.display()))?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    fs::rename(&tmp, path)
-        .with_context(|| format!("rename {} to {}", tmp.display(), path.display()))?;
-    if let Some(dir) = path.parent() {
-        let _ = File::open(dir).and_then(|d| d.sync_all());
-    }
-    Ok(())
+    write_private_atomic(path, &bytes)
 }
 
 fn is_skipped_dir(root: &Path, entry: &DirEntry) -> bool {
@@ -1173,10 +1241,7 @@ fn safe_rel(rel: &str) -> bool {
 
 fn symlink_escapes(target: &[u8]) -> bool {
     let path = path_from_target_bytes(target);
-    path.is_absolute()
-        || path
-            .components()
-            .any(|c| matches!(c, Component::ParentDir))
+    path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir))
 }
 
 fn symlink_target_bytes(path: &Path) -> Result<Vec<u8>> {
@@ -1288,7 +1353,10 @@ mod baseline_tests {
         fs::write(&wd.baseline_path, old_baseline).unwrap();
 
         let err = wd.collect_alerts(false).unwrap_err();
-        assert!(format!("{err:#}").contains("not the latest trusted snapshot"));
+        assert!(
+            format!("{err:#}").contains("not the latest authorized snapshot"),
+            "{err:#}"
+        );
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_file(&wd.state_path);
     }
@@ -1410,9 +1478,12 @@ mod baseline_tests {
         fs::write(root.join(".watchdog_baseline.json"), old_baseline).unwrap();
 
         let err = wd.collect_alerts(false).unwrap_err();
-        assert!(format!("{err:#}").contains("not the latest authorized snapshot"));
+        assert!(
+            format!("{err:#}").contains("not the latest authorized snapshot"),
+            "{err:#}"
+        );
         let _ = fs::remove_dir_all(&root);
-        let _ = fs::remove_file(wd.baseline_state_path);
+        let _ = fs::remove_file(wd.state_path);
     }
 
     #[test]
@@ -1426,7 +1497,11 @@ mod baseline_tests {
         fs::write(root.join("src/lib.rs"), b"fn lib() { eval(1); }\n").unwrap();
         fs::write(root.join("src/watchdog.rs"), b"fn wd() { eval(2); }\n").unwrap();
         fs::create_dir_all(root.join("target/debug")).unwrap();
-        fs::write(root.join("target/debug/lib.rs"), b"fn built() { eval(3); }\n").unwrap();
+        fs::write(
+            root.join("target/debug/lib.rs"),
+            b"fn built() { eval(3); }\n",
+        )
+        .unwrap();
         assert!(!is_excluded_rel("src/lib.rs"));
         assert!(!is_excluded_rel("src/watchdog.rs"));
         let alerts = wd.collect_alerts(false).unwrap();
@@ -1443,5 +1518,100 @@ mod baseline_tests {
             "build directory was scanned: {alerts:?}"
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_baseline_and_its_state_are_owner_readable_only() {
+        let root = temp_dir("mode");
+        fs::write(root.join("keep.txt"), b"ok").unwrap();
+        let planted = root.join(".watchdog_baseline.json.tmp");
+        fs::write(&planted, b"planted").unwrap();
+        let (sk, pk) = keys();
+        let wd = Watchdog::new(root.clone(), false, vec![pk]).unwrap();
+        wd.snapshot(&sk, &wd.trusted_pubs[0]).unwrap();
+        assert_eq!(fs::read(&planted).unwrap(), b"planted");
+        assert_eq!(unix_mode(&wd.baseline_path), 0o600, "baseline mode");
+        assert_eq!(unix_mode(&wd.state_path), 0o600, "state mode");
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_file(&wd.state_path);
+    }
+
+    #[test]
+    fn a_file_over_the_hash_limit_is_not_hashed() {
+        let root = temp_dir("hashcap");
+        let huge = root.join("huge.bin");
+        File::create(&huge)
+            .unwrap()
+            .set_len(MAX_HASH_BYTES + 1)
+            .unwrap();
+        let (sk, pk) = keys();
+        let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
+        let err = wd.snapshot(&sk, &pk).unwrap_err();
+        assert!(format!("{err:#}").contains("hash limit"), "{err:#}");
+        assert!(!wd.baseline_path.exists());
+
+        fs::remove_file(&huge).unwrap();
+        fs::write(root.join("keep.txt"), b"ok").unwrap();
+        wd.snapshot(&sk, &pk).unwrap();
+        File::create(&huge)
+            .unwrap()
+            .set_len(MAX_HASH_BYTES + 1)
+            .unwrap();
+        let alerts = wd.collect_alerts(false).unwrap();
+        assert!(
+            alerts
+                .iter()
+                .any(|a| a.rel == "huge.bin" && a.why.contains("hash limit")),
+            "{alerts:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_file(&wd.state_path);
+    }
+
+    #[test]
+    fn a_baseline_older_than_the_window_is_rejected() {
+        let root = temp_dir("max-age");
+        fs::write(root.join("keep.txt"), b"ok").unwrap();
+        let (sk, pk) = keys();
+        let mut wd = Watchdog::new(root.clone(), false, vec![pk]).unwrap();
+        wd.snapshot(&sk, &wd.trusted_pubs[0]).unwrap();
+        wd.set_max_age(Duration::from_millis(1));
+        std::thread::sleep(Duration::from_millis(20));
+        let err = wd.collect_alerts(false).unwrap_err();
+        assert!(format!("{err:#}").contains("older than"), "{err:#}");
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_file(&wd.state_path);
+    }
+
+    #[test]
+    fn a_rolled_back_state_file_cannot_replay_outside_the_window() {
+        let root = temp_dir("state-replay");
+        fs::write(root.join("keep.txt"), b"v1").unwrap();
+        let (sk, pk) = keys();
+        let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
+        wd.snapshot(&sk, &pk).unwrap();
+        let old_baseline = fs::read(&wd.baseline_path).unwrap();
+        let old_state = fs::read(&wd.state_path).unwrap();
+        fs::write(root.join("keep.txt"), b"v2").unwrap();
+        wd.snapshot(&sk, &pk).unwrap();
+        fs::write(&wd.baseline_path, old_baseline).unwrap();
+        fs::write(&wd.state_path, old_state).unwrap();
+        let err = wd.collect_alerts(false).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("not the latest authorized snapshot"),
+            "{err:#}"
+        );
+        let mut restarted = Watchdog::new(root.clone(), false, vec![pk]).unwrap();
+        restarted.set_max_age(Duration::from_millis(1));
+        std::thread::sleep(Duration::from_millis(20));
+        let err = restarted.collect_alerts(false).unwrap_err();
+        assert!(format!("{err:#}").contains("older than"), "{err:#}");
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_file(&wd.state_path);
+    }
+
+    fn unix_mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
     }
 }

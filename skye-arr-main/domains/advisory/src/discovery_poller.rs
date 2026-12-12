@@ -17,3 +17,39 @@ impl DiscoveryPoller{
  pub fn status(&self)->PollerStatus{let s=self.state.lock().unwrap();PollerStatus{component:"DiscoveryPoller",version:VERSION,healthy:!s.shutting_down,shutting_down:s.shutting_down,polling:s.polling,buffered:s.buffer.len(),seen_ids:s.seen.len(),stats:s.stats.clone(),uptime_ms:ms(self.started.elapsed()),wall_ms:wall()}}
  pub fn flush(&self)->Result<(),PollerError>{let mut s=self.state.lock().unwrap();if let Some(r)=&s.flush{return r.clone()}s.shutting_down=true;let stats=s.stats.clone();drop(s);let r=self.journal.append(&JournalEvent::CleanShutdown{stats,wall_ms:wall(),mono_ms:ms(self.started.elapsed())},self.policy.journal_timeout);self.state.lock().unwrap().flush=Some(r.clone());r}}
 fn ms(d:Duration)->u64{u64::try_from(d.as_millis()).unwrap_or(u64::MAX)}fn us(d:Duration)->u64{u64::try_from(d.as_micros()).unwrap_or(u64::MAX)}fn wall()->u64{SystemTime::now().duration_since(UNIX_EPOCH).map(ms).unwrap_or(0)}
+
+#[cfg(test)]
+mod halt_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct Down;
+    impl DiscoverySource for Down {
+        fn new_etchings(&self) -> Result<Vec<Discovery>, PollerError> { Err(PollerError("down".into())) }
+        fn new_inscriptions(&self) -> Result<Vec<Discovery>, PollerError> { Err(PollerError("down".into())) }
+    }
+    struct Sink(AtomicUsize);
+    impl DiscoverySink for Sink {
+        fn publish(&self, _event: &BufferedDiscovery) -> Result<(), PollerError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+    struct Quiet;
+    impl Journal for Quiet {
+        fn append(&self, _event: &JournalEvent, _timeout: Duration) -> Result<(), PollerError> { Ok(()) }
+    }
+
+    #[test]
+    fn a_failed_source_publishes_nothing() {
+        let sink = Arc::new(Sink(AtomicUsize::new(0)));
+        let poller = match DiscoveryPoller::new(Arc::new(Down), Arc::clone(&sink) as Arc<dyn DiscoverySink>, Arc::new(Quiet), PollerPolicy::default()) {
+            Ok(poller) => poller,
+            Err(_) => unreachable!("poller must construct"),
+        };
+        assert!(poller.poll_once().is_ok());
+        assert_eq!(sink.0.load(Ordering::SeqCst), 0);
+        assert!(poller.status().stats.source_failures >= 1);
+    }
+}

@@ -10,3 +10,4 @@ A review rejects a `Cargo.toml` that points outward.
 
 `landlock` is a dependency of `adapter-integrity` only. `domain-safety` cannot name it.
 `bins/mission` calls `domain-mission`. That is the process edge, not a domain rule.
+`bins/skye` calls `domain-safety::safety_pipeline`. That is the same kind of edge: the binary wires ports and does not contain a trading rule.

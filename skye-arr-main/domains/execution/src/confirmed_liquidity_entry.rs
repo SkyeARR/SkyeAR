@@ -486,3 +486,90 @@ fn poison<T>(_error: std::sync::PoisonError<T>) -> EntryError {
 }
 fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
 fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }
+
+#[cfg(test)]
+mod halt_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct OkConfirm;
+    impl LiquidityConfirmation for OkConfirm {
+        fn wait_for_liquidity(&self, _event: &PromotionEvent, _maximum_positions: u64, _timeout: Duration)
+            -> Result<ConfirmationReceipt, EntryError> {
+            Ok(ConfirmationReceipt { confirmed_position: 1, positions_elapsed: 1 })
+        }
+    }
+    struct Cash;
+    impl CapitalPort for Cash {
+        fn snapshot(&self) -> Result<CapitalSnapshot, EntryError> {
+            Ok(CapitalSnapshot { available_atomic: 1_000_000 })
+        }
+        fn reserve(&self, operation_id: &str, _amount_atomic: u128) -> Result<ReservationId, EntryError> {
+            Ok(ReservationId(operation_id.into()))
+        }
+        fn commit(&self, _reservation: &ReservationId, _receipt: &ExecutionReceipt) -> Result<(), EntryError> { Ok(()) }
+        fn release(&self, _reservation: &ReservationId) -> Result<(), EntryError> { Ok(()) }
+    }
+    struct Pass;
+    impl AssetFilter for Pass {
+        fn analyze_promoted(&self, _event: &PromotionEvent) -> Result<AssetAnalysis, EntryError> {
+            Ok(AssetAnalysis { passed: true, score_ppm: 1, flags: Vec::new(), metadata: HashMap::new() })
+        }
+    }
+    struct Route;
+    impl OrderRouter for Route {
+        fn prepare(&self, _request: &OrderRequest) -> Result<PreparedOrder, EntryError> {
+            Ok(PreparedOrder { route_id: "r".into(), adapter_id: "a".into(),
+                expected_output_atomic: 1, transaction: vec![1] })
+        }
+    }
+    struct Unsafe;
+    impl TransactionSafety for Unsafe {
+        fn assess(&self, _event: &PromotionEvent, _amount_atomic: u128, _order: &PreparedOrder)
+            -> Result<SafetyAssessment, EntryError> {
+            Ok(SafetyAssessment { safe: false, reason: "venue".into() })
+        }
+    }
+    struct Exec(AtomicUsize);
+    impl TransactionExecutor for Exec {
+        fn execute(&self, _operation_id: &str, _order: &PreparedOrder) -> Result<ExecutionReceipt, EntryError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(EntryError::new(ErrorKind::Broadcast, "must not broadcast", false))
+        }
+    }
+    struct Positions;
+    impl PositionRegistry for Positions {
+        fn register(&self, _record: &PositionRecord) -> Result<(), EntryError> { Ok(()) }
+    }
+    struct Ledger;
+    impl TradeLedger for Ledger {
+        fn record_buy(&self, _record: &PositionRecord) -> Result<(), EntryError> { Ok(()) }
+    }
+    struct Quiet;
+    impl Journal for Quiet {
+        fn append(&self, _event: &JournalEvent, _timeout: Duration) -> Result<(), EntryError> { Ok(()) }
+    }
+
+    #[test]
+    fn an_unsafe_order_is_not_broadcast() {
+        let exec = Arc::new(Exec(AtomicUsize::new(0)));
+        let entry = match ConfirmedLiquidityEntry::new(
+            "base", Arc::new(OkConfirm), Arc::new(Cash), Arc::new(Pass), Arc::new(Route),
+            Arc::new(Unsafe), Arc::clone(&exec) as Arc<dyn TransactionExecutor>, Arc::new(Positions), Arc::new(Ledger),
+            Arc::new(Quiet), EntryPolicy::default(),
+        ) {
+            Ok(entry) => entry,
+            Err(_) => unreachable!("entry must construct"),
+        };
+        let outcome = match entry.on_promotion(PromotionEvent {
+            event_id: "e1".into(), asset_id: "asset".into(), venue_kind: "pool".into(),
+            promotion_position: None, promoted_wall_ms: 1,
+        }) {
+            Ok(outcome) => outcome,
+            Err(_) => unreachable!("unsafe assessment blocks, it does not error"),
+        };
+        assert!(matches!(outcome, EntryOutcome::Blocked(_)));
+        assert_eq!(exec.0.load(Ordering::SeqCst), 0);
+    }
+}

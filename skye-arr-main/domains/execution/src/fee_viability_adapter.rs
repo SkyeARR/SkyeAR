@@ -442,3 +442,45 @@ fn poison<T>(_error: std::sync::PoisonError<T>) -> FeeError {
 fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
 fn micros(duration: Duration) -> u64 { u64::try_from(duration.as_micros()).unwrap_or(u64::MAX) }
 fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }
+
+#[cfg(test)]
+mod halt_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    struct Estimate;
+    impl FeeEstimator for Estimate {
+        fn estimate(&self, _request: &FeeCheckRequest, _timeout: Duration) -> Result<FeeEstimate, FeeError> {
+            Ok(FeeEstimate { fee_native_atomic: 1, price_impact_ppm: 0, observed_wall_ms: 1 })
+        }
+    }
+    struct Convert;
+    impl NativeFeeConverter for Convert {
+        fn native_to_quote_atomic(&self, _network_id: &str, _native_atomic: u128) -> Result<u128, FeeError> {
+            Ok(6_000)
+        }
+    }
+    struct Quiet;
+    impl Journal for Quiet {
+        fn append(&self, _event: &JournalEvent, _timeout: Duration) -> Result<(), FeeError> { Ok(()) }
+    }
+
+    #[test]
+    fn a_fee_above_the_ceiling_is_not_viable() {
+        let adapter = match FeeViabilityAdapter::new(
+            Arc::new(Estimate), Arc::new(Convert), Arc::new(Quiet), FeePolicy::default(),
+        ) {
+            Ok(adapter) => adapter,
+            Err(_) => unreachable!("fee adapter must construct"),
+        };
+        let decision = adapter.evaluate(&FeeCheckRequest {
+            network_id: "solana".into(),
+            asset_id: "asset".into(),
+            side: OrderSide::Buy,
+            amount_atomic: 1,
+            expected_value_quote_atomic: 1_000_000,
+        });
+        assert!(!decision.viable);
+        assert_eq!(decision.reason, ViabilityReason::FeeCeilingExceeded);
+    }
+}

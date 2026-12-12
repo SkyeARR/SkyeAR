@@ -1,7 +1,12 @@
 #![forbid(unsafe_code)]
 
+mod dry_run;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+
+use domain_mission::{ExitDisposition, MissionRequest};
+use dry_run::DryRunConfig;
 
 fn main() {
     let signaled = Arc::new(AtomicBool::new(false));
@@ -11,54 +16,54 @@ fn main() {
     });
     let code = match parse_request() {
         Err(code) => code,
-        Ok(request) => {
+        Ok(config) => {
             if signaled.load(Ordering::SeqCst) {
-                domain_mission::ExitDisposition::RuntimeCrash as i32
+                ExitDisposition::RuntimeCrash as i32
             } else {
-                dispatch(request, None, None)
+                dry_run::run(config)
             }
         }
     };
     std::process::exit(code);
 }
 
-fn parse_request() -> Result<domain_mission::MissionRequest, i32> {
+fn parse_request() -> Result<DryRunConfig, i32> {
+    let mut positionals = Vec::new();
+    let mut dry_run = false;
+    let mut manifest_path = None;
+    let mut public_key_path = None;
     let mut args = std::env::args().skip(1);
-    let mission_id = args.next().ok_or(domain_mission::ExitDisposition::ConfigurationError as i32)?;
-    let objective = args.next().ok_or(domain_mission::ExitDisposition::ConfigurationError as i32)?;
-    let environment = args.next().unwrap_or_else(|| "operator".into());
-    let executor_provider_id = args.next().unwrap_or_default();
-    let observer_provider_id = args.next().unwrap_or_default();
-    let dry_run = args.any(|arg| arg == "--dry-run");
-    Ok(domain_mission::MissionRequest {
-        mission_id,
-        objective,
-        environment,
-        executor_provider_id,
-        observer_provider_id,
-        maximum_turns: None,
-        dry_run,
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--dry-run" => dry_run = true,
+            "--manifest" => {
+                manifest_path = Some(args.next().ok_or(ExitDisposition::ConfigurationError as i32)?);
+            }
+            "--public-key" => {
+                public_key_path = Some(args.next().ok_or(ExitDisposition::ConfigurationError as i32)?);
+            }
+            other if other.starts_with('-') => return Err(ExitDisposition::ConfigurationError as i32),
+            other => positionals.push(other.to_owned()),
+        }
+    }
+    let mission_id = positionals.first().cloned().ok_or(ExitDisposition::ConfigurationError as i32)?;
+    let objective = positionals.get(1).cloned().ok_or(ExitDisposition::ConfigurationError as i32)?;
+    let environment = positionals.get(2).cloned().unwrap_or_else(|| "operator".into());
+    let executor_provider_id = positionals.get(3).cloned().unwrap_or_default();
+    let observer_provider_id = positionals.get(4).cloned().unwrap_or_default();
+    let operator_lock = std::env::var("SKYE_OPERATOR_LOCK").ok().filter(|value| !value.trim().is_empty());
+    Ok(DryRunConfig {
+        request: MissionRequest {
+            mission_id,
+            objective,
+            environment,
+            executor_provider_id,
+            observer_provider_id,
+            maximum_turns: None,
+            dry_run,
+        },
+        manifest_path,
+        public_key_path,
+        operator_lock,
     })
-}
-
-fn dispatch(
-    request: domain_mission::MissionRequest,
-    runner: Option<&domain_mission::MissionRunner>,
-    manifest: Option<domain_mission::IntegrityManifest>,
-) -> i32 {
-    match (runner, manifest) {
-        (Some(runner), Some(manifest)) => process_exit(runner, request, manifest),
-        _ => domain_mission::ExitDisposition::ConfigurationError as i32,
-    }
-}
-
-fn process_exit(
-    runner: &domain_mission::MissionRunner,
-    request: domain_mission::MissionRequest,
-    manifest: domain_mission::IntegrityManifest,
-) -> i32 {
-    match runner.run(request, manifest) {
-        Ok(report) => report.disposition as i32,
-        Err(error) => error.disposition() as i32,
-    }
 }

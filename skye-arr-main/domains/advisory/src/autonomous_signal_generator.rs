@@ -696,3 +696,84 @@ fn poison<T>(_error: std::sync::PoisonError<T>) -> SignalError {
 }
 fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
 fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }
+
+#[cfg(test)]
+mod halt_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct Noop;
+    impl CandidateSource for Noop {
+        fn next_candidates(&self, _limit: usize) -> Result<Vec<Candidate>, SignalError> { Ok(Vec::new()) }
+    }
+    impl CandidateEnricher for Noop {
+        fn enrich(&self, _candidate: &Candidate) -> Result<Enrichment, SignalError> { Ok(Enrichment::default()) }
+    }
+    impl CandidateFilter for Noop {
+        fn evaluate(&self, _candidate: &Candidate, _enrichment: &Enrichment) -> Result<FilterResult, SignalError> {
+            Ok(FilterResult { passed: true, score_ppm: 1, reasons: Vec::new() })
+        }
+    }
+    impl ExecutionGate for Noop {
+        fn evaluate(&self, _candidate: &Candidate, _enrichment: &Enrichment, _filter: &FilterResult,
+            _regime: Regime, _capital: &CapitalSnapshot) -> Result<GateDecision, SignalError> {
+            Ok(GateDecision { approved: true, reason: "ok".into(), maximum_position_atomic: None })
+        }
+    }
+    impl RegimeSource for Noop {
+        fn regime(&self) -> Result<Regime, SignalError> { Ok(Regime::Neutral) }
+    }
+    impl CapitalSource for Noop {
+        fn snapshot(&self) -> Result<CapitalSnapshot, SignalError> {
+            Ok(CapitalSnapshot { available_atomic: 1, in_use_atomic: 0, starting_day_atomic: 1 })
+        }
+        fn apply_execution(&self, _intent: &ExecutionIntent, _receipt: &ExecutionReceipt) -> Result<(), SignalError> { Ok(()) }
+    }
+    impl PositionSizer for Noop {
+        fn size(&self, _candidate: &Candidate, _enrichment: &Enrichment, _filter: &FilterResult,
+            _gate: &GateDecision, _capital: &CapitalSnapshot, _policy_limit_atomic: u128) -> Result<u128, SignalError> {
+            Ok(1)
+        }
+    }
+    struct Exec(AtomicUsize);
+    impl TradeExecutor for Exec {
+        fn execute(&self, _intent: &ExecutionIntent) -> Result<ExecutionReceipt, SignalError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(SignalError::new(ErrorKind::Dependency, "must not execute", false))
+        }
+    }
+    impl PositionSink for Noop {
+        fn opened(&self, _intent: &ExecutionIntent, _receipt: &ExecutionReceipt) -> Result<(), SignalError> { Ok(()) }
+    }
+    impl SignalStateStore for Noop {
+        fn load(&self, _timeout: Duration) -> Result<Option<StoredSignalState>, SignalError> { Ok(None) }
+        fn save_atomic(&self, _state: &StoredSignalState, _timeout: Duration) -> Result<(), SignalError> { Ok(()) }
+    }
+    impl Journal for Noop {
+        fn log(&self, _event: &JournalEvent, _timeout: Duration) -> Result<(), SignalError> { Ok(()) }
+        fn persist_emergency_atomic(&self, _events: &[JournalEvent], _timeout: Duration) -> Result<(), SignalError> { Ok(()) }
+    }
+
+    #[test]
+    fn low_confidence_does_not_execute() {
+        let exec = Arc::new(Exec(AtomicUsize::new(0)));
+        let engine = match AutonomousSignalGenerator::new(
+            Arc::new(Noop), Arc::new(Noop), Arc::new(Noop), Arc::new(Noop), Arc::new(Noop),
+            Arc::new(Noop), Arc::new(Noop), Arc::clone(&exec) as Arc<dyn TradeExecutor>, Arc::new(Noop), Arc::new(Noop),
+            Arc::new(Noop), SignalPolicy::default(),
+        ) {
+            Ok(engine) => engine,
+            Err(_) => unreachable!("signal generator must construct"),
+        };
+        let outcome = match engine.process(Candidate {
+            candidate_id: "c1".into(), asset_id: "asset".into(), side: Side::Buy,
+            confidence_ppm: 0, convergence_ppm: 1_000_000, observed_wall_ms: 1, source: "test".into(),
+        }) {
+            Ok(outcome) => outcome,
+            Err(_) => unreachable!("low confidence is a rejection"),
+        };
+        assert!(matches!(outcome, ProcessOutcome::Rejected(_)));
+        assert_eq!(exec.0.load(Ordering::SeqCst), 0);
+    }
+}

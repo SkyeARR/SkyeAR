@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 port-driving = { workspace = true }
+domain-safety = { workspace = true }
+port-chain = { workspace = true }
 chain-adapters = { workspace = true }
 adapter-ethereum = { workspace = true }
 adapter-solana = { workspace = true }

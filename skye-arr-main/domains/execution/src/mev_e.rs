@@ -703,3 +703,56 @@ fn millis(duration: Duration) -> u64 {
 fn unix_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0)
 }
+
+#[cfg(test)]
+mod halt_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    struct Provider;
+    impl MevBundleProvider for Provider {
+        fn submit_bundle(&self, _transaction: &SignedTransaction, _tip_units: u128, _timeout: Duration)
+            -> Result<BundleSubmission, MevError> {
+            Err(MevError::invalid("submit must not be called"))
+        }
+        fn get_balance(&self, _public_key: &Identifier, _timeout: Duration) -> Result<u128, MevError> {
+            Ok(0)
+        }
+        fn confirm_bundle(&self, _bundle_id: &Identifier, _mint: &Identifier, _timeout: Duration)
+            -> Result<BundleConfirmation, MevError> {
+            Err(MevError::invalid("confirm must not be called"))
+        }
+    }
+    struct Events;
+    impl EventStore for Events {
+        fn write_atomic(&self, _event_id: &str, _event: &AuditEvent) -> Result<(), MevError> { Ok(()) }
+    }
+    struct Zero;
+    impl RandomSource for Zero {
+        fn uniform_u64(&self, _upper_exclusive: u64) -> Result<u64, MevError> { Ok(0) }
+    }
+
+    #[test]
+    fn slippage_outside_the_range_does_not_sign() {
+        let engine = match AntiSandwich::new(Arc::new(Provider), Arc::new(Events), Arc::new(Zero), MevConfig::default()) {
+            Ok(engine) => engine,
+            Err(_) => unreachable!("mev engine must construct"),
+        };
+        let request = ProtectedTradeRequest {
+            mint: match Identifier::parse("mint", 128) { Ok(v) => v, Err(_) => unreachable!("mint") },
+            action: match Identifier::parse("buy", 128) { Ok(v) => v, Err(_) => unreachable!("action") },
+            wallet_public_key: match Identifier::parse("wallet", 128) { Ok(v) => v, Err(_) => unreachable!("wallet") },
+            slippage_delta_bps: 2_000_000,
+        };
+        let mut signed = 0u32;
+        let error = match engine.protected_trade(request, || {
+            signed += 1;
+            Err(MevError::invalid("must not sign"))
+        }) {
+            Err(error) => error,
+            Ok(_) => unreachable!("out-of-range slippage must halt"),
+        };
+        assert_eq!(error.code, TradeErrorCode::InvalidInput);
+        assert_eq!(signed, 0);
+    }
+}

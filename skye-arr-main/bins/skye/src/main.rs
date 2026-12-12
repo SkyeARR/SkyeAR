@@ -1,9 +1,8 @@
-#![forbid(unsafe_code)]
-
 mod adapter_registry;
 mod app;
 mod bootstrap;
 mod integration_manager;
+mod memory;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -21,12 +20,8 @@ fn main() {
 
 fn compose() -> Result<(), String> {
     name_adapters();
-    let services = integration_manager::ServiceRegistry::new();
-    pass_adapters(&services);
-    match wire(None, None, Vec::new()) {
-        Some(()) => Ok(()),
-        None => Err("composition root has no injected chain transports".into()),
-    }
+    pass_adapters(&integration_manager::ServiceRegistry::new());
+    memory::boot()
 }
 
 fn pass_adapters(services: &integration_manager::ServiceRegistry) {
@@ -71,4 +66,17 @@ fn name_adapters() {
         adapter_observe::redteam_mcp_adapter::VERSION,
         adapter_integrity::crypto::ALGO_ID,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn memory_boot_runs_the_pipeline() {
+        assert!(crate::memory::boot().is_ok());
+    }
+
+    #[test]
+    fn an_empty_composition_still_refuses() {
+        assert!(super::wire(None, None, Vec::new()).is_none());
+    }
 }

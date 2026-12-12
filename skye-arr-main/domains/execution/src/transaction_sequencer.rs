@@ -24,3 +24,41 @@ impl TransactionSequencer{
  pub fn status(&self)->SequencerStatus{let g=self.state.lock().unwrap();SequencerStatus{component:"TransactionSequencer",version:VERSION,chain:self.chain.clone(),model:self.model,healthy:!g.shutting_down,shutting_down:g.shutting_down,current:g.mark,in_flight:g.in_flight.len(),is_synced:g.last_rpc.map(|t|t.elapsed()<self.policy.rpc_stale_after).unwrap_or(false),last_rpc_age_ms:g.last_rpc.map(|t|ms(t.elapsed())),circuit_open:g.circuit.opened.is_some(),stats:g.stats.clone(),uptime_ms:ms(self.started.elapsed()),wall_ms:wall()}}
  pub fn flush(&self)->Result<(),SequencerError>{let mut g=self.state.lock().map_err(poison)?;if let Some(r)=&g.flush{return r.clone()}g.shutting_down=true;while g.busy{g=self.cv.wait(g).map_err(poison)?;}let mark=g.mark;drop(g);let r=self.journal.append(&JournalEvent::Flushed{chain:self.chain.clone(),mark,wall_ms:wall(),mono_ms:ms(self.started.elapsed())},self.policy.journal_timeout);self.state.lock().map_err(poison)?.flush=Some(r.clone());r}}
 fn valid(v:&str,max:usize)->Result<String,SequencerError>{let v=v.trim();if v.is_empty()||v.len()>max||v.bytes().any(|b|b.is_ascii_control()){Err(SequencerError::new(ErrorKind::InvalidInput,"invalid identifier",false))}else{Ok(v.into())}}fn poison<T>(_:std::sync::PoisonError<T>)->SequencerError{SequencerError::new(ErrorKind::Poisoned,"sequencer lock poisoned",false)}fn ms(d:Duration)->u64{u64::try_from(d.as_millis()).unwrap_or(u64::MAX)}fn wall()->u64{SystemTime::now().duration_since(UNIX_EPOCH).map(ms).unwrap_or(0)}
+
+#[cfg(test)]
+mod halt_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct Source;
+    impl SequenceSource for Source {
+        fn pending_mark(&self, _chain: &str, _model: ChainModel, _timeout: Duration) -> Result<u128, SequencerError> {
+            Ok(1)
+        }
+    }
+    struct Issued(AtomicUsize);
+    impl Journal for Issued {
+        fn append(&self, event: &JournalEvent, _timeout: Duration) -> Result<(), SequencerError> {
+            if matches!(event, JournalEvent::Issued { .. }) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_reset_sequencer_does_not_issue_a_mark() {
+        let issued = Arc::new(Issued(AtomicUsize::new(0)));
+        let sequencer = match TransactionSequencer::new(
+            "solana", ChainModel::AccountSequence, Arc::new(Source),
+            Arc::clone(&issued) as Arc<dyn Journal>, SequencerPolicy::default(),
+        ) {
+            Ok(sequencer) => sequencer,
+            Err(_) => unreachable!("sequencer must construct"),
+        };
+        sequencer.reset_local();
+        assert!(sequencer.next_mark("op-1").is_err());
+        assert_eq!(issued.0.load(Ordering::SeqCst), 0);
+    }
+}
