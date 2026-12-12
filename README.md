@@ -532,7 +532,7 @@ There is no switch in this repository that turns those gates off.
 
 ## Getting started
 
-**Prerequisites*
+**Prerequisites**
 
 · Rust 1.85 or newer (rust-version in the workspace manifest). Edition 2024.
 · Cargo.
@@ -691,8 +691,6 @@ Commands below are run from `skye-arr-main/`.
 
 ## Configuration
 
-There is no config file in the repository. Do not commit secrets.
-
 Values are loaded into Zeroizing and nothing is hardcoded. They are still visible to anything that can read the process environment (/proc/<pid>/environ). Prefer a sealed store before any real key lives here. The sensory adapter does not call a chain method; loading these variables does not start a trade.
 
 The API dispatch core (domains/gateway) takes its key and operator grant as ApiPolicy fields, not environment variables. Routes that need the operator grant on top of a normal API key: /gate/resume, /oracle/unlock, /api/agent/mission, /api/evolution/propose, /sensory/alert, /sensory/halt. A normal API key on those routes is rejected.
@@ -703,16 +701,16 @@ The two-model agent defaults (domains/advisory): 8 turns, a reflection every 3 t
 
 ---
 
-Contributing
-
+> ## Contributing
+>
 There is no CONTRIBUTING.md and no code of conduct in the repository yet. But feel free to contribute. Pull requests are still checked.
 
 Useful places to work: safety-gate failure tests, venue adapters behind the existing ports, deterministic replay, and documentation that names the file a behavior lives in.
 
 ---
 
-Security
-
+> ## Security
+>
 This repository does not publish a security contact or a SECURITY.md yet.
 
 Treat the following as sensitive: watchdog private keys (keys/default.key), SKYE_API_KEY, SKYE_API_SECRET, SKYE_SIGN_PASSPHRASE, and any operator-grant credential for the API. The watchdog private key is passphrase-sealed; the environment variables are not.
@@ -721,6 +719,6 @@ Live trading is not enabled by the binaries in this tree. A fork that injects tr
 
 ---
 
-License
-
-Apache License 2.0. See LICENSE.
+> ## License
+>
+> Apache License 2.0. See LICENSE.
