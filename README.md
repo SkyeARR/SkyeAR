@@ -103,7 +103,7 @@ match wire(None, None, Vec::new()) {
 ```
 A successful cargo build -p skye produces a binary that compiles, starts, and exits 2. That is the intended behavior of the composition root today, not a bug.
 
-The mission CLI parses arguments, then refuses to run
+## The mission CLI parses arguments, then refuses to run
 
 bins/mission/src/main.rs:
 
@@ -124,7 +124,7 @@ The binary accepts <mission_id> <objective> [environment] [executor_provider_id]
 
 ---
 
-Why SkyeAR?
+## Why SkyeAR?
 
 Trading systems usually hide their halt conditions. SkyeAR keeps them where you can read them, and the enforcement is in code rather than in a promise.
 
@@ -138,7 +138,7 @@ The unsafe surface is empty. unsafe_code = "forbid" on the workspace, #![forbid(
 
 ---
 
-Key features
+## Key features
 
 Every claim below is backed by a snippet from the tree, taken from skye-arr-main.
 
@@ -487,7 +487,7 @@ The workspace has 30 members, including `domains/*`, `ports/*`, `adapters/*`, `a
 ### What is not implemented as a running desk
 
 Five pieces of the safety model exist in code but are not reachable from the shipping binaries.
-```sh
+
 <table>
   <thead>
     <tr><th>Piece</th><th>Where it lives</th><th>What the binary does today</th><th>Why it is inert</th></tr>
@@ -525,7 +525,7 @@ Five pieces of the safety model exist in code but are not reachable from the shi
     </tr>
   </tbody>
 </table>
-```
+
 There is no switch in this repository that turns those gates off.
 
 ---
@@ -540,7 +540,7 @@ Prerequisites
 
 No market-data vendor is bundled. Until a transport is injected, skye will not stay up.
 
-Build, test, lint
+## Build, test, lint
 
 From skye-arr-main/:
 
@@ -555,7 +555,7 @@ cargo fmt --all --check
 
 The repository includes a Landlock lane proof workflow at .github/workflows/landlock-lanes.yml. There is no separate boundaries.yml or CodeQL workflow file in .github/workflows/.
 
-Run
+## Run
 
 ```sh
 # Desk composition root. Exits 2 until chain transports are injected.
@@ -597,14 +597,17 @@ watch        Repeats check on an interval.                              Yes — 
 
 Two flags change what check and watch do. --quarantine moves a differing entry into <dir>/.quarantine and does not put a replacement where the file was. --fast compares size and whole-second mtime instead of hashing, and cannot be combined with --quarantine. Changed text files are scanned for a few dangerous patterns. The file is not run, and a symlink is not followed.
 
+---
+
 From skye-arr-main/:
-```sh
+```markdown
 cargo run -p integrity --bin codebase-watchdog -- keygen --out-dir keys
 cargo run -p integrity --bin codebase-watchdog -- trap <dir>
 cargo run -p integrity --bin codebase-watchdog -- baseline <dir> --signing-key keys/default.key --public-key keys/default.pub
 cargo run -p integrity --bin codebase-watchdog -- check <dir> --public-key keys/default.pub
 cargo run -p integrity --bin codebase-watchdog -- watch <dir> --public-key keys/default.pub --interval 5
 ```
+
 check and watch take the lock, load the public keys, and only then restrict the process. The binary does not call Landlock itself. SKYE_HEARTBEAT_PATH, when set, is the fifo the supervisor uses for liveness, because the sandboxed process is not allowed to signal outside its domain.
 
 ---
@@ -645,7 +648,7 @@ Commands below are run from `skye-arr-main/`.
     <tr><td><code>policy/</code></td><td>authority, the watched tree, which crate may depend on which, Landlock, and the sensory pipeline</td></tr>
   </tbody>
 </table>
-```
+
 ---
 
 ## Finding a piece
@@ -683,7 +686,7 @@ Commands below are run from `skye-arr-main/`.
     <tr><td>Sensory pipeline</td><td><code>domains/sensory</code>, <code>adapters/sensory</code>, <code>policy/sensory.md</code></td></tr>
   </tbody>
 </table>
-```
+
 ---
 
 ## Configuration
