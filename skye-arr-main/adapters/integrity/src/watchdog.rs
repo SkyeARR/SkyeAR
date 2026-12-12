@@ -20,9 +20,8 @@
 //! the watched root, mode `0600`, opened only for append. The baseline
 //! must be the last record. Age is not a control: a current tip is
 //! accepted at any age, and an older signed baseline is rejected at any
-//! age. Where the kernel allows `FS_APPEND_FL`, the log and its directory
-//! are sealed so they cannot be shortened. A kernel that refuses the seal
-//! does not block a snapshot.
+//! age. The log and its directory must support `FS_APPEND_FL`, so they
+//! cannot be shortened. Failure to apply the seal is fatal.
 //!
 //! `--fast` compares size and whole-second mtime for ordinary files.
 //! It does not hash those files. Decoys, dependency manifests, and
@@ -1198,7 +1197,6 @@ fn seal_append_only(path: &Path) -> Result<()> {
     let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
     let flags = match rustix::fs::ioctl_getflags(&file) {
         Ok(flags) => flags,
-        Err(err) if flag_seal_unsupported(&err) => return Ok(()),
         Err(err) => {
             return Err(err).with_context(|| format!("read flags of {}", path.display()));
         }
@@ -1208,18 +1206,17 @@ fn seal_append_only(path: &Path) -> Result<()> {
     }
     match rustix::fs::ioctl_setflags(&file, flags | rustix::fs::IFlags::APPEND) {
         Ok(()) => Ok(()),
-        Err(err) if flag_seal_unsupported(&err) => Ok(()),
-        Err(err) => Err(err).with_context(|| {
-            format!(
-                "{} could not be made append-only; CAP_LINUX_IMMUTABLE is required",
-                path.display()
-            )
-        }),
+        Err(err) => append_only_set_error(path, err),
     }
 }
 
-fn flag_seal_unsupported(err: &rustix::io::Errno) -> bool {
-    matches!(err.raw_os_error(), 1 | 95)
+fn append_only_set_error(path: &Path, err: rustix::io::Errno) -> Result<()> {
+    Err(err).with_context(|| {
+        format!(
+            "{} could not be made append-only; CAP_LINUX_IMMUTABLE is required",
+            path.display()
+        )
+    })
 }
 
 #[cfg(test)]
@@ -1619,6 +1616,16 @@ mod baseline_tests {
     use super::*;
     use std::os::unix::fs::symlink;
 
+    #[test]
+    fn append_only_sealing_fails_closed_on_permission_errors() {
+        let err =
+            append_only_set_error(Path::new("chain.log"), rustix::io::Errno::PERM).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("CAP_LINUX_IMMUTABLE is required"),
+            "{err:#}"
+        );
+    }
+
     fn temp_dir(label: &str) -> (PathBuf, ChainGuard) {
         let dir = std::env::temp_dir().join(format!(
             "skye-wd-{label}-{}-{}",
@@ -1642,17 +1649,35 @@ mod baseline_tests {
         (private, public)
     }
 
+    fn append_only_unavailable(err: &anyhow::Error) -> bool {
+        let message = format!("{err:#}");
+        message.contains("could not be made append-only") || message.contains("read flags of")
+    }
+
+    macro_rules! snapshot_or_skip_without_append_only {
+        ($wd:expr, $sk:expr, $pk:expr) => {
+            match $wd.snapshot($sk, $pk) {
+                Ok(()) => {}
+                Err(err) if append_only_unavailable(&err) => {
+                    eprintln!("skipping snapshot test without append-only support: {err:#}");
+                    return;
+                }
+                Err(err) => panic!("{err:#}"),
+            }
+        };
+    }
+
     #[test]
     fn replayed_signed_baseline_is_rejected_as_not_latest() {
         let (root, _chain) = temp_dir("baseline-replay");
         let (sk, pk) = keys();
         let wd = Watchdog::new(root.clone(), false, vec![pk]).unwrap();
         fs::write(root.join("keep.txt"), b"old").unwrap();
-        wd.snapshot(&sk, &wd.trusted_pubs[0]).unwrap();
+        snapshot_or_skip_without_append_only!(&wd, &sk, &wd.trusted_pubs[0]);
         let old_baseline = fs::read(&wd.baseline_path).unwrap();
 
         fs::write(root.join("keep.txt"), b"new").unwrap();
-        wd.snapshot(&sk, &wd.trusted_pubs[0]).unwrap();
+        snapshot_or_skip_without_append_only!(&wd, &sk, &wd.trusted_pubs[0]);
         fs::write(root.join("keep.txt"), b"old").unwrap();
         fs::write(&wd.baseline_path, old_baseline).unwrap();
 
@@ -1691,7 +1716,7 @@ mod baseline_tests {
         symlink(OsStr::from_bytes(b"rel\x80"), &link).unwrap();
         let (sk, pk) = keys();
         let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
-        wd.snapshot(&sk, &pk).unwrap();
+        snapshot_or_skip_without_append_only!(&wd, &sk, &pk);
         fs::remove_file(&link).unwrap();
         symlink(OsStr::from_bytes(b"rel\x81"), &link).unwrap();
         let alerts = wd.collect_alerts(false).unwrap();
@@ -1709,7 +1734,7 @@ mod baseline_tests {
         fs::write(root.join("keep.txt"), b"v1").unwrap();
         let (sk, pk) = keys();
         let wd = Watchdog::new(root.clone(), true, vec![pk.clone()]).unwrap();
-        wd.snapshot(&sk, &pk).unwrap();
+        snapshot_or_skip_without_append_only!(&wd, &sk, &pk);
         symlink(&outside, root.join(".quarantine")).unwrap();
         fs::write(root.join("keep.txt"), b"v2").unwrap();
         let _ = wd.check_once(false);
@@ -1738,7 +1763,7 @@ mod baseline_tests {
         fs::write(root.join("keep.txt"), b"ok").unwrap();
         let (sk, pk) = keys();
         let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
-        wd.snapshot(&sk, &pk).unwrap();
+        snapshot_or_skip_without_append_only!(&wd, &sk, &pk);
         let name = OsStr::from_bytes(b".git\\payload");
         fs::write(root.join(name), b"added").unwrap();
         let alerts = wd.collect_alerts(false).unwrap();
@@ -1777,11 +1802,11 @@ mod baseline_tests {
         fs::write(root.join("keep.txt"), b"v1").unwrap();
         let (sk, pk) = keys();
         let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
-        wd.snapshot(&sk, &pk).unwrap();
+        snapshot_or_skip_without_append_only!(&wd, &sk, &pk);
         let old_baseline = fs::read(root.join(".watchdog_baseline.json")).unwrap();
 
         fs::write(root.join("keep.txt"), b"v2").unwrap();
-        wd.snapshot(&sk, &pk).unwrap();
+        snapshot_or_skip_without_append_only!(&wd, &sk, &pk);
         fs::write(root.join("keep.txt"), b"v1").unwrap();
         fs::write(root.join(".watchdog_baseline.json"), old_baseline).unwrap();
 
@@ -1799,7 +1824,7 @@ mod baseline_tests {
         fs::write(root.join("keep.txt"), b"ok").unwrap();
         let (sk, pk) = keys();
         let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
-        wd.snapshot(&sk, &pk).unwrap();
+        snapshot_or_skip_without_append_only!(&wd, &sk, &pk);
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/lib.rs"), b"fn lib() { eval(1); }\n").unwrap();
         fs::write(root.join("src/watchdog.rs"), b"fn wd() { eval(2); }\n").unwrap();
@@ -1835,7 +1860,7 @@ mod baseline_tests {
         fs::write(&planted, b"planted").unwrap();
         let (sk, pk) = keys();
         let wd = Watchdog::new(root.clone(), false, vec![pk]).unwrap();
-        wd.snapshot(&sk, &wd.trusted_pubs[0]).unwrap();
+        snapshot_or_skip_without_append_only!(&wd, &sk, &wd.trusted_pubs[0]);
         assert_eq!(fs::read(&planted).unwrap(), b"planted");
         assert_eq!(unix_mode(&wd.baseline_path), 0o600, "baseline mode");
         assert_eq!(unix_mode(&wd.chain_log), 0o600, "chain log mode");
@@ -1859,7 +1884,7 @@ mod baseline_tests {
 
         fs::remove_file(&huge).unwrap();
         fs::write(root.join("keep.txt"), b"ok").unwrap();
-        wd.snapshot(&sk, &pk).unwrap();
+        snapshot_or_skip_without_append_only!(&wd, &sk, &pk);
         File::create(&huge)
             .unwrap()
             .set_len(MAX_HASH_BYTES + 1)
@@ -1880,7 +1905,7 @@ mod baseline_tests {
         fs::write(root.join("keep.txt"), b"ok").unwrap();
         let (sk, pk) = keys();
         let wd = Watchdog::new(root.clone(), false, vec![pk]).unwrap();
-        wd.snapshot(&sk, &wd.trusted_pubs[0]).unwrap();
+        snapshot_or_skip_without_append_only!(&wd, &sk, &wd.trusted_pubs[0]);
         std::thread::sleep(Duration::from_millis(20));
         assert!(wd.collect_alerts(false).unwrap().is_empty());
         let _ = fs::remove_dir_all(&root);
@@ -1892,10 +1917,10 @@ mod baseline_tests {
         fs::write(root.join("keep.txt"), b"v1").unwrap();
         let (sk, pk) = keys();
         let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
-        wd.snapshot(&sk, &pk).unwrap();
+        snapshot_or_skip_without_append_only!(&wd, &sk, &pk);
         let old_baseline = fs::read(&wd.baseline_path).unwrap();
         fs::write(root.join("keep.txt"), b"v2").unwrap();
-        wd.snapshot(&sk, &pk).unwrap();
+        snapshot_or_skip_without_append_only!(&wd, &sk, &pk);
         fs::write(&wd.baseline_path, &old_baseline).unwrap();
         let err = wd.collect_alerts(false).unwrap_err();
         assert!(
