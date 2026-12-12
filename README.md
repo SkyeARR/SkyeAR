@@ -39,7 +39,6 @@ Three rules run through the tree. Advisory modules propose. Risk constrains. Saf
 Two of the three binaries are deliberately incomplete. `skye` exits 2 until chain transports are injected. `mission` exits 2 because no runner or manifest is wired. Only `codebase-watchdog` runs end to end today.
 
 ---
-
 ## Status at a glance
 
 **Research prototype.** Crates are `publish = false`. The verdict column is the part to read first.
@@ -88,6 +87,8 @@ Two of the three binaries are deliberately incomplete. `skye` exits 2 until chai
   </tbody>
 </table>
 
+A binary that builds is not the same as a binary that works. The two that don't are meant not to, for now.
+
 ### The desk refuses to start without transports
 
 `bins/skye/src/main.rs`:
@@ -103,7 +104,6 @@ fn main() {
     };
     std::process::exit(code);
 }
-```
 
 ```rust
 match wire(None, None, Vec::new()) {
