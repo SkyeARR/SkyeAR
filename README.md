@@ -43,7 +43,7 @@ Two of the three binaries are deliberately incomplete. `skye` exits 2 until chai
 
 Research prototype. Crates are publish = false. Three of the five rows are intentionally incomplete; the verdict column says which.
 
-```rust
+
 <table>
   <thead>
     <tr><th>Component</th><th>What it does today</th><th>Verdict</th></tr>
