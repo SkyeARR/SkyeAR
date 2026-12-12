@@ -40,22 +40,16 @@ Two of the three binaries are deliberately incomplete. `skye` exits 2 until chai
 
 ---
 
-Status at a glance
-
-Research prototype. Crates are publish = false. The verdict column is the part to read first.
-
-Component Builds? What it does today Verdict
-Workspace ✓ Compiles all 30 crates with cargo build --release. Ready to read.
-Tests ✓ Passes with cargo test. Ready to read.
-skye — the desk ✓ Exits 2: composition root has no injected chain transports. Not a desk yet.
-mission — the agent ✓ Exits 2: no runner or manifest is wired after argument parsing. Not a mission yet.
-codebase-watchdog ✓ Runs keygen, trap, baseline, check, watch. Usable today.
-Live order routing n/a Not enabled by the composition root. Off by design.
-
-A binary that builds is not the same as a binary that works. The two that don't are meant not to, for now.
-
----
-
+COMPONENT              BUILDS  WHAT IT DOES TODAY                                  VERDICT
+────────────────────────────────────────────────────────────────────────────────────────────
+Workspace              ✓       Compiles all 30 crates with `cargo build --release` Ready to read.
+Tests                  ✓       Passes with `cargo test`                            Ready to read.
+`skye` — the desk      ✓       Exits 2: composition root has no injected chain     Not a desk yet.
+                               transports
+`mission` — the agent  ✓       Exits 2: no runner or manifest is wired after       Not a mission yet.
+                               argument parsing
+`codebase-watchdog`    ✓       Runs keygen, trap, baseline, check, watch           Usable today.
+Live order routing     n/a     Not enabled by the composition root                 Off by design.
 ### The desk refuses to start without transports
 
 `bins/skye/src/main.rs`:
