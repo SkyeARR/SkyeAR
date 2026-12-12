@@ -53,6 +53,9 @@ impl ShredConfig {
         if self.host.is_empty() || self.host.len() > 255 || self.host.bytes().any(|b| b.is_ascii_control()) {
             return Err(ShredError::invalid("invalid bind host"));
         }
+        if self.host == "0.0.0.0" || self.host == "::" || self.host == "::0" {
+            return Err(ShredError::invalid("wildcard bind is not allowed"));
+        }
         if self.ring_capacity < 2 || !self.ring_capacity.is_power_of_two() {
             return Err(ShredError::invalid("ring capacity must be a power of two >= 2"));
         }

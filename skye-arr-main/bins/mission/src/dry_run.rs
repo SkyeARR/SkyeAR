@@ -288,8 +288,10 @@ struct Sha256Digest;
 impl DigestProvider for Sha256Digest {
     fn digest(&self, domain: &'static str, fields: &[&[u8]]) -> [u8; 32] {
         let mut hasher = Sha256::new();
+        hasher.update((domain.len() as u64).to_be_bytes());
         hasher.update(domain.as_bytes());
         for field in fields {
+            hasher.update((field.len() as u64).to_be_bytes());
             hasher.update(field);
         }
         let digest = hasher.finalize();
@@ -497,5 +499,13 @@ mod tests {
         same.observer_provider_id = same.executor_provider_id.clone();
         let code = dispatch(same, manifest, public_key, None, true);
         assert_eq!(code, ExitDisposition::ConfigurationError as i32);
+    }
+
+    #[test]
+    fn transcript_fields_do_not_collide_when_concatenated() {
+        let digest = Sha256Digest;
+        let split = digest.digest("mission", &[b"ab", b"c"]);
+        let joined = digest.digest("mission", &[b"a", b"bc"]);
+        assert_ne!(split, joined);
     }
 }
