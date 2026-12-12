@@ -1,32 +1,523 @@
+```markdown
 # SkyeAR
 
-SkyeAR is a trading desk that also runs missions. It watches Bitcoin, Ethereum, and Solana, notices a new asset or a yield gap, and is supposed to act only when the books, the venue, and its own code still look trustworthy. If a check cannot be finished, it stops or asks a person. It does not fill in the blank.
+> **Safety-first, open-source crypto research desk — written in Rust.**
 
-It reads the market rather than assuming one mood. Recent trades, outside pressure, and volatility settle into a regime, and a short trend is kept beside that. A poller looks for new etchings and inscriptions, drops duplicates, and backs off when the source keeps failing. A separate watcher fingerprints other bidders, their tips, and how fast they show up, so a crowded auction is visible before a bid goes out.
+> [!WARNING]
+> SkyeAR is experimental research software. Crypto markets are volatile, venues fail, and automated systems misbehave. **This repository is not a connected trading desk.** The `skye` process exits until chain transports are injected; the `mission` process exits before it can run a mission. Nothing here is financial, investment, or legal advice. You are responsible for your own keys, configuration, and compliance.
 
-A candidate becomes an intent only after filters, cooldowns, and a capital limit. Confidence, wallet reputation, the current regime, and a losing streak set the leverage. Asset quality looks at who issued it, how old it is, who holds it, and whether anyone is talking about it. Wallet scores stay bounded and are written down before anyone else can see the new number. A daily profit target and a cash buffer sit over the book, both in whole units, not floating prices.
+> [!IMPORTANT]
+> **This tree is unfinished. Not everything is wired up.** If you clone it, expect missing wiring: the modules describe what they are *written* to do once transports and a runner exist. Prices, RPC, signing, and model providers are ports — contracts, not bundled implementations. Verify every command, path, exit code, and default against the tree you actually have, and do not assume this repository is accurate for any tree other than the one it ships with. See [What is not implemented as a running desk](#what-is-not-implemented-as-a-running-desk) for the per-gate breakdown.
 
-The desk then picks a posture: press, hunt yield, cool off, defend, or hold. Yield work is a short path of hops. Each hop is checked, capital is sized up front, and unused capital comes back when the path ends. A new pool is not entered on a rumor. Liquidity has to be confirmed, capital reserved, and the order recorded before it is broadcast. Exits are ladders, trailing stops, time, volatility, a hard stop, creator risk, a migration, or a crowd. Submission is staggered, tips are capped, and a mint that starts behaving strangely is cooled down. Fees are checked against a ceiling so a winning trade cannot be spent on the way out. Account sequence numbers, UTXO reservations, and a sweeper for empty accounts keep the chain side from tripping over itself. The signer holds the secrets. The rest of the desk never sees them.
+---
 
-Risk can shut the whole book. Drawdown and exposure per area are watched from equity snapshots. Past the line, new work stops and the halt is recorded first. A second gate can keep going, slow down, or hand the decision to a person. If that gate cannot evaluate, it hands it to a person.
+## Contents
 
-There is also an agent, not only a strategy. One model does the work, another watches it, and a sandbox runs commands the agent is allowed to try. Turns are counted, lessons and critiques are kept, and the mission will not start if the operator lock is on, the manifest does not match, or the two model providers are missing. A dry run is a mode, not a way around that check. Other model work explains a surprise, attacks the desk's own parameters in simulation, and may change one allow-listed setting if a backtest clears the bar. Inference can be routed across providers. The router does not decide that a trade is allowed.
+- [What is SkyeAR?](#what-is-skyear)
+- [Status at a glance](#status-at-a-glance)
+- [Why SkyeAR?](#why-skyear)
+- [Key features](#key-features)
+- [Architecture](#architecture)
+- [Safety model](#safety-model)
+- [Getting started](#getting-started)
+- [Watching the tree](#watching-the-tree)
+- [Repository layout](#repository-layout)
+- [Configuration](#configuration)
+- [Contributing](#contributing)
+- [Security](#security)
+- [License](#license)
+- [Disclaimer](#disclaimer)
 
-What an operator can see is a dashboard of filters, integrity, the journal, the agents, and whether the post-quantum check still holds. If that check fails, the board goes red and execution is not ready. Audits can look without changing anything. Prices are aggregated. A recorded stream can be replayed against a decision function. Continuity is written to a temporary file and renamed into place, so a crash does not leave a half record. An API sits in front of missions, backtests, exploration, and proposed changes, with a body limit and a rate limit. HTTP and clocks are supplied from outside.
+---
 
-The same product watches its own tree. A baseline is signed twice, with Ed25519 and ML-DSA-65. Later checks look for a bad signature, a path that moved, or a decoy that was touched. Changed text files are scanned for a few dangerous patterns. The file is not run, and a symlink is not followed. A mismatch can be moved aside. It is not overwritten in place.
+## What is SkyeAR?
 
-None of this is a live venue connection by itself. Prices, RPC, signing, and models are expected to be plugged in. The composition root still exits when those transports are absent. The capabilities above are what the modules are written to perform once that wiring exists.
+SkyeAR is a Rust workspace split into `domains/`, `ports/`, `adapters/`, and `bins/`. The domains hold the trading logic; the ports are the contracts; the adapters are the outside world. A domain crate cannot depend on an adapter, so the order of operations is enforced by the dependency graph rather than by convention.
 
-## Watching the tree
+Three rules run through the tree. Advisory modules propose. Risk constrains. Safety authorizes. A chain adapter runs only a plan that safety has already accepted, and the signer is the only place a key is supposed to live. When a check cannot complete, the desk stops or asks a person — it does not guess.
 
-The command is `codebase-watchdog`. It lives in `skye-arr-main/bins/integrity`. The walk, the two signatures, the text scan, the decoys, the quarantine rename, and the Linux sandbox live in `skye-arr-main/adapters/integrity`. The choice to stop a proposal on a bad signature, a moved path, or a touched decoy lives with the other stop rules in `skye-arr-main/domains/safety`.
+Two of the three binaries are deliberately incomplete. `skye` exits 2 until chain transports are injected. `mission` exits 2 because no runner or manifest is wired. Only `codebase-watchdog` runs end to end today.
 
-A baseline counts only when both signatures verify. The private half is sealed with Argon2id and XChaCha20-Poly1305. `keygen`, `trap`, and `baseline` are not sandboxed. `check` and `watch` take the lock, load the public keys, and only then restrict the process. The command does not call Landlock itself.
+---
 
-`trap` writes read-only decoys under `<dir>/.watchdog_traps`. They count only after a later `baseline`. `--quarantine` moves a differing entry into `<dir>/.quarantine` and does not put a replacement where the file was. `--fast` compares size and whole-second mtime, and it cannot be combined with `--quarantine`.
+## Status at a glance
 
-From `skye-arr-main/`:
+**Research prototype.** Crates are `publish = false`. Live order routing is not enabled by the composition root.
+
+| | |
+|---|---|
+| Builds? | Yes (`cargo build --release`) |
+| Tests? | Yes (`cargo test`) |
+| `skye` (desk) runs? | Exits 2 — no chain transports injected |
+| `mission` (agent) runs? | Exits 2 — no runner or manifest wired |
+| `codebase-watchdog` runs? | Yes (`check`, `watch`, `baseline`, `keygen`, `trap`) |
+| Trades live? | No |
+
+### The desk refuses to start without transports
+
+`bins/skye/src/main.rs`:
+
+```rust
+fn main() {
+    let code = match compose() {
+        Ok(()) => 0,
+        Err(message) => {
+            eprintln!("[skye] {message}");
+            2
+        }
+    };
+    std::process::exit(code);
+}
+```
+
+```rust
+match wire(None, None, Vec::new()) {
+    Some(()) => Ok(()),
+    None => Err("composition root has no injected chain transports".into()),
+}
+```
+
+A successful cargo build -p skye produces a binary that compiles, starts, and exits 2. That is the intended behavior of the composition root today, not a bug.
+
+The mission CLI parses arguments, then refuses to run
+
+bins/mission/src/main.rs:
+
+```rust
+fn dispatch(
+    request: domain_mission::MissionRequest,
+    runner: Option<&domain_mission::MissionRunner>,
+    manifest: Option<domain_mission::IntegrityManifest>,
+) -> i32 {
+    match (runner, manifest) {
+        (Some(runner), Some(manifest)) => process_exit(runner, request, manifest),
+        _ => domain_mission::ExitDisposition::ConfigurationError as i32,
+    }
+}
+```
+
+The binary accepts <mission_id> <objective> [environment] [executor_provider_id] [observer_provider_id] [--dry-run], builds a MissionRequest, and then exits 2 because no runner or manifest is passed to dispatch.
+
+---
+
+Why SkyeAR?
+
+Trading systems usually hide their halt conditions. SkyeAR keeps them where you can read them, and the enforcement is in code rather than in a promise.
+
+The gates fail closed. A safety gate that cannot evaluate returns human review, not continue. A missing chain transport is a refused start, not a paper mode. An unverifiable seal is a red dashboard, not a warning.
+
+The domains cannot reach the chain. policy/dependency.md sets the matrix and review rejects a domain Cargo.toml that points outward. Landlock is named only inside adapters/integrity.
+
+The ordering is explicit. A sensory decision is journaled and the append acked before anything is dual-signed, and a dual-signed record is offered onward only after both succeed. That sequence lives in the domain crate, not in a caller.
+
+The unsafe surface is empty. unsafe_code = "forbid" on the workspace, #![forbid(unsafe_code)] in each crate, and Clippy denies unwrap, expect, and panic.
+
+---
+
+Key features
+
+Every claim below is backed by a snippet from the tree, taken from skye-arr-main.
+
+Safety pipeline — journal before seal, seal before chain
+
+domains/safety/src/safety_pipeline.rs is the execution coordinator. Risk and safety authorization precede every write and chain call; an error at either boundary stops the pipeline. The AuthorizedPlan is created only after journal.record_authorized returns Ok.
+
+```rust
+pub fn execute(
+    proposer: &P,
+    risk: &R,
+    authority: &S,
+    journal: &J,
+    chain: &C,
+) -> Result<(), PipelineError>
+where
+    P: ProposalSource,
+    R: RiskEvaluator,
+    S: SafetyAuthority,
+    J: ExecutionJournal,
+    C: ChainExecutor,
+{
+    let proposal = proposer.propose()?;
+    if !risk.evaluate(&proposal).map_err(|_| PipelineError::RiskUnavailable)? {
+        return Err(PipelineError::RiskRejected);
+    }
+    if !authority.authorize(&proposal).map_err(|_| PipelineError::SafetyUnavailable)? {
+        return Err(PipelineError::SafetyDenied);
+    }
+    journal.record_authorized(&proposal)?;
+    let plan = seal_authorized(proposal);
+    chain.execute_authorized(&plan)
+}
+```
+
+The chain trait does not accept a Proposal; it accepts an AuthorizedPlan, which can only come from seal_authorized.
+
+AuthorizedPlan — the type is the gate
+
+ports/chain/src/lib.rs defines the plan with a private field and a crate-private constructor. The comment states the single-call-site rule explicitly: seal_authorized is called only from the safety pipeline, and CI rejects any other call site.
+
+```rust
+#[derive(Debug)]
+pub struct AuthorizedPlan {
+    proposal: Proposal,
+}
+
+impl AuthorizedPlan {
+    pub(crate) fn new(proposal: Proposal) -> Self {
+        Self { proposal }
+    }
+
+    pub fn proposal(&self) -> &Proposal {
+        &self.proposal
+    }
+}
+
+pub fn seal_authorized(proposal: Proposal) -> AuthorizedPlan {
+    AuthorizedPlan::new(proposal)
+}
+
+pub trait ChainExecutor {
+    fn execute_authorized(&self, plan: &AuthorizedPlan) -> Result<(), PipelineError>;
+}
+```
+
+A chain adapter cannot be handed a raw proposal, because a raw proposal has no execute_authorized path.
+
+Compound safety gate — evaluation failure is human review
+
+domains/safety/src/compound_safety_gate.rs defines Action as exactly three states: Hitl, Throttle, Continue. The evaluate function takes the ledger, health, and regime statuses; if any status call returns Err, it routes to failure, and failure returns Hitl.
+
+```rust
+pub fn evaluate(&self) -> Decision {
+    let started = Instant::now();
+    {
+        let mut s = self.state.lock().unwrap();
+        if s.shutting_down {
+            return decision(Action::Hitl, Some("shutting_down"), Detail::empty(), self.started.elapsed());
+        }
+        while s.evaluating && !s.shutting_down {
+            s = self.cv.wait(s).unwrap();
+        }
+        if s.shutting_down {
+            return decision(Action::Hitl, Some("shutting_down"), Detail::empty(), self.started.elapsed());
+        }
+        s.evaluating = true;
+    }
+
+    let (result, journaled) = self.evaluate_inner();
+    // ...
+    result
+}
+```
+
+evaluate_inner calls self.failure(e) on every status error, and failure returns Action::Hitl. There is no continue on an unavailable check.
+
+Integrity verifier — constant-time compare and fail-closed manifest
+
+domains/safety/src/integrity_verifier.rs uses subtle::ConstantTimeEq for the digest comparison, so a mismatch cannot leak timing information.
+
+```rust
+pub fn verify(&self, resource: &str, expected: &str) -> Result<(), IntegrityError> {
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(IntegrityError("invalid expected digest".into()));
+    }
+    let actual = self.compute_hash(resource)?;
+    let pass = match (hex_bytes(expected), hex_bytes(&actual)) {
+        (Some(e), Some(a)) => bool::from(e.ct_eq(&a)),
+        _ => false,
+    };
+    {
+        let mut s = self.state.lock().map_err(|_| IntegrityError("lock poisoned".into()))?;
+        s.checks += 1;
+        s.last_check = Some(wall());
+        if !pass {
+            s.mismatches += 1;
+        }
+    }
+    self.journal.append("integrity_check", resource, self.timeout)?;
+    if pass {
+        Ok(())
+    } else {
+        Err(IntegrityError(format!("integrity mismatch: {resource}")))
+    }
+}
+```
+
+An invalid expected digest is rejected before hashing. A mismatch increments mismatches and returns Err, not a warning.
+
+System halt — journal the halt before cleanup
+
+domains/safety/src/system_halt.rs states the order in its crate doc: once triggered, the coordinator atomically blocks new work, journals the halt before cleanup, runs every registered cleanup handler, records failures, and returns a typed report.
+
+```rust
+pub struct HaltPolicy {
+    pub cleanup_timeout: Duration,
+    pub journal_timeout: Duration,
+    pub maximum_handlers: usize,
+    pub history_capacity: usize,
+    pub max_identifier_len: usize,
+}
+
+impl Default for HaltPolicy {
+    fn default() -> Self {
+        Self {
+            cleanup_timeout: Duration::from_secs(10),
+            journal_timeout: Duration::from_secs(2),
+            maximum_handlers: 128,
+            history_capacity: 256,
+            max_identifier_len: 256,
+        }
+    }
+}
+```
+
+The HaltReport carries cleanup_failures, so a cleanup handler that fails is counted rather than hidden.
+
+Architecture boundary enforcer — the dependency rule in code
+
+domains/safety/src/architecture_boundary_enforcer.rs scans source units for forbidden path fragments and forbidden imported symbols. The default policy protects domain, domain/risk, domain/strategy, domain/metabolic, domain/yield, core, fsm, application, and ports, and forbids /infra/ and /adapters/.
+
+```rust
+pub struct BoundaryPolicy {
+    pub strict: bool,
+    pub protected_roots: Vec<String>,
+    forbidden_path_fragments: Vec<String>,
+    forbidden_filename_patterns: Vec<String>,
+    forbidden_symbols: HashSet<String>,
+    pub maximum_file_bytes: usize,
+    pub maximum_violations: usize,
+    pub journal_timeout: Duration,
+    pub max_identifier_len: usize,
+}
+
+impl Default for BoundaryPolicy {
+    fn default() -> Self {
+        Self {
+            strict: true,
+            protected_roots: vec![
+                "domain".into(),
+                "domain/risk".into(),
+                "domain/strategy".into(),
+                "domain/metabolic".into(),
+                "domain/yield".into(),
+                "core".into(),
+                "fsm".into(),
+                "application".into(),
+                "ports".into(),
+            ],
+            forbidden_path_fragments: vec!["/infra/".into(), "/adapters/".into()],
+            forbidden_filename_patterns: vec![
+                "Adapter".into(),
+                "hsm".into(),
+                "wsManager".into(),
+                "apilimiter".into(),
+                "registry".into(),
+                "Telemetry".into(),
+                "quorum".into(),
+                "Poller".into(),
+                "Guard".into(),
+                "database".into(),
+                "schema".into(),
+            ],
+            forbidden_symbols: ["hsmSigner", "HsmSigner", "Database", "execSync", "spawnSync", "createWriteStream", "createReadStream"]
+                .into_iter().map(str::to_owned).collect(),
+            maximum_file_bytes: 2 * 1024 * 1024,
+            maximum_violations: 10_000,
+            journal_timeout: Duration::from_secs(2),
+            max_identifier_len: 512,
+        }
+    }
+}
+```
+
+A domain file that imports from /adapters/ or names hsmSigner is a violation, and strict: true means the violation is a hard error.
+
+Ethereum adapter — fee estimation is not exposure
+
+adapters/ethereum/src/Etherumadapter.rs separates fee estimation from explicit exposure registration. The source comment explains the correction: the original called fee estimation a possible exposure increase and opened a hold covenant on every estimate. The Rust adapter does not.
+
+```rust
+pub fn execution_profile(&self) -> &ExecutionProfile {
+    &self.profile
+}
+
+pub fn mev_strategy(&self) -> MevStrategy {
+    MevStrategy {
+        strategy: "flashbots_bundle",
+        tip_native_wei: 0,
+        fragment_threshold_wei: 5 * WEI_PER_ETH,
+        pressure_multiplier_milli: 1_000,
+        routing_preference: "PRIVATE",
+    }
+}
+
+pub fn mempool_config(&self) -> MempoolConfig {
+    MempoolConfig {
+        kind: "evm",
+        websocket_capable: true,
+        block_time_ms: 12_000,
+        private_routing: true,
+    }
+}
+
+pub fn estimate_fee(&self, urgency: Urgency) -> FeeEstimate {
+    let cached = self.state.lock().ok().and_then(|state| state.fee_cache.get(&urgency).cloned());
+    if let Some(entry) = &cached {
+        if entry.written.elapsed() <= self.config.fee_cache_ttl {
+            return entry.value.clone();
+        }
+    }
+    // ...
+}
+```
+
+The EthereumConfig default sets a 5-second RPC timeout, a 2-second journal timeout, a 30-second fee cache TTL, a 120-second maximum hold, and a 512-entry emergency queue. Transaction execution remains fail-closed until a concrete executor is injected.
+
+---
+
+Architecture
+
+```text
+Market data / external signals          (ports; not bundled)
+        │
+        ▼
+┌──────────────────┐
+│ Market           │  regime, short trend
+└────────┬─────────┘
+         ▼
+┌──────────────────┐
+│ Advisory         │  signals, sentiment, two-model agent
+└────────┬─────────┘
+         ▼
+┌──────────────────┐
+│ Risk             │  drawdown, exposure, leverage, asset quality
+└────────┬─────────┘
+         ▼
+┌──────────────────┐
+│ Safety           │  signed tree, boundaries, halt, human gate
+└────────┬─────────┘
+         ▼
+   Authorized plan → chain adapter, or halt
+```
+
+Authority, from policy/authority.md: advisory modules propose, risk constrains, safety authorizes. That file does not order a journal write relative to a chain call; the sensory layer does. The journal append must succeed, then the dual-signed record, before an outcome may be offered onward. See policy/sensory.md.
+
+Dependency rule, documented in policy/dependency.md: a domain crate does not depend on an adapter. Landlock is named only by adapters/integrity. bins/mission is the one binary that calls a domain crate, because it is the process that starts the mission. The repository has a Landlock lane proof workflow at .github/workflows/landlock-lanes.yml.
+
+The workspace has 30 members, including domains/*, ports/*, adapters/*, adapters/integrity/landlock-abi, and bins/{skye,integrity,mission}. The manifest enforces unsafe_code = "forbid" workspace-wide.
+
+---
+
+Safety model
+
+The intended order of operations is fixed. A later step never runs if an earlier step fails.
+
+Step 1 — Collect
+
+Market and venue data come in through injected ports. No adapter is bundled.
+
+Step 2 — Analyze
+
+Market and advisory analysis run. Advisory modules produce a proposal. They do not execute.
+
+Step 3 — Risk
+
+Risk and exposure limits are applied. The code default in RiskPolicy is a 20% global drawdown (200_000 ppm) and 60% exposure per area (600_000 ppm). Those are struct defaults, not a config file.
+
+Step 4 — Integrity
+
+Integrity and security checks run. A proposal is not offered to risk while the integrity port reports a bad signature, a path difference, or a touched decoy. Both Ed25519 and ML-DSA-65 must verify.
+
+Step 5 — Safety gate
+
+The compound safety gate returns one of three actions: continue, throttle, or human review. Evaluation failure maps to human review, never to continue.
+
+Step 6 — Chain
+
+A chain adapter runs only a plan that safety has already accepted. The signer is the only place secrets for that path are supposed to live.
+
+---
+
+What is not implemented as a running desk
+
+Five pieces of the safety model exist in code but are not reachable from the shipping binaries.
+
+1. Chain transports — bins/skye
+
+The process exits 2 with composition root has no injected chain transports. No adapter is constructed by the composition root.
+
+2. Operator lock, dual-signed manifest, two distinct model providers — domains/mission
+
+The rules exist on MissionRunner. bins/mission does not construct a runner or a manifest, so it exits 2 (ConfigurationError) after parsing arguments.
+
+3. Dry run — MissionRequest.dry_run
+
+A mode on the runner. It is not a bypass of the lock, the manifest, or the provider check, and the shipping binary never reaches the runner.
+
+4. Post-quantum seal — adapters/observe (CorePqVerifier)
+
+A failed seal forces a failed report. The dashboard is not started by bins/skye.
+
+5. Landlock + seccomp — adapters/integrity
+
+Only check and watch, after the lock is held and the public keys are loaded. See policy/confinement.md.
+
+There is no switch in this repository that turns those gates off.
+
+---
+
+Getting started
+
+Prerequisites
+
+· Rust 1.85 or newer (rust-version in the workspace manifest). Edition 2024.
+· Cargo.
+· Linux kernel with Landlock ABI v6 (Linux 6.12) if you intend to run codebase-watchdog check or watch. keygen, trap, and baseline are not sandboxed. A kernel that cannot enforce the ruleset exits; it does not run the check unconfined.
+
+No market-data vendor is bundled. Until a transport is injected, skye will not stay up.
+
+Build, test, lint
+
+From skye-arr-main/:
+
+```sh
+git clone https://github.com/SkyeARR/SkyeAR.git
+cd SkyeAR/skye-arr-main
+cargo build --release
+cargo test
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo fmt --all --check
+```
+
+The repository includes a Landlock lane proof workflow at .github/workflows/landlock-lanes.yml. There is no separate boundaries.yml or CodeQL workflow file in .github/workflows/.
+
+Run
+
+```sh
+# Desk composition root. Exits 2 until chain transports are injected.
+cargo run -p skye
+
+# Mission CLI. Parses arguments, then exits 2 because no runner or manifest is wired.
+# Arguments: <mission_id> <objective> [environment] [executor_provider_id] [observer_provider_id] [--dry-run]
+cargo run -p mission -- demo "describe the book" operator
+
+# Tree watcher. This binary does run. --help lists the subcommands.
+cargo run -p integrity --bin codebase-watchdog -- --help
+```
+
+The watcher’s --help output documents its exit codes, and the binary’s crate doc repeats them: 0 no differences, 1 differences reported, 2 fatal error, 3 Landlock ENOSYS, 4 Landlock ABI too old, 5 sandbox misconfigured.
+
+There is no paper-trading flag on skye and no config/local.toml. Replay of a recorded sensory stream is the path that does not touch a live venue; see policy/sensory.md.
+
+---
+
+Watching the tree
+
+The command is codebase-watchdog (bins/integrity). The walk, the two signatures, the text scan, the decoys, the quarantine rename, and the Linux sandbox live in adapters/integrity. The choice to stop a proposal on a bad signature, a moved path, or a touched decoy lives in domains/safety.
+
+A baseline counts only when both signatures verify. trap writes read-only decoys under <dir>/.watchdog_traps; they count only after a later baseline. --quarantine moves a differing entry into <dir>/.quarantine and does not put a replacement where the file was. --fast compares size and whole-second mtime, and cannot be combined with --quarantine. Changed text files are scanned for a few dangerous patterns. The file is not run, and a symlink is not followed.
+
+From skye-arr-main/:
 
 ```sh
 cargo run -p integrity --bin codebase-watchdog -- keygen --out-dir keys
@@ -36,78 +527,117 @@ cargo run -p integrity --bin codebase-watchdog -- check <dir> --public-key keys/
 cargo run -p integrity --bin codebase-watchdog -- watch <dir> --public-key keys/default.pub --interval 5
 ```
 
-Exit 0 when nothing differs, 1 when a difference is reported, 2 on a fatal error.
+check and watch take the lock, load the public keys, and only then restrict the process. The binary does not call Landlock itself. SKYE_HEARTBEAT_PATH, when set, is the fifo the supervisor uses for liveness, because the sandboxed process is not allowed to signal outside its domain.
 
-## Where to look
+---
 
-The Cargo workspace is `skye-arr-main/`. Commands below are run from there. Edition 2024, Rust 1.85, no `unsafe`.
+Repository layout
 
-| Path | What is there |
-|---|---|
-| `domains/market` | Regime and the short trend. |
-| `domains/advisory` | New etchings and inscriptions, other bidders, signals, emotion, courage, the two-model agent, and inference routing. |
-| `domains/risk` | Drawdown, leverage, the daily target, the cash buffer, asset quality, wallet scores. |
-| `domains/capital` | The book: positions, evaluations, nonces, account and price events. |
-| `domains/execution` | Posture, hops, entry, exit, fees, staggered submission, account sequence, UTXO reservation, the empty-account sweep. |
-| `domains/safety` | The stop rules, including the signed-tree check, import boundaries, the halt, and the gate that can hand a decision to a person. |
-| `domains/observe` | Audit, metrics, prices, replay, continuity, the dashboard, the supervised worker. |
-| `domains/gateway` | The API in front of missions, backtests, and proposed changes. |
-| `domains/mission` | The mission itself. Starting it is `bins/mission`. |
-| `domains/foundation` | Shared identity, the hot-path buffer, the running mean, the Kalman update. |
-| `ports/` | Contracts the desk calls or offers. The chain contract has no sockets in it. |
-| `adapters/chain` | Bitcoin transactions, Ethereum broadcast, shared chain identity, the priority lane. |
-| `adapters/ethereum` | Ethereum identity and fee estimates. Closed until an executor is supplied. |
-| `adapters/solana` | Broadcast, bundles, and shred ingest. One 1228-byte datagram per slot. Parsing is left to the consumer. |
-| `adapters/utxo` | UTXO routing. |
-| `adapters/rpc` | Which endpoint to use, and reads that stop when the answer is not good enough. |
-| `adapters/model` | The call site for a model provider. |
-| `adapters/observe` | Operator-facing facades, and the post-quantum check the dashboard turns red on. |
-| `adapters/integrity` | The tree watcher, including `scan.rs`. |
-| `bins/skye` | Starts the desk and plugs the outside pieces in. No trading rule lives here. |
-| `bins/integrity` | How an operator or a test starts the tree watcher. |
-| `bins/mission` | Arguments, signals, and the process exit for a mission. |
-| `policy/` | Short notes on authority, the watched tree, which crate may depend on which, and where Landlock is allowed. |
+Commands below are run from skye-arr-main/.
 
-A domain crate does not depend on an adapter. Landlock is named only by `adapters/integrity`. `bins/mission` is the one binary that calls a domain crate, because it is the process that starts the mission.
+Domains
 
-## Finding a piece
+· domains/market — regime and the short trend.
+· domains/advisory — new etchings and inscriptions, other bidders, signals, emotion, courage, the two-model agent, and inference routing.
+· domains/risk — drawdown, leverage, the daily target, the cash buffer, asset quality, wallet scores.
+· domains/capital — the book: positions, evaluations, nonces, account and price events.
+· domains/execution — posture, hops, entry, exit, fees, staggered submission, account sequence, UTXO reservation, the empty-account sweep.
+· domains/safety — stop rules: signed-tree check, import boundaries, the halt, and the gate that can hand a decision to a person.
+· domains/sensory — journal-then-sign decisions. No chain calls.
+· domains/observe — audit, metrics, prices, replay, continuity, the dashboard, the supervised worker.
+· domains/gateway — the API in front of missions, backtests, and proposed changes.
+· domains/mission — the mission itself. The process edge is bins/mission.
+· domains/foundation — shared identity, the hot-path buffer, the running mean, the Kalman update.
 
-| If you want | Look in |
-|---|---|
-| Regime, trend | `domains/market/src/regime_detector.rs`, `trend_tracker.rs` |
-| New assets | `domains/advisory/src/discovery_poller.rs` |
-| Other bidders | `domains/advisory/src/competitive_intelligence.rs` |
-| Turning a candidate into an intent | `domains/advisory/src/autonomous_signal_generator.rs` |
-| Leverage | `domains/risk/src/adaptive_leverage_engine.rs` |
-| Who issued it, who holds it | `domains/risk/src/asset_quality_filter.rs` |
-| Wallet scores | `domains/risk/src/reputation.rs` |
-| Daily target, cash buffer | `domains/risk/src/obligation_engine.rs`, `dynamic_buffer_calculator.rs` |
-| The book | `domains/capital/src/runtime_state.rs`, `portfolio_state_tracker.rs` |
-| Press, yield, cool, defend, hold | `domains/execution/src/execution_clutch.rs` |
-| The serialized decision | `domains/execution/src/transm.rs` |
-| Hops | `domains/execution/src/yield_arb_con.rs` |
-| Confirmed entry, the open position, the exit | `domains/execution/src/confirmed_liquidity_entry.rs`, `liquidity_opportunity_service.rs`, `position_exit_manager.rs` |
-| Staggered submission and tips | `domains/execution/src/mev_e.rs` |
-| Fee ceiling | `domains/execution/src/fee_viability_adapter.rs` |
-| Account sequence, rebuild, UTXO hold, empty accounts | `domains/execution/src/nonce_manager.rs`, `transaction_sequencer.rs`, `transaction_reconstructor.rs`, `utxo_reservation_manager.rs`, `account_recovery_sweeper.rs` |
-| The signer | `domains/execution/src/aggregated_swap_service.rs` |
-| Shutting the book | `domains/risk/src/risk_conductor.rs`, `domains/safety/src/system_halt.rs` |
-| Handing a decision to a person | `domains/safety/src/compound_safety_gate.rs` |
-| Refusing a chain call that was not authorized | `domains/safety/src/safety_pipeline.rs` |
-| The two-model agent | `domains/advisory/src/dual_persona_agent.rs` |
-| Starting that mission | `bins/mission`, body in `domains/mission/src/mission_runner.rs` |
-| Explaining a surprise, attacking its own settings | `domains/advisory/src/abductive_hypothesis_engine.rs`, `self_adversary_engine.rs`, `selfelvloop.rs` |
-| Routing a model call | `domains/advisory/src/mind_router.rs`, `ports/model` |
-| Emotion, one exploratory position | `domains/advisory/src/emotion_engine.rs`, `courage_engine.rs` |
-| The board | `domains/observe/src/skye_ar_dashboard.rs` |
-| Looking without changing anything | `domains/observe/src/passive_auditor_engine.rs`, `auditor.rs` |
-| Prices, replay, continuity | `domains/observe/src/poracle.rs`, `replay.rs`, `continuity_store.rs`, `skye_ar_continuity.rs` |
-| The API | `domains/gateway/src/skyear_api.rs` |
-| Bitcoin, Ethereum broadcast, Solana, shreds | `adapters/chain`, `adapters/ethereum`, `adapters/solana` |
-| Balances, quotes, swaps, as a contract | `ports/chain/src/btcface.rs` |
-| A trading or yield worker, as a contract | `ports/bot/src/bot_port.rs` |
-| Priority cost, ordering, ledger lag, venue integrity, a capital hold | `ports/safety/src/execution_safety_port.rs` |
+Ports
 
-## License
+· ports/ — contracts the desk calls or offers. The chain contract has no sockets in it.
 
-SkyeAR is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
+Adapters
+
+· adapters/chain — Bitcoin transactions, Ethereum broadcast, shared chain identity, the priority lane.
+· adapters/ethereum — Ethereum identity and fee estimates. Closed until an executor is supplied.
+· adapters/solana — broadcast, bundles, and shred ingest. One 1228-byte datagram per slot. Parsing is left to the consumer.
+· adapters/utxo — UTXO routing.
+· adapters/rpc — which endpoint to use, and reads that stop when the answer is not good enough.
+· adapters/model — the call site for a model provider.
+· adapters/observe — operator-facing facades, and the post-quantum check the dashboard turns red on.
+· adapters/sensory — exchange client and dual-signed sensory records.
+· adapters/integrity — the tree watcher, including scan.rs.
+
+Binaries
+
+· bins/skye — starts the desk and names the outside pieces. No trading rule lives here.
+· bins/integrity — how an operator starts the tree watcher.
+· bins/mission — arguments, signals, and the process exit for a mission.
+
+Policy
+
+· policy/ — authority, the watched tree, which crate may depend on which, Landlock, and the sensory pipeline.
+
+Finding a piece
+
+· Regime, trend → domains/market/src/regime_detector.rs, trend_tracker.rs
+· New assets → domains/advisory/src/discovery_poller.rs
+· Other bidders → domains/advisory/src/competitive_intelligence.rs
+· Turning a candidate into an intent → domains/advisory/src/autonomous_signal_generator.rs
+· Leverage → domains/risk/src/adaptive_leverage_engine.rs
+· Who issued it, who holds it → domains/risk/src/asset_quality_filter.rs
+· Wallet scores → domains/risk/src/reputation.rs
+· Daily target, cash buffer → domains/risk/src/obligation_engine.rs, dynamic_buffer_calculator.rs
+· Shutting the book → domains/risk/src/risk_conductor.rs, domains/safety/src/system_halt.rs
+· The book → domains/capital/src/runtime_state.rs, portfolio_state_tracker.rs
+· Hot, yield, cool, defensive, hold → domains/execution/src/execution_clutch.rs (Pathway)
+· Hops → domains/execution/src/yield_arb_con.rs
+· Confirmed entry, the open position, the exit → domains/execution/src/confirmed_liquidity_entry.rs, liquidity_opportunity_service.rs, position_exit_manager.rs
+· Fee ceiling → domains/execution/src/fee_viability_adapter.rs
+· The signer → domains/execution/src/aggregated_swap_service.rs
+· Handing a decision to a person → domains/safety/src/compound_safety_gate.rs
+· Refusing a chain call that was not authorized → domains/safety/src/safety_pipeline.rs
+· The two-model agent → domains/advisory/src/dual_persona_agent.rs
+· Starting that mission → bins/mission, body in domains/mission/src/mission_runner.rs
+· Routing a model call → domains/advisory/src/mind_router.rs, ports/model
+· The board → domains/observe/src/skye_ar_dashboard.rs
+· Looking without changing anything → domains/observe/src/passive_auditor_engine.rs, auditor.rs
+· Prices, replay, continuity → domains/observe/src/poracle.rs, replay.rs, continuity_store.rs
+· The API → domains/gateway/src/skyear_api.rs
+· Post-quantum dashboard check → adapters/observe/src/core_pq_adapter.rs
+· Sensory pipeline → domains/sensory, adapters/sensory, policy/sensory.md
+
+---
+
+Configuration
+
+There is no config file in the repository. Do not commit secrets.
+
+Values are loaded into Zeroizing and nothing is hardcoded. They are still visible to anything that can read the process environment (/proc/<pid>/environ). Prefer a sealed store before any real key lives here. The sensory adapter does not call a chain method; loading these variables does not start a trade.
+
+The API dispatch core (domains/gateway) takes its key and operator grant as ApiPolicy fields, not environment variables. Routes that need the operator grant on top of a normal API key: /gate/resume, /oracle/unlock, /api/agent/mission, /api/evolution/propose, /sensory/alert, /sensory/halt. A normal API key on those routes is rejected.
+
+Risk limits, venue allowlists, and model routing are types in the domain crates (RiskPolicy, RunnerPolicy, AgentPolicy, GatePolicy). They are not a documented operator file yet.
+
+The two-model agent defaults (domains/advisory): 8 turns, a reflection every 3 turns, a 400s model timeout, a 180s sandbox timeout. The mission runner default is 20 turns and refuses the same provider id for executor and observer unless allow_same_provider is set. The shipping mission binary does not apply those defaults, because it never builds the runner.
+
+---
+
+Contributing
+
+There is no CONTRIBUTING.md and no code of conduct in the repository yet. But feel free to contribute. Pull requests are still checked.
+
+Useful places to work: safety-gate failure tests, venue adapters behind the existing ports, deterministic replay, and documentation that names the file a behavior lives in.
+
+---
+
+Security
+
+This repository does not publish a security contact or a SECURITY.md yet.
+
+Treat the following as sensitive: watchdog private keys (keys/default.key), SKYE_API_KEY, SKYE_API_SECRET, SKYE_SIGN_PASSPHRASE, and any operator-grant credential for the API. The watchdog private key is passphrase-sealed; the environment variables are not.
+
+Live trading is not enabled by the binaries in this tree. A fork that injects transports changes that, and is outside what this repository guarantees.
+
+---
+
+License
+
+Apache License 2.0. See LICENSE.
