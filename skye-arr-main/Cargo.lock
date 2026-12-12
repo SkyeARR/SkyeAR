@@ -36,6 +36,7 @@ dependencies = [
  "sha3",
  "signal-lane",
  "subtle",
+ "tempfile",
  "walkdir",
  "zeroize",
 ]

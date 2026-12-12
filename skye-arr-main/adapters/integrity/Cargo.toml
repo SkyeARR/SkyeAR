@@ -19,6 +19,7 @@ regex = "1"
 rayon = "1"
 walkdir = "2"
 chrono = "0.4"
+tempfile = { workspace = true }
 ed25519-dalek = { version = "2", features = ["rand_core", "zeroize"] }
 fips204 = "0.5"
 argon2 = "0.5"
