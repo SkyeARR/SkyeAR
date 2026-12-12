@@ -12,6 +12,8 @@
 //! These root files are not signed: `.watchdog_baseline.json`,
 //! `.watchdog_baseline.json.tmp`, `.watchdog_alerts.log`, `.watchdog.lock`.
 //! The same names in a subdirectory are signed.
+//! The latest baseline digest is also recorded outside the watched root so an
+//! older signed baseline cannot be replayed.
 //!
 //! `--fast` compares size and whole-second mtime for ordinary files.
 //! It does not hash those files. Decoys, dependency manifests, and
@@ -213,6 +215,8 @@ pub struct Watchdog {
     quarantine: bool,
     trusted_pubs: Vec<PublicBundle>,
     baseline_path: PathBuf,
+    baseline_state_path: PathBuf,
+    latest_baseline: RefCell<Option<String>>,
     alert_path: PathBuf,
     quar_dir: PathBuf,
     state_path: PathBuf,
@@ -239,8 +243,20 @@ impl Watchdog {
     pub fn new(root: PathBuf, quarantine: bool, trusted_pubs: Vec<PublicBundle>) -> Result<Self> {
         let root = fs::canonicalize(&root)
             .with_context(|| format!("cannot canonicalize {}", root.display()))?;
+        let baseline_state_path = baseline_state_path(&root);
+        let latest_baseline = match fs::read_to_string(&baseline_state_path) {
+            Ok(digest) => Some(digest.trim().to_owned()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(err) => {
+                return Err(err).with_context(|| {
+                    format!("read latest baseline state {}", baseline_state_path.display())
+                });
+            }
+        };
         Ok(Self {
             baseline_path: root.join(".watchdog_baseline.json"),
+            baseline_state_path,
+            latest_baseline: RefCell::new(latest_baseline),
             alert_path: root.join(".watchdog_alerts.log"),
             quar_dir: root.join(".quarantine"),
             state_path: root
@@ -348,7 +364,7 @@ impl Watchdog {
         let bytes = serde_json::to_vec_pretty(&bf)?;
         let parsed: BaselineFile = serde_json::from_slice(&bytes)?;
         let n = parsed.files.len();
-        self.verify_parsed(&parsed)?;
+        self.verify_signed_baseline(&parsed)?;
         write_baseline_atomic(&self.baseline_path, &bytes)?;
         write_trusted_state(
             &self.state_path,
@@ -407,6 +423,17 @@ impl Watchdog {
     }
 
     fn verify_parsed(&self, bf: &BaselineFile) -> Result<BTreeMap<String, FileEntry>> {
+        let files = self.verify_signed_baseline(bf)?;
+        if self.latest_baseline.borrow().as_deref() != Some(bf.files_sha3_512.as_str()) {
+            bail!(
+                "baseline is not the latest authorized snapshot; expected state at {}",
+                self.baseline_state_path.display()
+            );
+        }
+        Ok(files)
+    }
+
+    fn verify_signed_baseline(&self, bf: &BaselineFile) -> Result<BTreeMap<String, FileEntry>> {
         if bf.version != BASELINE_VERSION {
             bail!("baseline version {} is not {BASELINE_VERSION}", bf.version);
         }
@@ -814,6 +841,13 @@ impl Watchdog {
 
 fn files_digest(map: &BTreeMap<String, FileEntry>) -> Result<String> {
     Ok(hex::encode(Sha3_512::digest(serde_json::to_vec(map)?)))
+}
+
+fn baseline_state_path(root: &Path) -> PathBuf {
+    let root_id = hex::encode(Sha3_256::digest(root.as_os_str().to_string_lossy().as_bytes()));
+    root.parent()
+        .unwrap_or_else(|| Path::new("/"))
+        .join(format!(".codebase-watchdog-{root_id}.state"))
 }
 
 fn fingerprint(
@@ -1354,9 +1388,31 @@ mod baseline_tests {
         let pub_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/public.pub");
         let pk = crypto::load_public(&pub_path).unwrap();
         let wd = Watchdog::new(root, false, vec![pk]).unwrap();
-        let files = wd.load_and_verify_baseline().unwrap();
+        let baseline = fs::read(wd.baseline_path.clone()).unwrap();
+        let parsed: BaselineFile = serde_json::from_slice(&baseline).unwrap();
+        let files = wd.verify_signed_baseline(&parsed).unwrap();
         assert!(files.contains_key("policy.txt"));
         assert!(files.contains_key("nested/data.txt"));
+    }
+
+    #[test]
+    fn an_older_signed_baseline_cannot_be_replayed() {
+        let root = temp_dir("replay");
+        fs::write(root.join("keep.txt"), b"v1").unwrap();
+        let (sk, pk) = keys();
+        let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
+        wd.snapshot(&sk, &pk).unwrap();
+        let old_baseline = fs::read(root.join(".watchdog_baseline.json")).unwrap();
+
+        fs::write(root.join("keep.txt"), b"v2").unwrap();
+        wd.snapshot(&sk, &pk).unwrap();
+        fs::write(root.join("keep.txt"), b"v1").unwrap();
+        fs::write(root.join(".watchdog_baseline.json"), old_baseline).unwrap();
+
+        let err = wd.collect_alerts(false).unwrap_err();
+        assert!(format!("{err:#}").contains("not the latest authorized snapshot"));
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_file(wd.baseline_state_path);
     }
 
     #[test]
