@@ -460,30 +460,47 @@ Data enters through ports, passes through four domain layers in order, and leave
 **Dependency rule**, documented in [policy/dependency.md](skye-arr-main/policy/dependency.md): a domain crate does not depend on an adapter. Landlock is named only by `adapters/integrity`. `bins/mission` is the one binary that calls a domain crate, because it is the process that starts the mission. The repository has a Landlock lane proof workflow at [.github/workflows/landlock-lanes.yml](.github/workflows/landlock-lanes.yml).
 
 The workspace has 30 members, including `domains/*`, `ports/*`, `adapters/*`, `adapters/integrity/landlock-abi`, and `bins/{skye,integrity,mission}`. The manifest enforces `unsafe_code = "forbid"` workspace-wide.
-
-What is not implemented as a running desk
+### What is not implemented as a running desk
 
 Five pieces of the safety model exist in code but are not reachable from the shipping binaries.
 
-1. Chain transports — bins/skye
-
-The process exits 2 with composition root has no injected chain transports. No adapter is constructed by the composition root.
-
-2. Operator lock, dual-signed manifest, two distinct model providers — domains/mission
-
-The rules exist on MissionRunner. bins/mission does not construct a runner or a manifest, so it exits 2 (ConfigurationError) after parsing arguments.
-
-3. Dry run — MissionRequest.dry_run
-
-A mode on the runner. It is not a bypass of the lock, the manifest, or the provider check, and the shipping binary never reaches the runner.
-
-4. Post-quantum seal — adapters/observe (CorePqVerifier)
-
-A failed seal forces a failed report. The dashboard is not started by bins/skye.
-
-5. Landlock + seccomp — adapters/integrity
-
-Only check and watch, after the lock is held and the public keys are loaded. See policy/confinement.md.
+<table>
+  <thead>
+    <tr><th>Piece</th><th>Where it lives</th><th>What the binary does today</th><th>Why it is inert</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Chain transports</strong></td>
+      <td><code>bins/skye</code></td>
+      <td>Exits 2 with <code>composition root has no injected chain transports</code>.</td>
+      <td>The composition root constructs no adapter.</td>
+    </tr>
+    <tr>
+      <td><strong>Operator lock, dual-signed manifest, two distinct model providers</strong></td>
+      <td><code>domains/mission</code></td>
+      <td>Exits 2 with <code>ConfigurationError</code> after parsing arguments.</td>
+      <td>The rules exist on <code>MissionRunner</code>; the binary never builds a runner or a manifest.</td>
+    </tr>
+    <tr>
+      <td><strong>Dry run</strong></td>
+      <td><code>MissionRequest.dry_run</code></td>
+      <td>Not reachable.</td>
+      <td>A runner mode, not a bypass. The shipping binary never reaches the runner.</td>
+    </tr>
+    <tr>
+      <td><strong>Post-quantum seal</strong></td>
+      <td><code>adapters/observe</code> (<code>CorePqVerifier</code>)</td>
+      <td>A failed seal forces a failed report.</td>
+      <td>The dashboard is not started by <code>bins/skye</code>.</td>
+    </tr>
+    <tr>
+      <td><strong>Landlock + seccomp</strong></td>
+      <td><code>adapters/integrity</code></td>
+      <td>Active only for <code>check</code> and <code>watch</code>.</td>
+      <td>Runs after the lock is held and the public keys are loaded. <code>keygen</code>, <code>trap</code>, and <code>baseline</code> are not sandboxed.</td>
+    </tr>
+  </tbody>
+</table>
 
 There is no switch in this repository that turns those gates off.
 
