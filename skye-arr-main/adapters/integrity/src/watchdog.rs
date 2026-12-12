@@ -66,7 +66,7 @@ pub(crate) enum Severity {
 }
 
 fn read_regular_nofollow(path: &Path, limit: u64) -> Result<Vec<u8>> {
-    let mut file = open_nofollow(path).with_context(|| format!("open {}", path.display()))?;
+    let file = open_nofollow(path).with_context(|| format!("open {}", path.display()))?;
     let meta = file
         .metadata()
         .with_context(|| format!("metadata opened file {}", path.display()))?;
@@ -114,7 +114,7 @@ pub fn open_regular_beneath(root: &File, relative: &Path) -> Result<File> {
             };
             let fd = openat(
                 directory.as_fd(),
-                name,
+                *name,
                 OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::empty(),
             )
@@ -127,7 +127,7 @@ pub fn open_regular_beneath(root: &File, relative: &Path) -> Result<File> {
         };
         let fd = openat(
             directory.as_fd(),
-            name,
+            *name,
             OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
             Mode::empty(),
         )
@@ -1877,7 +1877,7 @@ mod baseline_tests {
         fs::write(root.join(first), b"same").unwrap();
         let (sk, pk) = keys();
         let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
-        wd.snapshot(&sk, &pk).unwrap();
+        snapshot_or_skip_without_append_only!(&wd, &sk, &pk);
         fs::remove_file(root.join(first)).unwrap();
         fs::write(root.join(second), b"same").unwrap();
 
@@ -1896,7 +1896,7 @@ mod baseline_tests {
         let listener = UnixListener::bind(&socket).unwrap();
         let (sk, pk) = keys();
         let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
-        wd.snapshot(&sk, &pk).unwrap();
+        snapshot_or_skip_without_append_only!(&wd, &sk, &pk);
         drop(listener);
         fs::remove_file(&socket).unwrap();
         fs::write(&socket, b"codebase-watchdog/type/socket").unwrap();
@@ -1954,7 +1954,7 @@ mod baseline_tests {
         symlink("hook-target", root.join(".git/hooks")).unwrap();
         let (sk, pk) = keys();
         let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
-        wd.snapshot(&sk, &pk).unwrap();
+        snapshot_or_skip_without_append_only!(&wd, &sk, &pk);
         assert!(wd.collect_alerts(false).unwrap().is_empty());
         fs::remove_file(root.join(".git/hooks")).unwrap();
         symlink("different-hooks", root.join(".git/hooks")).unwrap();
@@ -1970,7 +1970,7 @@ mod baseline_tests {
         fs::write(root.join(".git/config"), b"[core]\n\thooksPath = hooks\n").unwrap();
         let (sk, pk) = keys();
         let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
-        wd.snapshot(&sk, &pk).unwrap();
+        snapshot_or_skip_without_append_only!(&wd, &sk, &pk);
         fs::write(root.join(".git/config"), b"[core]\n\thooksPath = /tmp/hooks\n").unwrap();
         let alerts = wd.collect_alerts(false).unwrap();
         assert!(alerts.iter().any(|entry| entry.rel == ".git/config"), "{alerts:?}");

@@ -329,6 +329,13 @@ impl<J: Journal, P: FallbackStore> PriceOracle<J, P> {
         self.ensure_running()?;
         let symbol = normalize_symbol(symbol, self.config.max_symbol_len)?;
         self.require_registered(&symbol)?;
+        {
+            let hierarchy = self.hierarchy.read().map_err(lock_error)?;
+            if hierarchy.get(&symbol).map(|state| state.locked(Instant::now())).unwrap_or(false) {
+                bump(&self.metrics, |m| m.fail_closed_blocks += 1);
+                return Err(OracleError::new(ErrorKind::HierarchyDegradationLock, "valuation hierarchy is locked", false));
+            }
+        }
         if let Some((price, age)) = self.cache.lock().map_err(lock_error)?.map.get(&symbol).map(|e| (e.price, e.written.elapsed())) {
             if age <= self.config.cache_ttl { bump(&self.metrics, |m| m.cache_hits += 1); return Ok(price); }
             if age <= self.config.cache_stale { bump(&self.metrics, |m| m.cache_stale += 1); return Ok(price); }

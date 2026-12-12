@@ -496,7 +496,7 @@ fn kill_and_fcntl_prog(matched: u32) -> Vec<libc::sock_filter> {
     }
     // ioctl(2) aliases F_SETOWN/SIOCSPGRP and FIOASYNC for file descriptors
     // that support SIGIO; deny these alternate arms as well.
-    const IOCTL_OWNER_SKIP: usize = 6;
+    const IOCTL_OWNER_SKIP: usize = 8;
     const _: () = assert!(IOCTL_OWNER_SKIP <= u8::MAX as usize);
     prog.push(jump(
         jeq,
@@ -505,7 +505,8 @@ fn kill_and_fcntl_prog(matched: u32) -> Vec<libc::sock_filter> {
         IOCTL_OWNER_SKIP as u8,
     ));
     prog.push(stmt(ld, OFF_ARG1));
-    for request in [0x8902u32, 0x5452u32] {
+    // FIOSETOWN (0x8901), SIOCSPGRP (0x8902), FIOASYNC (0x5452).
+    for request in [0x8901u32, 0x8902u32, 0x5452u32] {
         prog.push(jump(jeq, request, 0, 1));
         prog.push(stmt(ret, user));
     }
