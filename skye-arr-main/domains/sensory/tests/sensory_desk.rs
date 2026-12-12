@@ -83,16 +83,28 @@ fn happy_path_journals_then_signs_then_accepts() {
     let desk = desk();
     let outcome = desk.observe(&snap(T0, 100, 100.0, 100.01)).expect("observe");
     assert_eq!(outcome.decision.action, SensoryAction::Hold);
-    assert!(outcome.journal_ack);
-    assert!(outcome.dual_signed);
-    assert!(!outcome.sensory_degraded);
-    assert!(!outcome.journal_id.is_empty());
+    assert!(outcome.journal_ack());
+    assert!(outcome.dual_signed());
+    assert!(!outcome.sensory_degraded());
+    assert!(!outcome.journal_id().is_empty());
     assert_eq!(desk.journal().proposals.lock().expect("lock").len(), 1);
     assert_eq!(desk.sink().records.lock().expect("lock").len(), 1);
     let status = desk.status();
     assert_eq!(status.last_action, Some(SensoryAction::Hold));
     assert_eq!(status.records_written, 1);
     assert_eq!(status.signer_key_id, "test-key");
+}
+
+#[test]
+fn inverted_books_are_halted_and_spread_halt_takes_precedence() {
+    let desk = desk();
+    let inverted = desk.observe(&snap(T0, 100, 101.0, 99.0)).expect("inverted book");
+    assert_eq!(inverted.decision.action, SensoryAction::Halt);
+
+    let both_thresholds = desk.observe(&snap(T0 + 1, 9_000, 100.0, 100.5))
+        .expect("both thresholds exceeded");
+    assert_eq!(both_thresholds.decision.action, SensoryAction::Halt);
+    assert!(both_thresholds.decision.reason.contains("spread"));
 }
 
 #[test]
@@ -104,9 +116,9 @@ fn journal_failure_halts_decision_and_preserves_prior_state() {
     desk.journal().set_fail(true);
     let outcome = desk.observe(&snap(T0 + 1, 9_000, 100.0, 100.01)).expect("observe");
     assert_eq!(outcome.decision.action, SensoryAction::Halt);
-    assert!(!outcome.journal_ack);
-    assert!(!outcome.dual_signed);
-    assert!(outcome.sensory_degraded);
+    assert!(!outcome.journal_ack());
+    assert!(!outcome.dual_signed());
+    assert!(outcome.sensory_degraded());
     // Prior accepted state unchanged; no new record written.
     let status = desk.status();
     assert_eq!(status.last_action, Some(SensoryAction::Hold));
@@ -121,9 +133,9 @@ fn sink_failure_is_fail_closed_and_degraded() {
     desk.sink().set_fail(true);
     let outcome = desk.observe(&snap(T0, 100, 100.0, 100.01)).expect("observe");
     assert_eq!(outcome.decision.action, SensoryAction::Halt);
-    assert!(outcome.journal_ack);
-    assert!(!outcome.dual_signed);
-    assert!(outcome.sensory_degraded);
+    assert!(outcome.journal_ack());
+    assert!(!outcome.dual_signed());
+    assert!(outcome.sensory_degraded());
     assert!(desk.status().last_action.is_none());
 }
 
@@ -165,7 +177,7 @@ fn replay_is_deterministic_for_the_same_stream() {
             .replay(&stream)
             .expect("replay")
             .iter()
-            .map(|o| (o.decision.symbol.clone(), o.decision.action, o.decision.score_ppm, o.journal_id.clone()))
+            .map(|o| (o.decision.symbol.clone(), o.decision.action, o.decision.score_ppm, o.journal_id().to_owned()))
             .collect::<Vec<_>>()
     };
     let first = run();
@@ -230,7 +242,7 @@ fn proposal_source_only_from_fully_evidenced_outcomes() {
     assert!(failed.into_proposal_source().is_none());
     desk3.journal().set_fail(false);
     let later = desk3.observe(&snap(T0 + 2, 6_000, 100.0, 100.01)).expect("observe");
-    assert!(later.journal_ack && later.dual_signed && later.sensory_degraded);
+    assert!(later.journal_ack() && later.dual_signed() && later.sensory_degraded());
     assert!(later.into_proposal_source().is_none());
     assert_eq!(desk3.status().last_action, Some(SensoryAction::Hold));
 

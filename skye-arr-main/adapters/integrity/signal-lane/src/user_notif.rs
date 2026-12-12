@@ -494,6 +494,22 @@ fn kill_and_fcntl_prog(matched: u32) -> Vec<libc::sock_filter> {
         prog.push(jump(jeq, nr as u32, 0, 1));
         prog.push(stmt(ret, eperm));
     }
+    // ioctl(2) aliases F_SETOWN/SIOCSPGRP and FIOASYNC for file descriptors
+    // that support SIGIO; deny these alternate arms as well.
+    const IOCTL_OWNER_SKIP: usize = 6;
+    const _: () = assert!(IOCTL_OWNER_SKIP <= u8::MAX as usize);
+    prog.push(jump(
+        jeq,
+        libc::SYS_ioctl as u32,
+        0,
+        IOCTL_OWNER_SKIP as u8,
+    ));
+    prog.push(stmt(ld, OFF_ARG1));
+    for request in [0x8902u32, 0x5452u32] {
+        prog.push(jump(jeq, request, 0, 1));
+        prog.push(stmt(ret, user));
+    }
+    prog.push(stmt(ret, allow));
     // not fcntl: skip the owner tail and land on the ALLOW that follows it.
     // The skip is the tail's length. A longer or shorter tail does not
     // compile against FCNTL_OWNER_SKIP, so F_SETOWN cannot fall through

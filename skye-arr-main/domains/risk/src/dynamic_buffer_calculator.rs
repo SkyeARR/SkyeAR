@@ -157,7 +157,33 @@ impl DynamicBufferCalculator {
         result.map(|(price,stale,fallback)|(price,false,stale,fallback))
     }
     pub fn stats(&self)->BufferStats{let mut s=self.state.lock().unwrap();s.stats.cache_size=s.cache.len();s.stats.uptime_ms=ms(self.started.elapsed());s.stats.clone()}
-    pub fn status(&self)->BufferStatus{let s=self.state.lock().unwrap();BufferStatus{component:"DynamicBufferCalculator",version:VERSION,healthy:!s.shutting_down,shutting_down:s.shutting_down,stats:self.stats(),wall_ms:wall()}}
+    pub fn status(&self)->BufferStatus{let mut s=self.state.lock().unwrap();s.stats.cache_size=s.cache.len();s.stats.uptime_ms=ms(self.started.elapsed());BufferStatus{component:"DynamicBufferCalculator",version:VERSION,healthy:!s.shutting_down,shutting_down:s.shutting_down,stats:s.stats.clone(),wall_ms:wall()}}
     pub fn flush(&self)->Result<(),BufferError>{let mut s=self.state.lock().unwrap();if let Some(r)=&s.flush{return r.clone()}s.shutting_down=true;let stats=s.stats.clone();drop(s);let r=self.journal.append(&JournalEvent::Flushed{stats,wall_ms:wall(),mono_ms:ms(self.started.elapsed())},self.policy.journal_timeout);self.state.lock().unwrap().flush=Some(r.clone());r}
 }
 fn ms(d:Duration)->u64{d.as_millis().try_into().unwrap_or(u64::MAX)}fn wall()->u64{SystemTime::now().duration_since(UNIX_EPOCH).map(ms).unwrap_or(0)}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoPrices;
+    impl PriceSource for NoPrices {
+        fn price_quote_atomic(&self, _: &str, _: u128, _: Duration) -> Result<u128, BufferError> {
+            Err(BufferError("not used".into()))
+        }
+    }
+    struct NoJournal;
+    impl Journal for NoJournal {
+        fn append(&self, _: &JournalEvent, _: Duration) -> Result<(), BufferError> { Ok(()) }
+    }
+
+    #[test]
+    fn status_returns_without_relocking_state() {
+        let calculator = DynamicBufferCalculator::new(
+            Arc::new(NoPrices),
+            Arc::new(NoJournal),
+            BufferPolicy::default(),
+        ).unwrap();
+        assert!(calculator.status().healthy);
+    }
+}

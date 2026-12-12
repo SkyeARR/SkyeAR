@@ -6,7 +6,9 @@
 //! Any other mode is a configuration error.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::fs::File;
+use std::io::Read;
+use std::path::{Component, Path};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -27,10 +29,92 @@ pub(crate) struct DryRunConfig {
     pub operator_lock: Option<String>,
 }
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+const MAX_MANIFEST_FILE_BYTES: u64 = 32 * 1024 * 1024;
+
+fn verify_manifest_contents(
+    manifest: &IntegrityManifest,
+    root: &File,
+) -> Result<(), RunnerError> {
+    for (relative, expected) in &manifest.entries {
+        let relative_path = Path::new(relative);
+        if relative_path.is_absolute()
+            || relative_path.components().any(|component| !matches!(component, Component::Normal(_)))
+        {
+            return Err(RunnerError::new(
+                FailureClass::Integrity,
+                "manifest contains an unsafe resource path",
+                false,
+            ));
+        }
+
+        let components = relative_path.components().collect::<Vec<_>>();
+        if components.is_empty() {
+            return Err(RunnerError::new(
+                FailureClass::Integrity,
+                "manifest contains an unsafe resource path",
+                false,
+            ));
+        }
+
+        let mut file = adapter_integrity::watchdog::open_regular_beneath(root, relative_path)
+            .map_err(|_| {
+                RunnerError::new(
+                    FailureClass::Integrity,
+                    "manifest resource could not be opened safely",
+                    false,
+                )
+            })?;
+        let metadata = file.metadata().map_err(|_| {
+            RunnerError::new(FailureClass::Integrity, "manifest resource metadata unavailable", false)
+        })?;
+        if !metadata.is_file() || metadata.len() > MAX_MANIFEST_FILE_BYTES {
+            return Err(RunnerError::new(
+                FailureClass::Integrity,
+                "manifest resource is not a bounded regular file",
+                false,
+            ));
+        }
+        let mut hasher = Sha256::new();
+        let mut bytes_read = 0u64;
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let count = file.read(&mut buffer).map_err(|_| {
+                RunnerError::new(FailureClass::Integrity, "manifest resource read failed", false)
+            })?;
+            if count == 0 {
+                break;
+            }
+            bytes_read = bytes_read.saturating_add(count as u64);
+            if bytes_read > MAX_MANIFEST_FILE_BYTES {
+                return Err(RunnerError::new(
+                    FailureClass::Integrity,
+                    "manifest resource exceeded the read limit",
+                    false,
+                ));
+            }
+            hasher.update(&buffer[..count]);
+        }
+        let actual = sha256_hex(&hasher.finalize());
+        if !actual.eq_ignore_ascii_case(expected) {
+            return Err(RunnerError::new(
+                FailureClass::Integrity,
+                "manifest resource digest does not match",
+                false,
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn run(config: DryRunConfig) -> i32 {
     if !config.request.dry_run {
         return ExitDisposition::ConfigurationError as i32;
     }
+
     let manifest_path = match config.manifest_path.as_deref() {
         Some(path) => path,
         None => return ExitDisposition::ConfigurationError as i32,
@@ -57,10 +141,15 @@ fn dispatch(
     operator_lock: Option<String>,
     count_execution: bool,
 ) -> i32 {
+    let root = match File::open(".") {
+        Ok(root) if root.metadata().map(|metadata| metadata.is_dir()).unwrap_or(false) => root,
+        Err(_) => return ExitDisposition::ConfigurationError as i32,
+        _ => return ExitDisposition::ConfigurationError as i32,
+    };
     let calls = Arc::new(AtomicUsize::new(0));
     let runner = match MissionRunner::new(
         Arc::new(OperatorLock { reason: operator_lock }),
-        Arc::new(DualSignedVerifier { public_key }),
+        Arc::new(DualSignedVerifier { public_key, root }),
         Arc::new(DryBootstrap { calls: Arc::clone(&calls) }),
         Arc::new(Sha256Digest),
         Arc::new(MemoryJournal::default()),
@@ -129,6 +218,7 @@ impl OperatorLockSource for OperatorLock {
 
 struct DualSignedVerifier {
     public_key: PublicBundle,
+    root: File,
 }
 
 impl ManifestVerifier for DualSignedVerifier {
@@ -145,6 +235,7 @@ impl ManifestVerifier for DualSignedVerifier {
                 false,
             )
         })?;
+        verify_manifest_contents(manifest, &self.root)?;
         let digest = Sha256::digest(&message);
         let mut manifest_digest = [0u8; 32];
         manifest_digest.copy_from_slice(&digest);
@@ -233,8 +324,71 @@ impl Journal for MemoryJournal {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn signed_manifest_resources_must_match_their_content() {
+        let dir = std::env::temp_dir().join(format!(
+            "skye-mission-content-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let resource = dir.join("program.bin");
+        std::fs::write(&resource, b"signed content").unwrap();
+        let manifest = IntegrityManifest {
+            entries: BTreeMap::from([(
+                "program.bin".into(),
+                sha256_hex(&Sha256::digest(b"signed content")),
+            )]),
+            ed25519_signature: String::new(),
+            ml_dsa_65_signature: String::new(),
+        };
+        let root = File::open(&dir).unwrap();
+        assert!(verify_manifest_contents(&manifest, &root).is_ok());
+        std::fs::write(&resource, b"tampered content").unwrap();
+        assert!(verify_manifest_contents(&manifest, &root).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn signed_manifest_resources_reject_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let dir = std::env::temp_dir().join(format!(
+            "skye-mission-symlink-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let external = dir.join("external.bin");
+        let resource = dir.join("resource.bin");
+        std::fs::write(&external, b"signed content").unwrap();
+        symlink(&external, &resource).unwrap();
+        let manifest = IntegrityManifest {
+            entries: BTreeMap::from([(
+                "resource.bin".into(),
+                sha256_hex(&Sha256::digest(b"signed content")),
+            )]),
+            ed25519_signature: String::new(),
+            ml_dsa_65_signature: String::new(),
+        };
+        let root = File::open(&dir).unwrap();
+        assert!(verify_manifest_contents(&manifest, &root).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn sample_entries() -> BTreeMap<String, String> {
-        BTreeMap::from([("src/lib.rs".into(), "ab".repeat(32))])
+        BTreeMap::from([(
+            "src/dry_run.rs".into(),
+            sha256_hex(&Sha256::digest(include_bytes!("dry_run.rs"))),
+        )])
     }
 
     fn request(dry_run: bool) -> MissionRequest {

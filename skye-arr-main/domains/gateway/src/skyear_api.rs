@@ -25,6 +25,7 @@ const OPERATOR_ROUTES: &[&str] = &[
 ];
 
 const BEARER_PREFIX: &str = "Bearer ";
+const MIN_OPERATOR_GRANT_BYTES: usize = 32;
 
 #[derive(Clone, Debug)]
 pub struct ApiPolicy {
@@ -142,9 +143,9 @@ impl skyear_api {
                 message: "API key is required and must not be empty".into() }),
         }
         match &policy.operator_grant {
-            Some(grant) if !grant.is_empty() => {}
+            Some(grant) if grant.len() >= MIN_OPERATOR_GRANT_BYTES => {}
             _ => return Err(ApiError { status: 500,
-                message: "operator grant is required and must not be empty".into() }),
+                message: "operator grant must be at least 32 bytes".into() }),
         }
         Ok(Self { journal, policy, state: Mutex::new(State {
             modules: HashMap::new(), buckets: HashMap::new(), running: false,
@@ -213,11 +214,11 @@ impl skyear_api {
           if !state.running || state.shutting_down { return Err(ApiError{status:503,message:"API unavailable".into()}); } }
         if request.method==Method::Options { return Ok((204,BTreeMap::new())); }
         if !self.authorized(request) { return Err(ApiError{status:401,message:"unauthorized".into()}); }
-        if OPERATOR_ROUTES.contains(&path) && !self.operator_authorized(request) {
-            return Err(ApiError{status:403,message:"operator grant required".into()});
-        }
         if request.method==Method::Post {
             if !self.take_token(request,path) { return Err(ApiError{status:429,message:"too many requests".into()}); }
+        }
+        if OPERATOR_ROUTES.contains(&path) && !self.operator_authorized(request) {
+            return Err(ApiError{status:403,message:"operator grant required".into()});
         }
         match (request.method,path) {
             (Method::Get,"/status") => Ok((200,self.aggregate_status())),
@@ -313,7 +314,7 @@ mod tests {
 
     fn policy() -> ApiPolicy {
         ApiPolicy { api_key: Some("test-key".into()),
-            operator_grant: Some("test-grant".into()), ..ApiPolicy::default() }
+            operator_grant: Some("test-grant-with-at-least-32-bytes-long".into()), ..ApiPolicy::default() }
     }
 
     fn api(policy: ApiPolicy) -> skyear_api {
@@ -334,7 +335,7 @@ mod tests {
     fn construction_refuses_missing_or_empty_key() {
         assert!(skyear_api::new(Arc::new(NoopJournal), ApiPolicy::default()).is_err());
         let empty = ApiPolicy { api_key: Some(String::new()),
-            operator_grant: Some("g".into()), ..ApiPolicy::default() };
+            operator_grant: Some("g".repeat(32)), ..ApiPolicy::default() };
         assert!(skyear_api::new(Arc::new(NoopJournal), empty).is_err());
     }
 
@@ -343,6 +344,9 @@ mod tests {
         let no_grant = ApiPolicy { api_key: Some("k".into()),
             operator_grant: None, ..ApiPolicy::default() };
         assert!(skyear_api::new(Arc::new(NoopJournal), no_grant).is_err());
+        let weak_grant = ApiPolicy { api_key: Some("k".into()),
+            operator_grant: Some("weak".into()), ..ApiPolicy::default() };
+        assert!(skyear_api::new(Arc::new(NoopJournal), weak_grant).is_err());
     }
 
     #[test]
@@ -382,13 +386,25 @@ mod tests {
             assert_eq!(api.handle(&request(Method::Post, route)).status, 403,
                 "route {route} must reject a bare API key");
             let mut granted = request(Method::Post, route);
-            granted.operator_grant = Some("test-grant".into());
+            granted.operator_grant = Some("test-grant-with-at-least-32-bytes-long".into());
             assert_ne!(api.handle(&granted).status, 403,
                 "route {route} must accept the operator grant");
         }
         let mut plain = request(Method::Post, "/ssf/step");
         plain.operator_grant = None;
         assert_eq!(api.handle(&plain).status, 503);
+    }
+
+    #[test]
+    fn operator_grant_guesses_are_rate_limited() {
+        let mut policy = policy();
+        policy.post_requests_per_second = 1;
+        let api = api(policy);
+        assert!(api.start_api().is_ok());
+        let mut request = request(Method::Post, "/gate/resume");
+        request.operator_grant = Some("wrong".into());
+        assert_eq!(api.handle(&request).status, 403);
+        assert_eq!(api.handle(&request).status, 429);
     }
 
     #[test]

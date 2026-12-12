@@ -29,6 +29,9 @@ pub(crate) fn install_compensating_seccomp() -> Result<()> {
         vec![udp_rule(libc::AF_INET)?, udp_rule(libc::AF_INET6)?],
     );
     rules.insert(libc::SYS_connect, Vec::new());
+    rules.insert(libc::SYS_io_uring_setup, Vec::new());
+    rules.insert(libc::SYS_io_uring_enter, Vec::new());
+    rules.insert(libc::SYS_io_uring_register, Vec::new());
     apply(rules, SeccompAction::Errno(libc::EPERM as u32), arch)
 }
 
@@ -138,8 +141,14 @@ mod tests {
             // loads 32 bits, so the high half must still be denied.
             let high = signal_lane::probe_socket_high_bit();
             let high_denied = matches!(high, Ok(err) if err == libc::EPERM);
+            let io_uring = signal_lane::probe_io_uring();
+            let io_uring_setup_denied = io_uring.setup == libc::EPERM;
+            let io_uring_enter_denied = io_uring.enter == libc::EPERM;
+            let io_uring_register_denied = io_uring.register == libc::EPERM;
             std::process::exit(
-                if udp_denied && udp6_denied && connect_denied && high_denied {
+                if udp_denied && udp6_denied && connect_denied && high_denied
+                    && io_uring_setup_denied && io_uring_enter_denied && io_uring_register_denied
+                {
                     42
                 } else {
                     9
@@ -158,7 +167,7 @@ mod tests {
         assert_eq!(
             status.code(),
             Some(42),
-            "seccomp child failed: {status:?} (assert_socket_dgram_EPERM, assert_connect_to_unlisted_path_EPERM)"
+            "seccomp child failed: {status:?} (assert_socket_dgram_EPERM, assert_connect_to_unlisted_path_EPERM, assert_io_uring_EPERM)"
         );
     }
 
@@ -194,10 +203,15 @@ mod tests {
                         && probe.setown == libc::EPERM
                         && probe.setfl_async == libc::EPERM
             );
+            let ioctl = signal_lane::probe_sigio_ioctl();
+            let ioctl_ok = matches!(
+                ioctl,
+                Ok(probe) if probe.setown == libc::EPERM && probe.async_ == libc::EPERM
+            );
             let high = signal_lane::probe_fcntl_high_bit();
             let high_ok = matches!(high, Ok(err) if err == libc::EPERM);
-            if !(kill_eperm && fcntl_ok && group_ok && high_ok) {
-                eprintln!("kill={kill:?} fcntl={probe:?} group={group:?} high={high:?}");
+            if !(kill_eperm && fcntl_ok && group_ok && ioctl_ok && high_ok) {
+                eprintln!("kill={kill:?} fcntl={probe:?} group={group:?} ioctl={ioctl:?} high={high:?}");
                 std::process::exit(9);
             }
             std::process::exit(42);
@@ -295,6 +309,18 @@ mod tests {
                         && probe.setown == libc::EPERM
                         && probe.setfl_async == libc::EPERM
             );
+            let ioctl_owner = signal_lane::probe_sigio_ioctl_owner();
+            let ioctl_owner_veto = signal_lane::wait_for_veto(
+                |line| signal_lane::veto_matches(line, libc::SYS_ioctl as i64, 0x8902),
+                std::time::Duration::from_secs(2),
+            );
+            let ioctl_async = signal_lane::probe_sigio_ioctl_async();
+            let ioctl_async_veto = signal_lane::wait_for_veto(
+                |line| signal_lane::veto_matches(line, libc::SYS_ioctl as i64, 0x5452),
+                std::time::Duration::from_secs(2),
+            );
+            let ioctl_ok = matches!(ioctl_owner, Ok(code) if code == libc::EPERM)
+                && matches!(ioctl_async, Ok(code) if code == libc::EPERM);
             let high = signal_lane::probe_fcntl_high_bit();
             let high_ok = matches!(high, Ok(err) if err == libc::EPERM);
             let killed_broker =
@@ -312,12 +338,15 @@ mod tests {
                 && sent.is_ok()
                 && tamper_ok
                 && group_ok
+                && ioctl_ok
+                && matches!(ioctl_owner_veto, Ok(true))
+                && matches!(ioctl_async_veto, Ok(true))
                 && high_ok
                 && killed_broker.is_ok()
                 && listener_gone;
             if !ok {
                 eprintln!(
-                    "fcntl={probe:?} setown_veto={setown_veto:?} kill={kill:?} kill_veto={kill_veto:?} sent={sent:?} tamper={tamper:?} group={group:?} high={high:?} broker={killed_broker:?} dead={dead:?}"
+                    "fcntl={probe:?} setown_veto={setown_veto:?} kill={kill:?} kill_veto={kill_veto:?} sent={sent:?} tamper={tamper:?} group={group:?} ioctl={ioctl_owner:?}/{ioctl_async:?} ioctl_vetoes={ioctl_owner_veto:?}/{ioctl_async_veto:?} high={high:?} broker={killed_broker:?} dead={dead:?}"
                 );
             }
             std::process::exit(if ok { 42 } else { 9 });

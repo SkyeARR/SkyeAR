@@ -499,9 +499,11 @@ where C: Calendar, S: StateStore, E: EmotionSink, J: Journal
             }
         };
         if let Some(entry) = archive {
-            let new_target = preview_calibration(&self.state.lock().map_err(poison)?.history,
-                Some(&entry), &self.config,
-                self.state.lock().map_err(poison)?.target_ppm);
+            let (history, target_ppm) = {
+                let state = self.state.lock().map_err(poison)?;
+                (state.history.clone(), state.target_ppm)
+            };
+            let new_target = preview_calibration(&history, Some(&entry), &self.config, target_ppm);
             self.journal_first(JournalEvent::DayArchived {
                 day: entry.day.as_str().to_owned(),
                 profit_native_micro: entry.profit_native_micro,
@@ -770,3 +772,47 @@ fn poison<T>(_error: std::sync::PoisonError<T>) -> ObligationError {
 }
 fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
 fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TestCalendar(Mutex<DayKey>);
+    impl Calendar for TestCalendar {
+        fn current_day(&self) -> Result<DayKey, ObligationError> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+    }
+    struct TestStore;
+    impl StateStore for TestStore {
+        fn load_primary_or_backup(&self, _: Duration) -> Result<Option<StoredState>, ObligationError> {
+            Ok(None)
+        }
+        fn save_atomic(&self, _: &StoredState, _: Duration) -> Result<(), ObligationError> { Ok(()) }
+    }
+    struct TestEmotions;
+    impl EmotionSink for TestEmotions {
+        fn notify(&self, _: EmotionAlert, _: Duration) -> Result<(), ObligationError> { Ok(()) }
+    }
+    struct TestJournal;
+    impl Journal for TestJournal {
+        fn log(&self, _: &JournalEvent, _: Duration) -> Result<(), ObligationError> { Ok(()) }
+        fn persist_emergency_atomic(&self, _: &[JournalEvent], _: Duration) -> Result<(), ObligationError> { Ok(()) }
+    }
+
+    #[test]
+    fn daily_rollover_reads_history_and_target_under_one_lock() {
+        let calendar = Arc::new(TestCalendar(Mutex::new(DayKey::parse("2025-01-01").unwrap())));
+        let engine = ObligationEngine::new(
+            calendar.clone(),
+            Arc::new(TestStore),
+            Arc::new(TestEmotions),
+            Arc::new(TestJournal),
+            ObligationConfig::default(),
+        ).unwrap();
+        engine.record_trade("first-trade", 1, 100_000).unwrap();
+        *calendar.0.lock().unwrap() = DayKey::parse("2025-01-02").unwrap();
+        engine.record_trade("next-day-trade", 1, 100_000).unwrap();
+        assert_eq!(engine.status(100_000).unwrap().summary.day, "2025-01-02");
+    }
+}

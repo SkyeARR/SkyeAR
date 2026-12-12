@@ -414,11 +414,15 @@ impl RustlsExchangeClient {
         let ask = level("asks", 0)?;
         let far_bid = level("bids", (self.depth_limit as usize).saturating_sub(1))?;
         let far_ask = level("asks", (self.depth_limit as usize).saturating_sub(1))?;
+        validate_order_book(bid, ask, far_bid, far_ask)?;
         {
             let mut rate = self.rate.lock().unwrap_or_else(|e| e.into_inner());
             commit_sequence(&mut rate, symbol, seq)?;
         }
         let mid = (bid + ask) / 2.0;
+        if !mid.is_finite() || mid <= 0.0 {
+            return Err(SensoryError::Exchange("invalid order-book midpoint".into()));
+        }
         let volatility_ppm = if mid > 0.0 {
             let width = ((far_ask - far_bid) / mid * 1_000_000.0).max(0.0);
             if width >= f64::from(u32::MAX) { u32::MAX } else { width as u32 }
@@ -437,6 +441,14 @@ impl RustlsExchangeClient {
             volatility_ppm,
             timestamp_ms,
         })
+    }
+}
+
+fn validate_order_book(bid: f64, ask: f64, far_bid: f64, far_ask: f64) -> Result<(), SensoryError> {
+    if bid > ask || far_bid > far_ask {
+        Err(SensoryError::Exchange("inverted order book".into()))
+    } else {
+        Ok(())
     }
 }
 
@@ -604,6 +616,14 @@ mod tests {
         assert_eq!(rate.last_sequence.get("BTCUSDT"), Some(&10));
         commit_sequence(&mut rate, "BTCUSDT", 11).unwrap();
     }
+
+    #[test]
+    fn inverted_top_or_depth_book_is_rejected() {
+        assert!(validate_order_book(101.0, 100.0, 99.0, 102.0).is_err());
+        assert!(validate_order_book(99.0, 101.0, 103.0, 102.0).is_err());
+        assert!(validate_order_book(99.0, 101.0, 99.5, 100.5).is_ok());
+    }
+
 
     #[test]
     fn a_truncated_chunk_is_an_error_not_a_panic() {

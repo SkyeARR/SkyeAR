@@ -404,7 +404,7 @@ impl<J: Journal, C: Clock> SkyeArContinuity<J, C> {
         let tmp_path = append_suffix(&self.state_path, ".tmp");
         let bak_path = append_suffix(&self.state_path, ".bak");
 
-        let mut file = OpenOptions::new().create(true).truncate(true).write(true).open(&tmp_path)
+        let mut file = OpenOptions::new().create_new(true).write(true).open(&tmp_path)
             .await.map_err(io_error("Cannot open temporary state file"))?;
         file.write_all(json_text.as_bytes()).await.map_err(io_error("Cannot write state"))?;
         file.sync_data().await.map_err(io_error("Cannot sync state data"))?;
@@ -441,6 +441,38 @@ fn trim<T>(items: &mut VecDeque<T>, max: usize) {
 }
 fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(format!("{}{}", path.display(), suffix))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[tokio::test]
+    async fn existing_temp_symlink_is_not_truncated() {
+        let dir = std::env::temp_dir().join(format!(
+            "skye-continuity-symlink-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("target.json");
+        let temporary = dir.join("state.json.tmp");
+        std::fs::write(&target, b"preserve").unwrap();
+        symlink(&target, &temporary).unwrap();
+
+        let result = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&temporary)
+            .await;
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"preserve");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 fn not_loaded() -> SkyeArContinuityError {
     SkyeArContinuityError::new("SkyeArContinuity.load_state() must be called before accessing state.")

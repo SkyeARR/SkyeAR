@@ -65,6 +65,86 @@ pub(crate) enum Severity {
     Crit,
 }
 
+fn read_regular_nofollow(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let mut file = open_nofollow(path).with_context(|| format!("open {}", path.display()))?;
+    let meta = file
+        .metadata()
+        .with_context(|| format!("metadata opened file {}", path.display()))?;
+    if !meta.is_file() {
+        bail!("{} is not a regular file", path.display());
+    }
+    if meta.len() > limit {
+        bail!("{} is over the {limit} byte read limit", path.display());
+    }
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("read {}", path.display()))?;
+    if bytes.len() as u64 > limit {
+        bail!("{} exceeded the {limit} byte read limit", path.display());
+    }
+    Ok(bytes)
+}
+
+/// Opens a regular file beneath `root` without following path symlinks.
+pub fn open_regular_beneath(root: &File, relative: &Path) -> Result<File> {
+    let components = relative.components().collect::<Vec<_>>();
+    if components.is_empty()
+        || relative.is_absolute()
+        || components
+            .iter()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        bail!("resource path is not a safe relative path");
+    }
+
+    #[cfg(unix)]
+    {
+        use rustix::fs::{openat, Mode, OFlags};
+        use std::os::fd::AsFd;
+
+        if !root.metadata()?.is_dir() {
+            bail!("resource root is not a directory");
+        }
+        let mut directory = root.try_clone().context("clone resource root handle")?;
+
+        for component in components.iter().take(components.len() - 1) {
+            let Component::Normal(name) = component else {
+                bail!("resource path contains an unsafe component");
+            };
+            let fd = openat(
+                directory.as_fd(),
+                name,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .with_context(|| format!("open resource directory {}", name.to_string_lossy()))?;
+            directory = File::from(fd);
+        }
+
+        let Some(Component::Normal(name)) = components.last() else {
+            bail!("resource path contains an unsafe component");
+        };
+        let fd = openat(
+            directory.as_fd(),
+            name,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+            Mode::empty(),
+        )
+        .with_context(|| format!("open resource {}", name.to_string_lossy()))?;
+        let file = File::from(fd);
+        if !file.metadata()?.is_file() {
+            bail!("resource is not a regular file");
+        }
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (root, relative);
+        bail!("safe resource opening is unavailable on this platform");
+    }
+}
+
 impl Severity {
     fn as_str(&self) -> &'static str {
         match self {
@@ -169,6 +249,8 @@ const ROOT_FILES: &[&str] = &[
 /// A later check reports it and keeps going, so one huge file cannot
 /// pin the watcher in a read loop.
 const MAX_HASH_BYTES: u64 = 32 * 1024 * 1024;
+/// A signed baseline is metadata, but parsing it must still be bounded.
+const MAX_BASELINE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// The chain log is one short record per snapshot. A larger file is refused.
 const MAX_CHAIN_BYTES: u64 = 32 * 1024 * 1024;
@@ -195,6 +277,9 @@ pub struct FileEntry {
     pub mtime: Option<i64>,
     /// Symlink target bytes. Not a lossy Unicode path. Absent for other files.
     pub symlink_target: Option<Vec<u8>>,
+    /// Special-file type, omitted for regular files and symlinks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     /// True when this path is a decoy under `.watchdog_traps`.
     #[serde(default)]
     pub trap: bool,
@@ -460,15 +545,13 @@ impl Watchdog {
         self.load_and_verify_baseline()
             .context("baseline failed verification after it was written")?;
         println!(
-            "[baseline] recorded {n} paths; key_id={} -> {}",
-            signing_pub.key_id,
-            self.baseline_path.display()
+            "[baseline] recorded {n} paths"
         );
         Ok(())
     }
 
     fn load_and_verify_baseline(&self) -> Result<BTreeMap<String, FileEntry>> {
-        let data = fs::read(&self.baseline_path).with_context(|| {
+        let data = read_regular_nofollow(&self.baseline_path, MAX_BASELINE_BYTES).with_context(|| {
             format!(
                 "no baseline at {} — run `baseline` on a tree you trust first",
                 self.baseline_path.display()
@@ -738,7 +821,7 @@ impl Watchdog {
         };
         let cur = &obs.entry;
         let target_changed = symlink_targets_differ(&prev.symlink_target, &cur.symlink_target);
-        if cur.sha3_256 != prev.sha3_256 || target_changed {
+        if cur.sha3_256 != prev.sha3_256 || target_changed || cur.kind != prev.kind {
             let why = if prev.trap || is_trap {
                 format!(
                     "decoy file differs from the baseline ({} -> {})",
@@ -1250,6 +1333,7 @@ fn fingerprint(
                 mode: None,
                 mtime: None,
                 symlink_target: Some(target),
+                kind: None,
                 trap: is_trap,
             },
             hashed_file: false,
@@ -1264,6 +1348,7 @@ fn fingerprint(
                 mode: Some(mode_of(&meta)),
                 mtime: Some(mtime_secs(&meta)),
                 symlink_target: None,
+                kind: Some(kind.to_owned()),
                 trap: is_trap,
             },
             hashed_file: false,
@@ -1296,6 +1381,7 @@ fn fingerprint(
                     mode,
                     mtime: Some(mtime),
                     symlink_target: None,
+                    kind: None,
                     trap: is_trap,
                 },
                 hashed_file: false,
@@ -1318,6 +1404,7 @@ fn fingerprint(
             mode,
             mtime: Some(mtime),
             symlink_target: None,
+            kind: None,
             trap: is_trap,
         },
         hashed_file: true,
@@ -1338,6 +1425,19 @@ fn hash_regular_file(path: &Path) -> Result<(String, u64)> {
         );
     }
     let mut file = open_nofollow(path).with_context(|| format!("open {}", path.display()))?;
+    let opened_meta = file
+        .metadata()
+        .with_context(|| format!("metadata opened file {}", path.display()))?;
+    if !opened_meta.is_file() {
+        bail!("{} is not a regular file", path.display());
+    }
+    if opened_meta.len() > MAX_HASH_BYTES {
+        bail!(
+            "{} is {} bytes, over the {MAX_HASH_BYTES} byte hash limit",
+            path.display(),
+            opened_meta.len()
+        );
+    }
     let mut hasher = Sha3_256::new();
     let mut buf = [0u8; 64 * 1024];
     let mut total = 0u64;
@@ -1370,7 +1470,7 @@ fn open_nofollow(path: &Path) -> std::io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
     fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
 }
 
@@ -1515,7 +1615,7 @@ fn is_excluded_rel(rel: &str) -> bool {
     }
     if first == ".git" {
         return match comps.get(1).copied() {
-            Some("hooks") => comps.len() < 3,
+            Some("hooks" | "config") => false,
             _ => true,
         };
     }
@@ -1578,12 +1678,51 @@ fn symlink_targets_differ(prev: &Option<Vec<u8>>, cur: &Option<Vec<u8>>) -> bool
 fn rel_key(rel: &Path) -> String {
     rel.components()
         .filter_map(|comp| match comp {
-            Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+            Component::Normal(name) => Some(path_component_key(name)),
             Component::CurDir => None,
-            other => Some(other.as_os_str().to_string_lossy().into_owned()),
+            other => Some(path_component_key(other.as_os_str())),
         })
         .collect::<Vec<_>>()
         .join("/")
+}
+
+fn path_component_key(name: &std::ffi::OsStr) -> String {
+    let bytes = name.as_encoded_bytes();
+    let mut out = String::new();
+    let mut offset = 0;
+    while offset < bytes.len() {
+        match std::str::from_utf8(&bytes[offset..]) {
+            Ok(valid) => {
+                push_path_text(&mut out, valid);
+                break;
+            }
+            Err(error) => {
+                let valid_end = offset + error.valid_up_to();
+                if valid_end > offset {
+                    if let Ok(valid) = std::str::from_utf8(&bytes[offset..valid_end]) {
+                        push_path_text(&mut out, valid);
+                    }
+                    offset = valid_end;
+                }
+                let invalid_len = error.error_len().unwrap_or(bytes.len() - offset);
+                for byte in &bytes[offset..offset + invalid_len] {
+                    out.push_str(&format!("%{byte:02X}"));
+                }
+                offset += invalid_len;
+            }
+        }
+    }
+    out
+}
+
+fn push_path_text(out: &mut String, text: &str) {
+    for ch in text.chars() {
+        if ch == '%' {
+            out.push_str("%25");
+        } else {
+            out.push(ch);
+        }
+    }
 }
 
 fn display_rel(root: &Path, path: &Path) -> String {
@@ -1725,6 +1864,128 @@ mod baseline_tests {
             "expected an alert for the raw target change, got {alerts:?}"
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn distinct_non_utf8_names_have_distinct_baseline_keys() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let (root, _chain) = temp_dir("rawname");
+        let first = OsStr::from_bytes(b"\x80");
+        let second = OsStr::from_bytes(b"\x81");
+        fs::write(root.join(first), b"same").unwrap();
+        let (sk, pk) = keys();
+        let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
+        wd.snapshot(&sk, &pk).unwrap();
+        fs::remove_file(root.join(first)).unwrap();
+        fs::write(root.join(second), b"same").unwrap();
+
+        let alerts = wd.collect_alerts(false).unwrap();
+        assert!(alerts.iter().any(|entry| entry.rel == "%80"), "{alerts:?}");
+        assert!(alerts.iter().any(|entry| entry.rel == "%81"), "{alerts:?}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn special_file_fingerprint_includes_its_type() {
+        use std::os::unix::net::UnixListener;
+
+        let (root, _chain) = temp_dir("specialtype");
+        let socket = root.join("special");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let (sk, pk) = keys();
+        let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
+        wd.snapshot(&sk, &pk).unwrap();
+        drop(listener);
+        fs::remove_file(&socket).unwrap();
+        fs::write(&socket, b"codebase-watchdog/type/socket").unwrap();
+        let alerts = wd.collect_alerts(false).unwrap();
+        assert!(alerts.iter().any(|entry| entry.rel == "special"), "{alerts:?}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn nonblocking_nofollow_open_cannot_hang_on_fifo() {
+        let (root, _chain) = temp_dir("fifo-open");
+        let path = root.join("fifo");
+        let root_dir = File::open(&root).unwrap();
+        rustix::fs::mkfifoat(
+            &root_dir,
+            "fifo",
+            rustix::fs::Mode::from_bits_truncate(0o600),
+        )
+        .unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(open_nofollow(&path));
+        });
+        let file = receiver
+            .recv_timeout(Duration::from_secs(1))
+            .expect("FIFO open should be nonblocking")
+            .unwrap();
+        assert!(!file.metadata().unwrap().is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn baseline_read_is_size_bounded() {
+        let (root, _chain) = temp_dir("baseline-limit");
+        fs::write(root.join("keep.txt"), b"ok").unwrap();
+        let (_sk, pk) = keys();
+        let wd = Watchdog::new(root.clone(), false, vec![pk]).unwrap();
+        File::create(&wd.baseline_path)
+            .unwrap()
+            .set_len(MAX_BASELINE_BYTES + 1)
+            .unwrap();
+        let err = match wd.load_and_verify_baseline() {
+            Ok(_) => panic!("oversized baseline should be rejected"),
+            Err(err) => err,
+        };
+        assert!(format!("{err:#}").contains("read limit"), "{err:#}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn git_hooks_symlink_is_included_in_the_baseline() {
+        let (root, _chain) = temp_dir("hooklink");
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::create_dir_all(root.join(".git/hook-target")).unwrap();
+        symlink("hook-target", root.join(".git/hooks")).unwrap();
+        let (sk, pk) = keys();
+        let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
+        wd.snapshot(&sk, &pk).unwrap();
+        assert!(wd.collect_alerts(false).unwrap().is_empty());
+        fs::remove_file(root.join(".git/hooks")).unwrap();
+        symlink("different-hooks", root.join(".git/hooks")).unwrap();
+        let alerts = wd.collect_alerts(false).unwrap();
+        assert!(alerts.iter().any(|entry| entry.rel == ".git/hooks"), "{alerts:?}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn git_config_is_integrity_monitored() {
+        let (root, _chain) = temp_dir("gitconfig");
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::write(root.join(".git/config"), b"[core]\n\thooksPath = hooks\n").unwrap();
+        let (sk, pk) = keys();
+        let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
+        wd.snapshot(&sk, &pk).unwrap();
+        fs::write(root.join(".git/config"), b"[core]\n\thooksPath = /tmp/hooks\n").unwrap();
+        let alerts = wd.collect_alerts(false).unwrap();
+        assert!(alerts.iter().any(|entry| entry.rel == ".git/config"), "{alerts:?}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn trap_install_rejects_a_symlinked_destination_directory() {
+        let (root, _chain) = temp_dir("trap-symlink");
+        let (outside, _outside_chain) = temp_dir("trap-outside");
+        symlink(&outside, root.join(trap::TRAP_DIR)).unwrap();
+        assert!(trap::install(&root).is_err());
+        assert!(fs::read_dir(&outside).unwrap().next().is_none());
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
     }
 
     #[test]
