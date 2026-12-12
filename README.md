@@ -530,80 +530,80 @@ cargo run -p integrity --bin codebase-watchdog -- watch <dir> --public-key keys/
 check and watch take the lock, load the public keys, and only then restrict the process. The binary does not call Landlock itself. SKYE_HEARTBEAT_PATH, when set, is the fifo the supervisor uses for liveness, because the sandboxed process is not allowed to signal outside its domain.
 
 ---
+## Repository layout
 
-Repository layout
+Commands below are run from `skye-arr-main/`.
 
-Commands below are run from skye-arr-main/.
+<table>
+  <thead>
+    <tr><th>Path</th><th>What is there</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>domains/market</code></td><td>regime and the short trend</td></tr>
+    <tr><td><code>domains/advisory</code></td><td>new etchings and inscriptions, other bidders, signals, emotion, courage, the two-model agent, and inference routing</td></tr>
+    <tr><td><code>domains/risk</code></td><td>drawdown, leverage, the daily target, the cash buffer, asset quality, wallet scores</td></tr>
+    <tr><td><code>domains/capital</code></td><td>the book: positions, evaluations, nonces, account and price events</td></tr>
+    <tr><td><code>domains/execution</code></td><td>posture, hops, entry, exit, fees, staggered submission, account sequence, UTXO reservation, the empty-account sweep</td></tr>
+    <tr><td><code>domains/safety</code></td><td>stop rules: signed-tree check, import boundaries, the halt, and the gate that can hand a decision to a person</td></tr>
+    <tr><td><code>domains/sensory</code></td><td>journal-then-sign decisions; no chain calls</td></tr>
+    <tr><td><code>domains/observe</code></td><td>audit, metrics, prices, replay, continuity, the dashboard, the supervised worker</td></tr>
+    <tr><td><code>domains/gateway</code></td><td>the API in front of missions, backtests, and proposed changes</td></tr>
+    <tr><td><code>domains/mission</code></td><td>the mission itself; the process edge is <code>bins/mission</code></td></tr>
+    <tr><td><code>domains/foundation</code></td><td>shared identity, the hot-path buffer, the running mean, the Kalman update</td></tr>
+    <tr><td><code>ports/</code></td><td>contracts the desk calls or offers; the chain contract has no sockets in it</td></tr>
+    <tr><td><code>adapters/chain</code></td><td>Bitcoin transactions, Ethereum broadcast, shared chain identity, the priority lane</td></tr>
+    <tr><td><code>adapters/ethereum</code></td><td>Ethereum identity and fee estimates; closed until an executor is supplied</td></tr>
+    <tr><td><code>adapters/solana</code></td><td>broadcast, bundles, and shred ingest; one 1228-byte datagram per slot; parsing is left to the consumer</td></tr>
+    <tr><td><code>adapters/utxo</code></td><td>UTXO routing</td></tr>
+    <tr><td><code>adapters/rpc</code></td><td>which endpoint to use, and reads that stop when the answer is not good enough</td></tr>
+    <tr><td><code>adapters/model</code></td><td>the call site for a model provider</td></tr>
+    <tr><td><code>adapters/observe</code></td><td>operator-facing facades, and the post-quantum check the dashboard turns red on</td></tr>
+    <tr><td><code>adapters/sensory</code></td><td>exchange client and dual-signed sensory records</td></tr>
+    <tr><td><code>adapters/integrity</code></td><td>the tree watcher, including <code>scan.rs</code></td></tr>
+    <tr><td><code>bins/skye</code></td><td>starts the desk and names the outside pieces; no trading rule lives here</td></tr>
+    <tr><td><code>bins/integrity</code></td><td>how an operator starts the tree watcher</td></tr>
+    <tr><td><code>bins/mission</code></td><td>arguments, signals, and the process exit for a mission</td></tr>
+    <tr><td><code>policy/</code></td><td>authority, the watched tree, which crate may depend on which, Landlock, and the sensory pipeline</td></tr>
+  </tbody>
+</table>
 
-Domains
+---
 
-· domains/market — regime and the short trend.
-· domains/advisory — new etchings and inscriptions, other bidders, signals, emotion, courage, the two-model agent, and inference routing.
-· domains/risk — drawdown, leverage, the daily target, the cash buffer, asset quality, wallet scores.
-· domains/capital — the book: positions, evaluations, nonces, account and price events.
-· domains/execution — posture, hops, entry, exit, fees, staggered submission, account sequence, UTXO reservation, the empty-account sweep.
-· domains/safety — stop rules: signed-tree check, import boundaries, the halt, and the gate that can hand a decision to a person.
-· domains/sensory — journal-then-sign decisions. No chain calls.
-· domains/observe — audit, metrics, prices, replay, continuity, the dashboard, the supervised worker.
-· domains/gateway — the API in front of missions, backtests, and proposed changes.
-· domains/mission — the mission itself. The process edge is bins/mission.
-· domains/foundation — shared identity, the hot-path buffer, the running mean, the Kalman update.
+## Finding a piece
 
-Ports
-
-· ports/ — contracts the desk calls or offers. The chain contract has no sockets in it.
-
-Adapters
-
-· adapters/chain — Bitcoin transactions, Ethereum broadcast, shared chain identity, the priority lane.
-· adapters/ethereum — Ethereum identity and fee estimates. Closed until an executor is supplied.
-· adapters/solana — broadcast, bundles, and shred ingest. One 1228-byte datagram per slot. Parsing is left to the consumer.
-· adapters/utxo — UTXO routing.
-· adapters/rpc — which endpoint to use, and reads that stop when the answer is not good enough.
-· adapters/model — the call site for a model provider.
-· adapters/observe — operator-facing facades, and the post-quantum check the dashboard turns red on.
-· adapters/sensory — exchange client and dual-signed sensory records.
-· adapters/integrity — the tree watcher, including scan.rs.
-
-Binaries
-
-· bins/skye — starts the desk and names the outside pieces. No trading rule lives here.
-· bins/integrity — how an operator starts the tree watcher.
-· bins/mission — arguments, signals, and the process exit for a mission.
-
-Policy
-
-· policy/ — authority, the watched tree, which crate may depend on which, Landlock, and the sensory pipeline.
-
-Finding a piece
-
-· Regime, trend → domains/market/src/regime_detector.rs, trend_tracker.rs
-· New assets → domains/advisory/src/discovery_poller.rs
-· Other bidders → domains/advisory/src/competitive_intelligence.rs
-· Turning a candidate into an intent → domains/advisory/src/autonomous_signal_generator.rs
-· Leverage → domains/risk/src/adaptive_leverage_engine.rs
-· Who issued it, who holds it → domains/risk/src/asset_quality_filter.rs
-· Wallet scores → domains/risk/src/reputation.rs
-· Daily target, cash buffer → domains/risk/src/obligation_engine.rs, dynamic_buffer_calculator.rs
-· Shutting the book → domains/risk/src/risk_conductor.rs, domains/safety/src/system_halt.rs
-· The book → domains/capital/src/runtime_state.rs, portfolio_state_tracker.rs
-· Hot, yield, cool, defensive, hold → domains/execution/src/execution_clutch.rs (Pathway)
-· Hops → domains/execution/src/yield_arb_con.rs
-· Confirmed entry, the open position, the exit → domains/execution/src/confirmed_liquidity_entry.rs, liquidity_opportunity_service.rs, position_exit_manager.rs
-· Fee ceiling → domains/execution/src/fee_viability_adapter.rs
-· The signer → domains/execution/src/aggregated_swap_service.rs
-· Handing a decision to a person → domains/safety/src/compound_safety_gate.rs
-· Refusing a chain call that was not authorized → domains/safety/src/safety_pipeline.rs
-· The two-model agent → domains/advisory/src/dual_persona_agent.rs
-· Starting that mission → bins/mission, body in domains/mission/src/mission_runner.rs
-· Routing a model call → domains/advisory/src/mind_router.rs, ports/model
-· The board → domains/observe/src/skye_ar_dashboard.rs
-· Looking without changing anything → domains/observe/src/passive_auditor_engine.rs, auditor.rs
-· Prices, replay, continuity → domains/observe/src/poracle.rs, replay.rs, continuity_store.rs
-· The API → domains/gateway/src/skyear_api.rs
-· Post-quantum dashboard check → adapters/observe/src/core_pq_adapter.rs
-· Sensory pipeline → domains/sensory, adapters/sensory, policy/sensory.md
-
+<table>
+  <thead>
+    <tr><th>If you want</th><th>Look in</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Regime, trend</td><td><code>domains/market/src/regime_detector.rs</code>, <code>trend_tracker.rs</code></td></tr>
+    <tr><td>New assets</td><td><code>domains/advisory/src/discovery_poller.rs</code></td></tr>
+    <tr><td>Other bidders</td><td><code>domains/advisory/src/competitive_intelligence.rs</code></td></tr>
+    <tr><td>Turning a candidate into an intent</td><td><code>domains/advisory/src/autonomous_signal_generator.rs</code></td></tr>
+    <tr><td>Leverage</td><td><code>domains/risk/src/adaptive_leverage_engine.rs</code></td></tr>
+    <tr><td>Who issued it, who holds it</td><td><code>domains/risk/src/asset_quality_filter.rs</code></td></tr>
+    <tr><td>Wallet scores</td><td><code>domains/risk/src/reputation.rs</code></td></tr>
+    <tr><td>Daily target, cash buffer</td><td><code>domains/risk/src/obligation_engine.rs</code>, <code>dynamic_buffer_calculator.rs</code></td></tr>
+    <tr><td>Shutting the book</td><td><code>domains/risk/src/risk_conductor.rs</code>, <code>domains/safety/src/system_halt.rs</code></td></tr>
+    <tr><td>The book</td><td><code>domains/capital/src/runtime_state.rs</code>, <code>portfolio_state_tracker.rs</code></td></tr>
+    <tr><td>Hot, yield, cool, defensive, hold</td><td><code>domains/execution/src/execution_clutch.rs</code> (<code>Pathway</code>)</td></tr>
+    <tr><td>Hops</td><td><code>domains/execution/src/yield_arb_con.rs</code></td></tr>
+    <tr><td>Confirmed entry, the open position, the exit</td><td><code>domains/execution/src/confirmed_liquidity_entry.rs</code>, <code>liquidity_opportunity_service.rs</code>, <code>position_exit_manager.rs</code></td></tr>
+    <tr><td>Fee ceiling</td><td><code>domains/execution/src/fee_viability_adapter.rs</code></td></tr>
+    <tr><td>The signer</td><td><code>domains/execution/src/aggregated_swap_service.rs</code></td></tr>
+    <tr><td>Handing a decision to a person</td><td><code>domains/safety/src/compound_safety_gate.rs</code></td></tr>
+    <tr><td>Refusing a chain call that was not authorized</td><td><code>domains/safety/src/safety_pipeline.rs</code></td></tr>
+    <tr><td>The two-model agent</td><td><code>domains/advisory/src/dual_persona_agent.rs</code></td></tr>
+    <tr><td>Starting that mission</td><td><code>bins/mission</code>, body in <code>domains/mission/src/mission_runner.rs</code></td></tr>
+    <tr><td>Routing a model call</td><td><code>domains/advisory/src/mind_router.rs</code>, <code>ports/model</code></td></tr>
+    <tr><td>The board</td><td><code>domains/observe/src/skye_ar_dashboard.rs</code></td></tr>
+    <tr><td>Looking without changing anything</td><td><code>domains/observe/src/passive_auditor_engine.rs</code>, <code>auditor.rs</code></td></tr>
+    <tr><td>Prices, replay, continuity</td><td><code>domains/observe/src/poracle.rs</code>, <code>replay.rs</code>, <code>continuity_store.rs</code></td></tr>
+    <tr><td>The API</td><td><code>domains/gateway/src/skyear_api.rs</code></td></tr>
+    <tr><td>Post-quantum dashboard check</td><td><code>adapters/observe/src/core_pq_adapter.rs</code></td></tr>
+    <tr><td>Sensory pipeline</td><td><code>domains/sensory</code>, <code>adapters/sensory</code>, <code>policy/sensory.md</code></td></tr>
+  </tbody>
+</table>
 ---
 
 Configuration
