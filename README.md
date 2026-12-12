@@ -27,7 +27,7 @@
 - [Security](#security)
 - [License](#license)
 - [Disclaimer](#disclaimer)
-
+```
 ---
 
 ## What is SkyeAR?
@@ -97,7 +97,6 @@ A binary that builds is not the same as a binary that works. The two that don't 
 ### The desk refuses to start without transports
 
 `bins/skye/src/main.rs`:
-
 ```rust
 fn main() {
     let code = match compose() {
@@ -110,13 +109,11 @@ fn main() {
     std::process::exit(code);
 }
 
-```rust
 match wire(None, None, Vec::new()) {
     Some(()) => Ok(()),
     None => Err("composition root has no injected chain transports".into()),
 }
 ```
-
 A successful cargo build -p skye produces a binary that compiles, starts, and exits 2. That is the intended behavior of the composition root today, not a bug.
 
 The mission CLI parses arguments, then refuses to run
