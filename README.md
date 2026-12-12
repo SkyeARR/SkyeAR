@@ -76,7 +76,7 @@ Research prototype. Crates are publish = false. Three of the five rows are inten
     </tr>
   </tbody>
 </table>
-```
+
 A binary that builds is not the same as a binary that works. The two that don't are meant not to, for now. The full per-gate breakdown is in Safety model → What is not implemented as a running desk.
 
 ---
@@ -142,7 +142,7 @@ The unsafe surface is empty. unsafe_code = "forbid" on the workspace, #![forbid(
 
 Every claim below is backed by a snippet from the tree, taken from skye-arr-main.
 
-Safety pipeline — journal before seal, seal before chain
+> **Safety pipeline — journal before seal, seal before chain**.
 
 domains/safety/src/safety_pipeline.rs is the execution coordinator. Risk and safety authorization precede every write and chain call; an error at either boundary stops the pipeline. The AuthorizedPlan is created only after journal.record_authorized returns Ok.
 
@@ -178,7 +178,7 @@ The chain trait does not accept a Proposal; it accepts an AuthorizedPlan, which 
 
 ---
 
-AuthorizedPlan — the type is the gate
+> **AuthorizedPlan — the type is the gate**.
 
 ports/chain/src/lib.rs defines the plan with a private field and a crate-private constructor. The comment states the single-call-site rule explicitly: seal_authorized is called only from the safety pipeline, and CI rejects any other call site.
 
@@ -211,7 +211,7 @@ A chain adapter cannot be handed a raw proposal, because a raw proposal has no e
 
 ---
 
-Compound safety gate — evaluation failure is human review
+> **Compound safety gate — evaluation failure is human review**.
 
 domains/safety/src/compound_safety_gate.rs defines Action as exactly three states: Hitl, Throttle, Continue. The evaluate function takes the ledger, health, and regime statuses; if any status call returns Err, it routes to failure, and failure returns Hitl.
 
@@ -242,7 +242,7 @@ evaluate_inner calls self.failure(e) on every status error, and failure returns 
 
 ---
 
-Integrity verifier — constant-time compare and fail-closed manifest
+> **Integrity verifier — constant-time compare and fail-closed manifest**.
 
 domains/safety/src/integrity_verifier.rs uses subtle::ConstantTimeEq for the digest comparison, so a mismatch cannot leak timing information.
 
@@ -277,7 +277,7 @@ An invalid expected digest is rejected before hashing. A mismatch increments mis
 
 ---
 
-System halt — journal the halt before cleanup
+> **System halt — journal the halt before cleanup**.
 
 domains/safety/src/system_halt.rs states the order in its crate doc: once triggered, the coordinator atomically blocks new work, journals the halt before cleanup, runs every registered cleanup handler, records failures, and returns a typed report.
 
@@ -307,7 +307,7 @@ The HaltReport carries cleanup_failures, so a cleanup handler that fails is coun
 
 ---
 
-Architecture boundary enforcer — the dependency rule in code
+> **Architecture boundary enforcer — the dependency rule in code**.
 
 domains/safety/src/architecture_boundary_enforcer.rs scans source units for forbidden path fragments and forbidden imported symbols. The default policy protects domain, domain/risk, domain/strategy, domain/metabolic, domain/yield, core, fsm, application, and ports, and forbids /infra/ and /adapters/.
 
@@ -368,7 +368,7 @@ A domain file that imports from /adapters/ or names hsmSigner is a violation, an
 
 ---
 
-Ethereum adapter — fee estimation is not exposure
+> **Ethereum adapter — fee estimation is not exposure**.
 
 adapters/ethereum/src/Etherumadapter.rs separates fee estimation from explicit exposure registration. The source comment explains the correction: the original called fee estimation a possible exposure increase and opened a hold covenant on every estimate. The Rust adapter does not.
 
@@ -530,9 +530,9 @@ There is no switch in this repository that turns those gates off.
 
 ---
 
-### Getting started
+## Getting started
 
-Prerequisites
+**Prerequisites*
 
 · Rust 1.85 or newer (rust-version in the workspace manifest). Edition 2024.
 · Cargo.
