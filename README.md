@@ -1,4 +1,3 @@
-```markdown
 # SkyeAR
 
 > **Safety-first, open-source crypto research desk — written in Rust.**
@@ -27,7 +26,7 @@
 - [Security](#security)
 - [License](#license)
 - [Disclaimer](#disclaimer)
-```
+
 ---
 
 ## What is SkyeAR?
@@ -44,6 +43,7 @@ Status at a glance
 
 Research prototype. Crates are publish = false. Three of the five rows are intentionally incomplete; the verdict column says which.
 
+```rust
 <table>
   <thead>
     <tr><th>Component</th><th>What it does today</th><th>Verdict</th></tr>
@@ -76,7 +76,7 @@ Research prototype. Crates are publish = false. Three of the five rows are inten
     </tr>
   </tbody>
 </table>
-
+```
 A binary that builds is not the same as a binary that works. The two that don't are meant not to, for now. The full per-gate breakdown is in Safety model → What is not implemented as a running desk.
 
 ---
@@ -420,6 +420,7 @@ The intended order of operations is fixed. A later step never runs if an earlier
 
 Data enters through ports, passes through four domain layers in order, and leaves only as a plan that safety has already authorized. A failure at any layer stops the chain of custody; nothing downstream runs on an upstream error.
 
+```sh
 <table>
   <thead>
     <tr><th>Stage</th><th>What it does</th><th>What it produces</th><th>If it fails</th></tr>
@@ -463,7 +464,7 @@ Data enters through ports, passes through four domain layers in order, and leave
     </tr>
   </tbody>
 </table>
-
+```
 **Authority**, from [policy/authority.md](skye-arr-main/policy/authority.md): *advisory modules propose, risk constrains, safety authorizes.* That file does not order a journal write relative to a chain call; the sensory layer does. The journal append must succeed, then the dual-signed record, before an outcome may be offered onward. See [policy/sensory.md](skye-arr-main/policy/sensory.md).
 
 **Dependency rule**, documented in [policy/dependency.md](skye-arr-main/policy/dependency.md): a domain crate does not depend on an adapter. Landlock is named only by `adapters/integrity`. `bins/mission` is the one binary that calls a domain crate, because it is the process that starts the mission. The repository has a Landlock lane proof workflow at [.github/workflows/landlock-lanes.yml](.github/workflows/landlock-lanes.yml).
@@ -472,7 +473,7 @@ The workspace has 30 members, including `domains/*`, `ports/*`, `adapters/*`, `a
 ### What is not implemented as a running desk
 
 Five pieces of the safety model exist in code but are not reachable from the shipping binaries.
-
+```sh
 <table>
   <thead>
     <tr><th>Piece</th><th>Where it lives</th><th>What the binary does today</th><th>Why it is inert</th></tr>
@@ -510,7 +511,7 @@ Five pieces of the safety model exist in code but are not reachable from the shi
     </tr>
   </tbody>
 </table>
-
+```
 There is no switch in this repository that turns those gates off.
 
 ---
@@ -560,54 +561,29 @@ There is no paper-trading flag on skye and no config/local.toml. Replay of a rec
 
 ---
 
-## Watching the tree
+Watching the tree
 
-`codebase-watchdog` (`bins/integrity`) is the one binary that runs end to end. It walks a directory, signs what it finds, and reports a difference. The walk, the two signatures, the text scan, the decoys, the quarantine rename, and the Linux sandbox live in `adapters/integrity`. The decision to stop a proposal on a bad signature, a moved path, or a touched decoy lives in `domains/safety`.
+codebase-watchdog (bins/integrity) is the one binary that runs end to end. It walks a directory, signs what it finds, and reports a difference. The walk, the two signatures, the text scan, the decoys, the quarantine rename, and the Linux sandbox live in adapters/integrity. The decision to stop a proposal on a bad signature, a moved path, or a touched decoy lives in domains/safety.
 
-```rust
-<table>
-  <thead>
-    <tr><th>Subcommand</th><th>What it does</th><th>Sandboxed</th><th>Exit codes</th></tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td><code>keygen</code></td>
-      <td>Writes a signing key and its public key to a directory.</td>
-      <td>No</td>
-      <td><code>0</code> ok, <code>2</code> fatal</td>
-    </tr>
-    <tr>
-      <td><code>trap</code></td>
-      <td>Writes read-only decoys under <code>&lt;dir&gt;/.watchdog_traps</code>. They count only after a later <code>baseline</code>.</td>
-      <td>No</td>
-      <td><code>0</code> ok, <code>2</code> fatal</td>
-    </tr>
-    <tr>
-      <td><code>baseline</code></td>
-      <td>Walks the tree and records both signatures. A baseline counts only when both verify.</td>
-      <td>No</td>
-      <td><code>0</code> ok, <code>2</code> fatal</td>
-    </tr>
-    <tr>
-      <td><code>check</code></td>
-      <td>Walks the tree and compares against the baseline. Takes the lock, loads the public keys, then restricts the process.</td>
-      <td>Yes — Landlock ABI v6</td>
-      <td><code>0</code> same, <code>1</code> differs, <code>2</code> fatal, <code>3</code> ENOSYS, <code>4</code> ABI too old, <code>5</code> misconfigured</td>
-    </tr>
-    <tr>
-      <td><code>watch</code></td>
-      <td>Repeats <code>check</code> on an interval.</td>
-      <td>Yes — Landlock ABI v6</td>
-      <td>Same as <code>check</code></td>
-    </tr>
-  </tbody>
-</table>
+```text
+SUBCOMMAND   WHAT IT DOES                                               SANDBOXED           EXIT CODES
+──────────────────────────────────────────────────────────────────────────────────────────────────────
+keygen       Writes a signing key and its public key to a directory.   No                  0 ok, 2 fatal
+trap         Writes read-only decoys under <dir>/.watchdog_traps.      No                  0 ok, 2 fatal
+             They count only after a later baseline.
+baseline     Walks the tree and records both signatures. A baseline    No                  0 ok, 2 fatal
+             counts only when both verify.
+check        Walks the tree and compares against the baseline. Takes    Yes — Landlock      0 same, 1 differs,
+             the lock, loads the public keys, then restricts the        ABI v6              2 fatal, 3 ENOSYS,
+             process.                                                                       4 ABI too old,
+                                                                                            5 misconfigured
+watch        Repeats check on an interval.                              Yes — Landlock      Same as check
+                                                                        ABI v6
 ```
-Two flags change what `check` and `watch` do. `--quarantine` moves a differing entry into `<dir>/.quarantine` and does not put a replacement where the file was. `--fast` compares size and whole-second mtime instead of hashing, and cannot be combined with `--quarantine`. Changed text files are scanned for a few dangerous patterns. The file is not run, and a symlink is not followed.
 
----
+Two flags change what check and watch do. --quarantine moves a differing entry into <dir>/.quarantine and does not put a replacement where the file was. --fast compares size and whole-second mtime instead of hashing, and cannot be combined with --quarantine. Changed text files are scanned for a few dangerous patterns. The file is not run, and a symlink is not followed.
 
-From `skye-arr-main/`:
+From skye-arr-main/:
 ```sh
 cargo run -p integrity --bin codebase-watchdog -- keygen --out-dir keys
 cargo run -p integrity --bin codebase-watchdog -- trap <dir>
