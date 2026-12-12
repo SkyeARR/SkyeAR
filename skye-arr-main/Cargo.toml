@@ -46,6 +46,7 @@ domain-foundation = { path = "domains/foundation" }
 domain-risk = { path = "domains/risk" }
 domain-market = { path = "domains/market" }
 domain-mission = { path = "domains/mission" }
+domain-safety = { path = "domains/safety" }
 port-driving = { path = "ports/driving" }
 port-chain = { path = "ports/chain" }
 port-journal = { path = "ports/journal" }

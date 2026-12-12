@@ -964,8 +964,12 @@ dependencies = [
 name = "mission"
 version = "0.1.0"
 dependencies = [
+ "adapter-integrity",
  "ctrlc",
  "domain-mission",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -1460,6 +1464,8 @@ dependencies = [
  "adapter-solana",
  "adapter-utxo",
  "chain-adapters",
+ "domain-safety",
+ "port-chain",
  "port-driving",
 ]
 

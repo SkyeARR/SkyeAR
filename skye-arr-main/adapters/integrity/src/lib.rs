@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 pub mod crypto;
+pub mod pqc;
 mod abi_registry;
 mod harden;
 mod scan;
@@ -34,6 +35,8 @@ pub use crypto::build_sign_message;
 pub use crypto::encrypt_private;
 pub use crypto::decrypt_private;
 pub use crypto::load_public;
+pub use pqc::HybridPqcVerifier;
+pub use pqc::HybridSeal;
 pub use harden::ConfinementRefusal;
 pub use harden::confinement_exit_code;
 pub use abi_registry::EX_LANE_KERNEL_MISMATCH;

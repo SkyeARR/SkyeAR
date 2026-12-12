@@ -609,3 +609,71 @@ fn poison<T>(_error: std::sync::PoisonError<T>) -> YieldArbError {
 }
 fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
 fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }
+
+#[cfg(test)]
+mod halt_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct Closed;
+    impl Gate for Closed {
+        fn evaluate_signal(&self, _signal: &Signal, _timeout: Duration) -> Result<GateResult, YieldArbError> {
+            Ok(GateResult { approved: false, reason: Some("halt".into()) })
+        }
+        fn evaluate_hop(&self, _hop: &Hop, _timeout: Duration) -> Result<GateResult, YieldArbError> {
+            Ok(GateResult { approved: false, reason: Some("halt".into()) })
+        }
+    }
+    struct Mind(AtomicUsize);
+    impl Consciousness for Mind {
+        fn assess(&self, _signal: &Signal, _timeout: Duration) -> Result<ConsciousnessVerdict, YieldArbError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(ConsciousnessVerdict { confidence_ppm: 1_000_000 })
+        }
+    }
+    struct Idle;
+    impl RegimeEngine for Idle {
+        fn regime(&self) -> Result<Regime, YieldArbError> { Ok(Regime::Neutral) }
+    }
+    impl CapitalManager for Idle {
+        fn available_capital_microusd(&self) -> Result<u128, YieldArbError> { Ok(1) }
+    }
+    impl AdapterRegistry for Idle {
+        fn adapter(&self, _chain: &str) -> Option<Arc<dyn ChainAdapter>> { None }
+    }
+    impl CryptographicHasher for Idle {
+        fn digest_hex(&self, _payload: &[u8]) -> Result<String, YieldArbError> { Ok("ab".repeat(32)) }
+    }
+    impl StateStore for Idle {
+        fn load_primary_or_backup(&self, _timeout: Duration) -> Result<Option<StoredState>, YieldArbError> { Ok(None) }
+        fn save_atomic(&self, _state: &StoredState, _timeout: Duration) -> Result<(), YieldArbError> { Ok(()) }
+    }
+    impl Journal for Idle {
+        fn log(&self, _event: &JournalEvent, _timeout: Duration) -> Result<(), YieldArbError> { Ok(()) }
+        fn persist_emergency_atomic(&self, _events: &[JournalEvent], _timeout: Duration) -> Result<(), YieldArbError> { Ok(()) }
+    }
+
+    #[test]
+    fn a_rejected_gate_does_not_assess_or_open_a_path() {
+        let mind = Arc::new(Mind(AtomicUsize::new(0)));
+        let controller = match YieldArbitrageController::new(
+            Arc::new(Closed), Arc::clone(&mind), Arc::new(Idle), Arc::new(Idle), Arc::new(Idle),
+            Arc::new(Idle), Arc::new(Idle), Arc::new(Idle),
+            ChainProfile { chain: "solana".into(), native_symbol: "SOL".into(), native_decimals: 9 },
+            YieldArbConfig::default(),
+        ) {
+            Ok(controller) => controller,
+            Err(_) => unreachable!("yield controller must construct"),
+        };
+        let found = match controller.detect_opportunity(Signal {
+            correlation_id: None, packet_id: None, chain: None, source_id: None,
+            slot: None, reconstructed_signatures: None, early_shred_alpha: false,
+        }) {
+            Ok(found) => found,
+            Err(_) => unreachable!("a gate rejection is not a controller error"),
+        };
+        assert!(found.opportunity.is_none());
+        assert_eq!(mind.0.load(Ordering::SeqCst), 0);
+    }
+}

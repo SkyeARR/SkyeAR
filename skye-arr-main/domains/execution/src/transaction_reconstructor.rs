@@ -15,3 +15,37 @@ impl TransactionReconstructor{
  pub fn reconstruct(&self,input:ReconstructionInput,commitment:Option<&str>)->Result<Reconstruction,ReconstructorError>{let started=Instant::now();let wall_ms=wall();let mono_ms=ms(self.started.elapsed());let(identifier,bytes,source,tier)=match input{ReconstructionInput::Bytes(bytes)=>(None,bytes,"local-bytes".into(),"local".into()),ReconstructionInput::Identifier(id)=>{if id.trim().is_empty(){return Err(ReconstructorError("empty identifier".into()))}let(bytes,tier)=self.source.fetch_serialized(&id,commitment.unwrap_or("confirmed"),self.timeout)?;(Some(id),bytes,"remote".into(),tier)}};let transaction=self.decode(&bytes)?;Ok(Reconstruction{transaction,identifier,source,provider_tier:tier,latency_micros:us(started.elapsed()),wall_ms,mono_ms,version:VERSION})}
  pub fn status(&self)->(bool,u64,u64,u64){(true,ms(self.started.elapsed()),wall(),ms(self.started.elapsed()))}}
 fn ms(d:Duration)->u64{d.as_millis().try_into().unwrap_or(u64::MAX)}fn us(d:Duration)->u64{d.as_micros().try_into().unwrap_or(u64::MAX)}fn wall()->u64{SystemTime::now().duration_since(UNIX_EPOCH).map(ms).unwrap_or(0)}
+
+#[cfg(test)]
+mod halt_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct Codec;
+    impl TransactionCodec for Codec {
+        fn decode_versioned(&self, _bytes: &[u8]) -> Result<ParsedTransaction, ReconstructorError> {
+            Err(ReconstructorError("no".into()))
+        }
+        fn decode_legacy(&self, _bytes: &[u8]) -> Result<ParsedTransaction, ReconstructorError> {
+            Err(ReconstructorError("no".into()))
+        }
+        fn serialized_len(&self, _transaction: &ParsedTransaction) -> Option<usize> { None }
+    }
+    struct Source(AtomicUsize);
+    impl TransactionSource for Source {
+        fn fetch_serialized(&self, _identifier: &str, _commitment: &str, _timeout: Duration)
+            -> Result<(Vec<u8>, String), ReconstructorError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(ReconstructorError("fetched".into()))
+        }
+    }
+
+    #[test]
+    fn an_empty_identifier_does_not_fetch() {
+        let source = Arc::new(Source(AtomicUsize::new(0)));
+        let reconstructor = TransactionReconstructor::new(Arc::new(Codec), Arc::clone(&source) as Arc<dyn TransactionSource>);
+        assert!(reconstructor.reconstruct(ReconstructionInput::Identifier("  ".into()), None).is_err());
+        assert_eq!(source.0.load(Ordering::SeqCst), 0);
+    }
+}

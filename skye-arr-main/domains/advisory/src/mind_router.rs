@@ -276,3 +276,56 @@ fn boundary(value: &str, max: usize) -> usize { let mut n=max.min(value.len()); 
 fn poison<T>(_e: std::sync::PoisonError<T>) -> MindError { MindError::new(ErrorKind::Poisoned, "mind-router lock poisoned", false) }
 fn millis(d: Duration) -> u64 { u64::try_from(d.as_millis()).unwrap_or(u64::MAX) }
 fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }
+
+#[cfg(test)]
+mod halt_tests {
+    use super::*;
+    use port_model::{CancellationToken, InferenceProvider, InferenceRequest, Intent, MindError, ProviderResponse};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct Provider(AtomicUsize);
+    impl InferenceProvider for Provider {
+        fn provider_kind(&self) -> &'static str { "test" }
+        fn ready(&self, _timeout: Duration) -> Result<(), MindError> { Ok(()) }
+        fn generate(&self, _request: &InferenceRequest, _timeout: Duration, _cancellation: &CancellationToken)
+            -> Result<ProviderResponse, MindError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(MindError::invalid("must not generate"))
+        }
+    }
+    struct Hash;
+    impl CryptographicHasher for Hash {
+        fn digest_hex(&self, _payload: &[u8]) -> Result<String, MindError> { Ok("ab".repeat(32)) }
+    }
+    struct Quiet;
+    impl Journal for Quiet {
+        fn log(&self, _event: &JournalEvent, _timeout: Duration) -> Result<(), MindError> { Ok(()) }
+        fn persist_emergency_atomic(&self, _events: &[JournalEvent], _timeout: Duration) -> Result<(), MindError> { Ok(()) }
+    }
+
+    #[test]
+    fn an_empty_prompt_does_not_call_the_provider() {
+        let provider = Arc::new(Provider(AtomicUsize::new(0)));
+        let mut policies = BTreeMap::new();
+        policies.insert(Intent::Assess, IntentPolicy {
+            model_identifier: "observer".into(),
+            timeout: Duration::from_secs(1),
+            temperature_milli: 0,
+            max_output_tokens: 16,
+        });
+        let router = match MindRouter::new(
+            Arc::clone(&provider), Arc::new(Hash), Arc::new(Quiet),
+            RouterConfig {
+                policies, max_in_flight: 1, max_queue: 1, receipt_capacity: 4,
+                emergency_capacity: 4, journal_timeout: Duration::from_secs(1),
+                max_prompt_bytes: 1024, max_response_bytes: 1024, max_identifier_len: 64,
+            },
+        ) {
+            Ok(router) => router,
+            Err(_) => unreachable!("router must construct"),
+        };
+        assert!(router.call(Intent::Assess, String::new(), None, CancellationToken::default()).is_err());
+        assert_eq!(provider.0.load(Ordering::SeqCst), 0);
+    }
+}

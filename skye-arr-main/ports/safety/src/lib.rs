@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 pub mod execution_safety_port;
+pub mod pqc;
 
 pub use execution_safety_port::VERSION;
 pub use execution_safety_port::PPM_SCALE;
@@ -26,6 +27,9 @@ pub use execution_safety_port::SafetyPortStatus;
 pub use execution_safety_port::ExecutionSafetyPort;
 pub use execution_safety_port::evaluate_all;
 pub use execution_safety_port::fail_closed;
+
+pub use pqc::PqcReport;
+pub use pqc::PqcVerifier;
 
 /// Whether this workspace still matches its signed baseline.
 /// Returns evidence. Does not walk the disk and does not confine the process.

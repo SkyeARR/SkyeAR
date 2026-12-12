@@ -8,6 +8,10 @@ publish.workspace = true
 
 [dependencies]
 domain-mission = { workspace = true }
+adapter-integrity = { workspace = true }
+sha2 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 ctrlc = "3"
 
 [lints]

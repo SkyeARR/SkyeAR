@@ -557,3 +557,58 @@ fn poison<T>(_error: std::sync::PoisonError<T>) -> RecoveryError {
 }
 fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
 fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }
+
+#[cfg(test)]
+mod halt_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct Down;
+    impl AccountScanner for Down {
+        fn scan_zero_balance_accounts(&self, _owner_id: &str, _program_id: &str, _limit: usize, _timeout: Duration)
+            -> Result<Vec<RecoverableAccount>, RecoveryError> {
+            Err(RecoveryError::new(ErrorKind::Scan, "source down", true))
+        }
+    }
+    struct Broadcasts(AtomicUsize);
+    impl RecoveryExecutor for Broadcasts {
+        fn broadcast(&self, _intent: &RecoveryBatchIntent, _timeout: Duration) -> Result<BroadcastReceipt, RecoveryError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(RecoveryError::new(ErrorKind::Broadcast, "must not broadcast", false))
+        }
+        fn confirm(&self, _receipt: &BroadcastReceipt, _timeout: Duration) -> Result<ConfirmationReceipt, RecoveryError> {
+            Err(RecoveryError::new(ErrorKind::Confirmation, "must not confirm", false))
+        }
+    }
+    struct NoSleep;
+    impl Sleeper for NoSleep { fn sleep(&self, _duration: Duration) {} }
+    struct Store;
+    impl RecoveryStateStore for Store {
+        fn load(&self, _timeout: Duration) -> Result<Option<StoredRecoveryState>, RecoveryError> { Ok(None) }
+        fn save_atomic(&self, _state: &StoredRecoveryState, _timeout: Duration) -> Result<(), RecoveryError> { Ok(()) }
+    }
+    struct Quiet;
+    impl Journal for Quiet {
+        fn log(&self, _event: &JournalEvent, _timeout: Duration) -> Result<(), RecoveryError> { Ok(()) }
+        fn persist_emergency_atomic(&self, _events: &[JournalEvent], _timeout: Duration) -> Result<(), RecoveryError> { Ok(()) }
+    }
+
+    #[test]
+    fn a_failed_scan_does_not_broadcast() {
+        let broadcasts = Arc::new(Broadcasts(AtomicUsize::new(0)));
+        let sweeper = match AccountRecoverySweeper::new(
+            "owner", vec!["program".into()], Arc::new(Down), Arc::clone(&broadcasts) as Arc<dyn RecoveryExecutor>,
+            Arc::new(NoSleep), Arc::new(Store), Arc::new(Quiet), RecoveryPolicy::default(),
+        ) {
+            Ok(sweeper) => sweeper,
+            Err(_) => unreachable!("sweeper must construct"),
+        };
+        let outcome = match sweeper.sweep_once() {
+            Ok(outcome) => outcome,
+            Err(_) => unreachable!("a failed scan is recorded, not fatal"),
+        };
+        assert_eq!(outcome.eligible, 0);
+        assert_eq!(broadcasts.0.load(Ordering::SeqCst), 0);
+    }
+}

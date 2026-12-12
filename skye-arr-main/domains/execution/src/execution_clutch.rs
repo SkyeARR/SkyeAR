@@ -271,3 +271,33 @@ fn poison<T>(_error: std::sync::PoisonError<T>) -> ClutchError {
 fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
 fn micros(duration: Duration) -> u64 { u64::try_from(duration.as_micros()).unwrap_or(u64::MAX) }
 fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    struct Quiet;
+    impl Journal for Quiet {
+        fn append(&self, _event: &JournalEvent, _timeout: std::time::Duration) -> Result<(), ClutchError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn low_confidence_holds_the_defensive_path() {
+        let clutch = match ExecutionClutch::new(None, Arc::new(Quiet), ClutchPolicy::default()) {
+            Ok(clutch) => clutch,
+            Err(_) => unreachable!("clutch must construct"),
+        };
+        let decision = clutch.engage(&EngageContext {
+            regime: "NEUTRAL".into(),
+            confidence_ppm: 100_000,
+            yield_opportunity: Some(false),
+            dynamic_leverage_ppm: 1_000_000,
+            correlation_id: None,
+        });
+        assert_eq!(decision.pathway, Pathway::Defensive);
+        assert_eq!(decision.reason, "risk_off");
+    }
+}
