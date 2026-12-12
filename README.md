@@ -39,9 +39,9 @@ Three rules run through the tree. Advisory modules propose. Risk constrains. Saf
 Two of the three binaries are deliberately incomplete. `skye` exits 2 until chain transports are injected. `mission` exits 2 because no runner or manifest is wired. Only `codebase-watchdog` runs end to end today.
 
 ---
-## Status at a glance
+Status at a glance
 
-**Research prototype.** Crates are `publish = false`. The verdict column is the part to read first.
+Research prototype. Crates are publish = false. The verdict column is the part to read first.
 
 <table>
   <thead>
@@ -571,13 +571,57 @@ There is no paper-trading flag on skye and no config/local.toml. Replay of a rec
 
 ---
 
-Watching the tree
 
-The command is codebase-watchdog (bins/integrity). The walk, the two signatures, the text scan, the decoys, the quarantine rename, and the Linux sandbox live in adapters/integrity. The choice to stop a proposal on a bad signature, a moved path, or a touched decoy lives in domains/safety.
+---
 
-A baseline counts only when both signatures verify. trap writes read-only decoys under <dir>/.watchdog_traps; they count only after a later baseline. --quarantine moves a differing entry into <dir>/.quarantine and does not put a replacement where the file was. --fast compares size and whole-second mtime, and cannot be combined with --quarantine. Changed text files are scanned for a few dangerous patterns. The file is not run, and a symlink is not followed.
+## Watching the tree
 
-From skye-arr-main/:
+```markdown
+## Watching the tree
+
+`codebase-watchdog` (`bins/integrity`) is the one binary that runs end to end. It walks a directory, signs what it finds, and reports a difference. The walk, the two signatures, the text scan, the decoys, the quarantine rename, and the Linux sandbox live in `adapters/integrity`. The decision to stop a proposal on a bad signature, a moved path, or a touched decoy lives in `domains/safety`.
+
+<table>
+  <thead>
+    <tr><th>Subcommand</th><th>What it does</th><th>Sandboxed</th><th>Exit codes</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>keygen</code></td>
+      <td>Writes a signing key and its public key to a directory.</td>
+      <td>No</td>
+      <td><code>0</code> ok, <code>2</code> fatal</td>
+    </tr>
+    <tr>
+      <td><code>trap</code></td>
+      <td>Writes read-only decoys under <code>&lt;dir&gt;/.watchdog_traps</code>. They count only after a later <code>baseline</code>.</td>
+      <td>No</td>
+      <td><code>0</code> ok, <code>2</code> fatal</td>
+    </tr>
+    <tr>
+      <td><code>baseline</code></td>
+      <td>Walks the tree and records both signatures. A baseline counts only when both verify.</td>
+      <td>No</td>
+      <td><code>0</code> ok, <code>2</code> fatal</td>
+    </tr>
+    <tr>
+      <td><code>check</code></td>
+      <td>Walks the tree and compares against the baseline. Takes the lock, loads the public keys, then restricts the process.</td>
+      <td>Yes — Landlock ABI v6</td>
+      <td><code>0</code> same, <code>1</code> differs, <code>2</code> fatal, <code>3</code> ENOSYS, <code>4</code> ABI too old, <code>5</code> misconfigured</td>
+    </tr>
+    <tr>
+      <td><code>watch</code></td>
+      <td>Repeats <code>check</code> on an interval.</td>
+      <td>Yes — Landlock ABI v6</td>
+      <td>Same as <code>check</code></td>
+    </tr>
+  </tbody>
+</table>
+
+Two flags change what `check` and `watch` do. `--quarantine` moves a differing entry into `<dir>/.quarantine` and does not put a replacement where the file was. `--fast` compares size and whole-second mtime instead of hashing, and cannot be combined with `--quarantine`. Changed text files are scanned for a few dangerous patterns. The file is not run, and a symlink is not followed.
+
+From `skye-arr-main/`:
 
 ```sh
 cargo run -p integrity --bin codebase-watchdog -- keygen --out-dir keys
@@ -585,7 +629,6 @@ cargo run -p integrity --bin codebase-watchdog -- trap <dir>
 cargo run -p integrity --bin codebase-watchdog -- baseline <dir> --signing-key keys/default.key --public-key keys/default.pub
 cargo run -p integrity --bin codebase-watchdog -- check <dir> --public-key keys/default.pub
 cargo run -p integrity --bin codebase-watchdog -- watch <dir> --public-key keys/default.pub --interval 5
-```
 
 check and watch take the lock, load the public keys, and only then restrict the process. The binary does not call Landlock itself. SKYE_HEARTBEAT_PATH, when set, is the fifo the supervisor uses for liveness, because the sandboxed process is not allowed to signal outside its domain.
 
