@@ -389,9 +389,38 @@ impl<J: Journal, P: FallbackStore> PriceOracle<J, P> {
         }
     }
 
+    fn admit_principal(&self, symbol: &str, principal: &FeedQuote) -> Result<(), OracleError> {
+        let next = classify(principal, self.config.min_active_volume_microusd);
+        let previous = self.hierarchy.read().map_err(lock_error)?.get(symbol).map(|s| s.level).unwrap_or(HierarchyLevel::L1);
+        if next > previous {
+            let now = Instant::now();
+            let wall = unix_ms();
+            {
+                let mut hierarchy = self.hierarchy.write().map_err(lock_error)?;
+                let state = hierarchy.entry(symbol.to_owned()).or_insert_with(HierarchyState::new);
+                state.level = next;
+                state.principal_market_id = Some(principal.source_id.clone());
+                state.last_degradation_wall_ms = Some(wall);
+                state.approved = false;
+                state.fail_closed_until = Some(now + self.config.degradation_lock_ttl);
+            }
+            bump(&self.metrics, |m| { m.degradations += 1; m.fail_closed_blocks += 1; });
+            self.journal_best_effort(JournalEvent::Degradation {
+                symbol: symbol.to_owned(), previous, next, wall_ms: wall,
+            });
+            return Err(OracleError::new(ErrorKind::HierarchyDegradationLock, "hierarchy degradation requires approval", false));
+        }
+        let mut hierarchy = self.hierarchy.write().map_err(lock_error)?;
+        let state = hierarchy.entry(symbol.to_owned()).or_insert_with(HierarchyState::new);
+        state.level = next;
+        state.principal_market_id = Some(principal.source_id.clone());
+        Ok(())
+    }
+
     fn fetch_and_cache(&self, symbol: &str) -> Result<Price, OracleError> {
         let feeds = self.fetch_all(symbol);
         if let Some(p) = principal_market(&feeds) {
+            self.admit_principal(symbol, p)?;
             self.cache.lock().map_err(lock_error)?.set(symbol.to_owned(), p.price, self.config.max_symbols);
             self.rate_limited_fetch_journal(symbol, p);
             return Ok(p.price);
@@ -512,3 +541,51 @@ fn lock_error<T>(_e: std::sync::PoisonError<T>) -> OracleError { OracleError::ne
 fn millis(d: Duration) -> u64 { u64::try_from(d.as_millis()).unwrap_or(u64::MAX) }
 fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }
 fn char_boundary(value: &str, max: usize) -> usize { let mut n = max.min(value.len()); while !value.is_char_boundary(n) { n -= 1; } n }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Quiet;
+    impl Journal for Quiet {
+        fn log(&self, _event: JournalEvent) -> Result<(), OracleError> { Ok(()) }
+    }
+    struct EmptyStore;
+    impl FallbackStore for EmptyStore {
+        fn load(&self, _max_entries: usize) -> Result<HashMap<String, Price>, OracleError> { Ok(HashMap::new()) }
+        fn save_atomic(&self, _values: &HashMap<String, Price>) -> Result<(), OracleError> { Ok(()) }
+    }
+    struct WeakSource;
+    impl PriceSource for WeakSource {
+        fn id(&self) -> &str { "weak" }
+        fn fetch(&self, _symbol: &str) -> Result<FeedQuote, OracleError> {
+            Ok(FeedQuote {
+                source_id: "weak".into(),
+                price: Price::from_scaled(1_000_000).expect("price"),
+                bid: None,
+                ask: None,
+                volume_24h_microusd: Some(0),
+                stale: false,
+                model_derived: true,
+                bridge_cost: None,
+            })
+        }
+    }
+
+    #[test]
+    fn get_price_does_not_return_a_degraded_principal() {
+        let mut config = OracleConfig::default();
+        config.max_retries = 0;
+        config.source_timeout = Duration::from_millis(200);
+        config.journal_timeout = Duration::from_millis(200);
+        config.retry_base = Duration::from_millis(1);
+        let oracle = PriceOracle::new(Arc::new(Quiet), Arc::new(EmptyStore), config).expect("oracle");
+        oracle.register_symbol("SOL", SymbolConfig {
+            source_id: None,
+            static_fallback: Price::from_scaled(2_000_000).ok(),
+        }).expect("symbol");
+        oracle.register_source(Arc::new(WeakSource)).expect("source");
+        let price = oracle.get_price("SOL");
+        assert!(matches!(price, Err(error) if error.kind == ErrorKind::HierarchyDegradationLock));
+    }
+}

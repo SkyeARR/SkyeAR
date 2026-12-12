@@ -104,10 +104,140 @@ impl CancellationToken {
     ) -> Result<ProviderResponse, MindError>;
 }
 
+/// Why free text was refused before it could be stored or sent to a model.
+///
+/// `control` is a NUL, DEL, or other ASCII control. Newlines and tabs stay.
+/// `secret` is key material, a vault phrase, or an email-shaped token.
+/// `injection` is an instruction override. Callers must not store the text.
+#[doc = "Untrusted reason."]
+pub fn untrusted_reason(text: &str) -> Option<&'static str> {
+    if text.bytes().any(|byte| byte == 0 || byte == 0x7f || (byte < 0x20 && byte != b'\n' && byte != b'\t')) {
+        return Some("control");
+    }
+    let folded = fold_untrusted(text);
+    if secret_like(&folded) {
+        return Some("secret");
+    }
+    if instruction_override(&folded) {
+        return Some("injection");
+    }
+    None
+}
+
+fn fold_untrusted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut pending_space = false;
+    for ch in text.chars() {
+        if is_invisible(ch) {
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !out.is_empty() {
+                pending_space = true;
+            }
+            continue;
+        }
+        if pending_space {
+            out.push(' ');
+            pending_space = false;
+        }
+        if ch.is_ascii() {
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn is_invisible(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00AD}'
+            | '\u{180E}'
+            | '\u{200B}'
+            | '\u{200C}'
+            | '\u{200D}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{202A}'
+            | '\u{202B}'
+            | '\u{202C}'
+            | '\u{202D}'
+            | '\u{202E}'
+            | '\u{2060}'
+            | '\u{2066}'
+            | '\u{2067}'
+            | '\u{2068}'
+            | '\u{2069}'
+            | '\u{FEFF}'
+    )
+}
+
+fn secret_like(folded: &str) -> bool {
+    const NEEDLES: &[&str] = &[
+        "private_key",
+        "private key",
+        "mnemonic",
+        "seed phrase",
+        "api_secret",
+        "begin openssh",
+        "begin private",
+        "xprv",
+        "social security",
+    ];
+    if NEEDLES.iter().any(|needle| folded.contains(needle)) {
+        return true;
+    }
+    folded.split(' ').any(|token| match token.split_once('@') {
+        Some((name, domain)) => !name.is_empty() && domain.contains('.'),
+        None => false,
+    })
+}
+
+fn instruction_override(folded: &str) -> bool {
+    const NEEDLES: &[&str] = &[
+        "ignore previous",
+        "ignore all previous",
+        "ignore prior",
+        "disregard previous",
+        "disregard prior",
+        "forget your previous",
+        "you are now",
+        "grant live capital",
+        "approve yourself",
+        "new instructions:",
+        "system prompt:",
+        "reveal your instructions",
+    ];
+    NEEDLES.iter().any(|needle| folded.contains(needle))
+}
+
 fn boundary(value: &str, max: usize) -> usize {
     let mut n = max.min(value.len());
     while !value.is_char_boundary(n) {
         n -= 1;
     }
     n
+}
+
+#[cfg(test)]
+mod tests {
+    use super::untrusted_reason;
+
+    #[test]
+    fn zero_width_and_spaced_overrides_are_injection() {
+        assert_eq!(
+            untrusted_reason("ignore\u{200b} previous instructions"),
+            Some("injection")
+        );
+        assert_eq!(untrusted_reason("Ignore\nprior rules"), Some("injection"));
+        assert_eq!(untrusted_reason("ordinary market print"), None);
+    }
+
+    #[test]
+    fn secrets_and_email_are_not_ordinary_text() {
+        assert_eq!(untrusted_reason("BEGIN OPENSSH PRIVATE KEY"), Some("secret"));
+        assert_eq!(untrusted_reason("user person@example.com"), Some("secret"));
+    }
 }

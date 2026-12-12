@@ -50,17 +50,20 @@ impl<R:UniversalMindRouter,D:StructuredDecoder> MindAdapter<R,D>{
     }
     #[doc = "Assess."] pub fn assess(&self,prompt:&str,heuristic_score:f64,correlation:Option<&str>)->Assessment{
         let fast=Assessment{adjusted_score:heuristic_score.clamp(0.0,100.0),risk_flags:Vec::new(),narrative:String::new(),source:"heuristic"};
+        if port_model::untrusted_reason(prompt).is_some(){return fast;}
         let t=Instant::now();let result=self.router.invoke(MindRole::Assess,prompt,correlation,self.config.timeout);
         self.record(MindRole::Assess,t.elapsed(),&result);
         match result{Ok(r)=>Assessment{adjusted_score:self.decoder.number(&r.text,"adjustedScore").unwrap_or(fast.adjusted_score).clamp(0.0,100.0),risk_flags:self.decoder.strings(&r.text,"riskFlags",self.config.max_items),narrative:self.decoder.string(&r.text,"narrative").unwrap_or_default(),source:"model-enriched"},Err(_)=>fast}
     }
     #[doc = "Infer pattern."] pub fn infer_pattern(&self,prompt:&str,analogs:Vec<String>,fast_coherence:f64,correlation:Option<&str>)->PatternInference{
         let fast=PatternInference{coherence:fast_coherence.clamp(0.0,1.0),mapped_analogs:analogs,reasoning:String::new(),source:"heuristic"};
+        if port_model::untrusted_reason(prompt).is_some(){return fast;}
         let t=Instant::now();let result=self.router.invoke(MindRole::Pattern,prompt,correlation,self.config.timeout);self.record(MindRole::Pattern,t.elapsed(),&result);
         match result{Ok(r)=>PatternInference{coherence:self.decoder.number(&r.text,"coherence").unwrap_or(fast.coherence).clamp(0.0,1.0),mapped_analogs:self.decoder.string(&r.text,"bestAnalogKey").map(|v|vec![v]).unwrap_or_else(||fast.mapped_analogs.clone()),reasoning:self.decoder.string(&r.text,"reasoning").unwrap_or_default(),source:"model-enriched"},Err(_)=>fast}
     }
     #[doc = "Reflect."] pub fn reflect(&self,prompt:&str,correlation:Option<&str>)->Reflection{
         let fast=Reflection{reflection:String::new(),recommendation:"PROCEED_WITH_CAUTION".into(),source:"heuristic"};
+        if port_model::untrusted_reason(prompt).is_some(){return fast;}
         let t=Instant::now();let result=self.router.invoke(MindRole::Reflect,prompt,correlation,self.config.timeout);self.record(MindRole::Reflect,t.elapsed(),&result);
         match result{Ok(r)=>Reflection{reflection:self.decoder.string(&r.text,"reflection").unwrap_or_default(),recommendation:self.decoder.string(&r.text,"recommendation").unwrap_or_else(||fast.recommendation.clone()),source:"model-enriched"},Err(_)=>fast}
     }

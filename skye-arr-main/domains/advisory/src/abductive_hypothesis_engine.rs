@@ -216,6 +216,9 @@ impl AbductiveHypothesisEngine {
         let regime = self.regime.as_ref().and_then(|source| source.context().ok())
             .unwrap_or(RegimeContext { regime: "NEUTRAL".into(), pressure_ppm: 500_000 });
         let prompt = build_prompt(trigger, extra_context, &regime, self.policy.maximum_prompt_bytes)?;
+        if port_model::untrusted_reason(&prompt).is_some() {
+            return Err(HypothesisError::invalid("untrusted prompt refused"));
+        }
         let response = self.router.invoke(&InferenceRequest { route: "ADAPTIVE".into(),
             prompt, temperature_ppm: self.policy.temperature_ppm,
             maximum_output_tokens: self.policy.maximum_output_tokens,

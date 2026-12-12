@@ -111,6 +111,7 @@ impl<R: ReasoningRouter, D: JsonDecoder> MindAdvisor<R,D> {
         let adaptive=Arc::new(AdaptiveAssessment::new(baseline.clone()));
         self.bump_request();
         let prompt=self.pattern_prompt(&context);
+        if port_model::untrusted_reason(&prompt).is_some(){self.bump_failure();adaptive.resolve(baseline);return adaptive;}
         let result=self.router.reason(AdvisoryIntent::Pattern,&prompt,context.correlation_id.as_deref(),self.config.timeout)
             .and_then(|reply| self.parse_pattern(&reply.text,&baseline));
         match result { Ok(value)=>{self.bump_success();adaptive.resolve(value)}, Err(_)=>{self.bump_failure();adaptive.resolve(baseline)} }
@@ -121,6 +122,7 @@ impl<R: ReasoningRouter, D: JsonDecoder> MindAdvisor<R,D> {
         let adaptive=Arc::new(AdaptiveAssessment::new(baseline.clone())); self.bump_request();
         let prompt=format!("Continuity review. offline_days={:.4}; previous_regime={}; current_regime={}; current_factor={:.6}; signals={:?}. Return one JSON object with recommendedDecayFactor, regimeDrift, rehydrationPriority, resumeSafetyScore, reasoning.",
             context.offline_days,context.regime_at_shutdown,context.regime_now,context.current_factor,&context.top_signals[..context.top_signals.len().min(self.config.max_context_items)]);
+        if port_model::untrusted_reason(&prompt).is_some(){self.bump_failure();adaptive.resolve(baseline);return adaptive;}
         let result=self.router.reason(AdvisoryIntent::Continuity,&prompt,context.correlation_id.as_deref(),self.config.timeout)
             .and_then(|reply|self.parse_continuity(&reply.text,&baseline));
         match result {Ok(value)=>{self.bump_success();adaptive.resolve(value)},Err(_)=>{self.bump_failure();adaptive.resolve(baseline)}} adaptive
@@ -131,6 +133,7 @@ impl<R: ReasoningRouter, D: JsonDecoder> MindAdvisor<R,D> {
         let prompt=format!("Dynamic mapping review. regime={}; correlations={:?}; signals={:?}. Return one JSON object with novelMappings, suppressedSignals, regimeAdvice.",context.regime_context,
             &context.top_correlations[..context.top_correlations.len().min(self.config.max_context_items)],
             &context.signals[..context.signals.len().min(self.config.max_context_items)]);
+        if port_model::untrusted_reason(&prompt).is_some(){self.bump_failure();adaptive.resolve(baseline);return adaptive;}
         let result=self.router.reason(AdvisoryIntent::DynamicMapping,&prompt,context.correlation_id.as_deref(),self.config.timeout)
             .and_then(|reply|self.parse_mapping(&reply.text,&baseline));
         match result {Ok(value)=>{self.bump_success();adaptive.resolve(value)},Err(_)=>{self.bump_failure();adaptive.resolve(baseline)}} adaptive

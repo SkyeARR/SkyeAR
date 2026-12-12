@@ -1,8 +1,11 @@
 # Desk roles
 
 The five roles are charters in `adapters/model/src/desk.rs`. That file is the
-policy. This page is the map. The roles do not chat with each other, and none
-of them is the source of truth.
+event store and the schedule. It is not a second operating system. Free text
+is refused by `port_model::untrusted_reason`, the same gate the mind router,
+the mind adapter, the advisor, the hypothesis engine, and the dual-persona
+agent call before a model sees the text. This page is the map. The roles do
+not chat with each other, and none of them is the source of truth.
 
 Memory, the schedule, and the policy engine are the operating-system tools
 (`Desk::tools`). A role handles one typed event and either stores one artifact
