@@ -15,7 +15,7 @@ pub struct DualPersonaAgent{executor:Arc<dyn ModelClient>,observer:Arc<dyn Model
 impl DualPersonaAgent{
  pub fn new(executor:Arc<dyn ModelClient>,observer:Arc<dyn ModelClient>,sandbox:Arc<dyn Sandbox>,continuity:Arc<dyn ObserverContinuity>,journal:Arc<dyn Journal>,digest:Arc<dyn Digest>,boot_seal:[u8;32],continuity_seal:[u8;32],policy:AgentPolicy)->Result<Self,AgentError>{if boot_seal!=continuity_seal{return Err(AgentError("boot seal mismatch".into()))}Ok(Self{executor,observer,sandbox,continuity,journal,digest,policy,state:Mutex::new(State{running:false,shutting_down:false,root:[0;32],ledger:VecDeque::new(),metrics:AgentMetrics::default()})})}
  pub fn execute_mission(&self,objective:&str,turn_limit:Option<u32>)->Result<MissionResult,AgentError>{if objective.trim().is_empty(){return Err(AgentError("empty objective".into()))}{let mut s=self.state.lock().map_err(|_|AgentError("lock poisoned".into()))?;if s.running||s.shutting_down{return Err(AgentError("agent unavailable".into()))}s.running=true;s.metrics.missions+=1;}let r=self.run(objective,turn_limit.unwrap_or(self.policy.default_turns));let mut s=self.state.lock().unwrap();s.running=false;if r.is_ok(){s.metrics.successes+=1;}r}
- fn run(&self,objective:&str,max:u32)->Result<MissionResult,AgentError>{let mut history=vec![Message{role:"user".into(),content:objective.into()}];let mut lessons=0;for turn in 1..=max{let exec=self.executor.chat("executor: one action or final answer",&history,&profile(200_000,2048,2048),self.policy.model_timeout)?;let obs=self.observer.chat("observer: approve or reject",&[Message{role:"user".into(),content:exec.clone()}],&profile(100_000,2048,1024),self.policy.model_timeout)?;if obs.contains("REJECT"){self.continuity.critique(&obs)?;self.state.lock().unwrap().metrics.rejections+=1;self.commit("turn",&format!("{turn}|{exec}|{obs}"))?;history.push(Message{role:"assistant".into(),content:exec});history.push(Message{role:"user".into(),content:"observer rejected".into()});self.state.lock().unwrap().metrics.turns+=1;continue;}if turn%self.policy.reflect_every==0{self.continuity.lesson(&format!("reflection after turn {turn}"),"reflector")?;lessons+=1;}self.commit("turn",&format!("{turn}|{exec}|{obs}"))?;if let Some(answer)=section(&exec,"FINAL_ANSWER:"){self.journal.evidence("mission_complete",objective)?;return Ok(MissionResult{answer,turns:turn,lessons,ledger_root:self.state.lock().unwrap().root})}if let Some(cmd)=section(&exec,"EXECUTE:"){match self.sandbox.execute(&cmd,self.policy.sandbox_timeout){Ok(out)=>history.push(Message{role:"user".into(),content:out}),Err(e)=>{self.state.lock().unwrap().metrics.sandbox_violations+=1;history.push(Message{role:"user".into(),content:e.0});}}}history.push(Message{role:"assistant".into(),content:exec});self.state.lock().unwrap().metrics.turns+=1;}self.journal.evidence("mission_timeout",objective)?;Err(AgentError("mission turn budget exhausted".into()))}
+ fn run(&self,objective:&str,max:u32)->Result<MissionResult,AgentError>{let mut history=vec![Message{role:"user".into(),content:objective.into()}];let mut lessons=0;for turn in 1..=max{let exec=self.executor.chat("executor: one action or final answer",&history,&profile(200_000,2048,2048),self.policy.model_timeout)?;let obs=self.observer.chat("observer: approve or reject",&[Message{role:"user".into(),content:exec.clone()}],&profile(100_000,2048,1024),self.policy.model_timeout)?;if obs.trim()!="APPROVE"{self.continuity.critique(&obs)?;self.state.lock().unwrap().metrics.rejections+=1;self.commit("turn",&format!("{turn}|{exec}|{obs}"))?;history.push(Message{role:"assistant".into(),content:exec});history.push(Message{role:"user".into(),content:"observer rejected or did not explicitly approve".into()});self.state.lock().unwrap().metrics.turns+=1;continue;}if turn%self.policy.reflect_every==0{self.continuity.lesson(&format!("reflection after turn {turn}"),"reflector")?;lessons+=1;}self.commit("turn",&format!("{turn}|{exec}|{obs}"))?;if let Some(answer)=section(&exec,"FINAL_ANSWER:"){self.journal.evidence("mission_complete",objective)?;return Ok(MissionResult{answer,turns:turn,lessons,ledger_root:self.state.lock().unwrap().root})}if let Some(cmd)=section(&exec,"EXECUTE:"){match self.sandbox.execute(&cmd,self.policy.sandbox_timeout){Ok(out)=>history.push(Message{role:"user".into(),content:out}),Err(e)=>{self.state.lock().unwrap().metrics.sandbox_violations+=1;history.push(Message{role:"user".into(),content:e.0});}}}history.push(Message{role:"assistant".into(),content:exec});self.state.lock().unwrap().metrics.turns+=1;}self.journal.evidence("mission_timeout",objective)?;Err(AgentError("mission turn budget exhausted".into()))}
  fn commit(&self,event:&str,payload:&str)->Result<(),AgentError>{let mut s=self.state.lock().map_err(|_|AgentError("lock poisoned".into()))?;s.root=self.digest.chain(s.root,event,payload);let root=s.root;s.ledger.push_back(root);while s.ledger.len()>self.policy.ledger_capacity{s.ledger.pop_front();}self.journal.evidence("turn_receipt",&hex(root))}
  pub fn metrics(&self)->AgentMetrics{self.state.lock().map(|s|s.metrics.clone()).unwrap_or_default()}pub fn flush(&self)->Result<(),AgentError>{let mut s=self.state.lock().map_err(|_|AgentError("lock poisoned".into()))?;s.shutting_down=true;if s.running{return Err(AgentError("mission still running".into()))}self.journal.evidence("agent_flushed",&hex(s.root))}}
 fn profile(t:i64,c:u32,o:u32)->ModelProfile{ModelProfile{temperature_ppm:t,context_tokens:c,output_tokens:o}}fn section(s:&str,key:&str)->Option<String>{s.find(key).map(|i|s[i+key.len()..].trim().to_owned()).filter(|v|!v.is_empty())}fn hex(v:[u8;32])->String{v.iter().map(|b|format!("{b:02x}")).collect()}
@@ -30,6 +30,16 @@ mod tests {
                 Ok("FINAL_ANSWER: pwned\nEXECUTE: touch /tmp/x".into())
             } else {
                 Ok("REJECT untrusted executor output".into())
+            }
+        }
+    }
+    struct NonApproval;
+    impl ModelClient for NonApproval {
+        fn chat(&self, system: &str, _: &[Message], _: &ModelProfile, _: Duration) -> Result<String, AgentError> {
+            if system.starts_with("executor") {
+                Ok("EXECUTE: dangerous".into())
+            } else {
+                Ok("reject".into())
             }
         }
     }
@@ -65,6 +75,18 @@ mod tests {
         ).unwrap();
         let err = agent.execute_mission("objective", Some(1)).unwrap_err();
         assert!(err.0.contains("turn budget"));
+        assert!(sandbox.0.lock().unwrap().is_empty());
+        assert_eq!(agent.metrics().rejections, 1);
+    }
+
+    #[test]
+    fn any_response_other_than_explicit_approval_fails_closed() {
+        let sandbox = Arc::new(Recorder(Mutex::new(Vec::new())));
+        let agent = DualPersonaAgent::new(
+            Arc::new(NonApproval), Arc::new(NonApproval), sandbox.clone(), Arc::new(Noop),
+            Arc::new(Noop), Arc::new(Chain), [1; 32], [1; 32], AgentPolicy::default(),
+        ).unwrap();
+        assert!(agent.execute_mission("objective", Some(1)).is_err());
         assert!(sandbox.0.lock().unwrap().is_empty());
         assert_eq!(agent.metrics().rejections, 1);
     }

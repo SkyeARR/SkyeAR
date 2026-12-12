@@ -76,6 +76,16 @@ impl SensoryPolicy for LearnedSensoryPolicy {
             self.model.spread_threshold_ppm,
             conditioning.regime,
         );
+        let spread_above: bool = (!spread.ct_lt(&spread_threshold)).into();
+        if spread_above {
+            return Ok(SensoryDecision {
+                symbol: snapshot.symbol.clone(),
+                action: SensoryAction::Halt,
+                score_ppm: spread,
+                reason: "spread above regime-conditioned threshold".into(),
+            });
+        }
+
         // Constant-time threshold comparisons, as in the deterministic policy.
         let vol_above: bool = (!score_ppm.ct_lt(&vol_threshold)).into();
         if vol_above {
@@ -86,20 +96,49 @@ impl SensoryPolicy for LearnedSensoryPolicy {
                 reason: "learned score above regime-conditioned threshold".into(),
             });
         }
-        let spread_above: bool = (!spread.ct_lt(&spread_threshold)).into();
-        if spread_above {
-            return Ok(SensoryDecision {
-                symbol: snapshot.symbol.clone(),
-                action: SensoryAction::Halt,
-                score_ppm: spread,
-                reason: "spread above regime-conditioned threshold".into(),
-            });
-        }
         Ok(SensoryDecision {
             symbol: snapshot.symbol.clone(),
             action: SensoryAction::Hold,
             score_ppm,
             reason: "within bounds".into(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use domain_market::regime_detector::Regime;
+
+    #[test]
+    fn spread_halt_precedes_learned_alert() {
+        let policy = LearnedSensoryPolicy {
+            model: FrozenLinearModel {
+                version: 1,
+                weights_ppm: [1_000_000, 0],
+                bias_ppm: 0,
+                vol_threshold_ppm: 5_000,
+                spread_threshold_ppm: 2_000,
+            },
+        };
+        let decision = policy
+            .evaluate(
+                &OrderBookSnapshot {
+                    symbol: "BTC".into(),
+                    bid: 100.0,
+                    ask: 100.5,
+                    mid: 100.25,
+                    volatility_ppm: 10_000,
+                    timestamp_ms: 0,
+                },
+                &Conditioning {
+                    regime: Regime::Neutral,
+                    regime_unstable: false,
+                    risk_halted: false,
+                },
+            )
+            .unwrap();
+        assert_eq!(decision.action, SensoryAction::Halt);
+        assert!(decision.reason.contains("spread"));
     }
 }

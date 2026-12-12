@@ -41,7 +41,7 @@ pub struct ShredConfig {
 }
 impl Default for ShredConfig {
     fn default() -> Self {
-        Self { host: "0.0.0.0".into(), port: 0, ring_capacity: 8_192,
+        Self { host: "127.0.0.1".into(), port: 0, ring_capacity: 8_192,
             loss_threshold_ppm: 20_000, lag_threshold: Duration::from_millis(150),
             sample_every: 1_024, max_watched_programs: 256,
             max_hits_per_consume: 4_096, emergency_capacity: 512,
@@ -389,3 +389,13 @@ fn poison<X>(_error: std::sync::PoisonError<X>) -> ShredError {
 fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
 fn nanos(duration: Duration) -> u64 { u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX) }
 fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_listener_is_loopback_only() {
+        assert_eq!(ShredConfig::default().host, "127.0.0.1");
+    }
+}

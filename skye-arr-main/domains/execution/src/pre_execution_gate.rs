@@ -349,9 +349,9 @@ impl PreExecutionGate {
         Ok(result)
     }
 
-    fn policy_rejection(&self, signal: &Signal, context: &EvaluationContext)
+    fn policy_rejection(&self, _signal: &Signal, context: &EvaluationContext)
         -> Option<(ReasonCode, GateStage)> {
-        let regime = signal.attributes.get("regime").or(context.attributes.get("regime"));
+        let regime = context.attributes.get("regime");
         match regime {
             Some(regime) if self.policy.forbidden_regimes.iter().any(|item| item == regime) => {
                 return Some((ReasonCode::RegimeForbidden, GateStage::Regime));
@@ -361,8 +361,7 @@ impl PreExecutionGate {
             }
             _ => {}
         }
-        let pressure = signal.attributes.get("adversarial_pressure_ppm")
-            .or(context.attributes.get("adversarial_pressure_ppm"));
+        let pressure = context.attributes.get("adversarial_pressure_ppm");
         if let Some(raw) = pressure {
             match raw.parse::<i64>() {
                 Ok(ppm) if ppm > self.policy.maximum_adversarial_pressure_ppm => {
@@ -522,10 +521,34 @@ mod tests {
         let mut policy = GatePolicy::default();
         policy.forbidden_regimes = vec!["PANIC".into()];
         let gate = PreExecutionGate::new(vec![], Arc::new(OkJournal), policy).expect("gate");
-        let mut attributes = BTreeMap::new();
-        attributes.insert("regime".into(), "PANIC".into());
-        let result = gate.evaluate(&signal(attributes), &EvaluationContext::default()).expect("eval");
+        let context = EvaluationContext {
+            attributes: BTreeMap::from([("regime".into(), "PANIC".into())]),
+            ..EvaluationContext::default()
+        };
+        let result = gate.evaluate(&signal(BTreeMap::new()), &context).expect("eval");
         assert_eq!(result.verdict, Verdict::Rejected);
         assert_eq!(result.reason, ReasonCode::RegimeForbidden);
+    }
+
+    #[test]
+    fn untrusted_signal_attributes_cannot_mask_trusted_policy_values() {
+        let mut policy = GatePolicy::default();
+        policy.forbidden_regimes = vec!["PANIC".into()];
+        let gate = PreExecutionGate::new(vec![], Arc::new(OkJournal), policy).expect("gate");
+        let signal = signal(BTreeMap::from([
+            ("regime".into(), "SAFE".into()),
+            ("adversarial_pressure_ppm".into(), "0".into()),
+        ]));
+        let context = EvaluationContext {
+            attributes: BTreeMap::from([
+                ("regime".into(), "PANIC".into()),
+                ("adversarial_pressure_ppm".into(), "900000".into()),
+            ]),
+            ..EvaluationContext::default()
+        };
+        assert_eq!(
+            gate.policy_rejection(&signal, &context),
+            Some((ReasonCode::RegimeForbidden, GateStage::Regime))
+        );
     }
 }

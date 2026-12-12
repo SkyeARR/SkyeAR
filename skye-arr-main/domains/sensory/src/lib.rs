@@ -119,7 +119,12 @@ pub trait SensoryPolicy: Send + Sync + 'static {
 
 /// Spread of the snapshot in parts per million of the mid price.
 pub fn spread_ppm(snapshot: &OrderBookSnapshot) -> u32 {
-    if snapshot.mid <= 0.0 || !snapshot.mid.is_finite() {
+    if snapshot.mid <= 0.0
+        || !snapshot.mid.is_finite()
+        || !snapshot.bid.is_finite()
+        || !snapshot.ask.is_finite()
+        || snapshot.bid > snapshot.ask
+    {
         return u32::MAX;
     }
     let spread = ((snapshot.ask - snapshot.bid) / snapshot.mid * 1_000_000.0).max(0.0);
@@ -158,16 +163,6 @@ impl SensoryPolicy for DeterministicSensoryPolicy {
             self.spread_threshold_ppm,
             conditioning.regime,
         );
-        // Constant-time threshold comparisons (step: no raw `>=` on ppm).
-        let vol_above: bool = (!snapshot.volatility_ppm.ct_lt(&vol_threshold)).into();
-        if vol_above {
-            return Ok(SensoryDecision {
-                symbol: snapshot.symbol.clone(),
-                action: SensoryAction::Alert,
-                score_ppm: snapshot.volatility_ppm,
-                reason: "volatility above regime-conditioned threshold".into(),
-            });
-        }
         let spread = spread_ppm(snapshot);
         let spread_above: bool = (!spread.ct_lt(&spread_threshold)).into();
         if spread_above {
@@ -176,6 +171,16 @@ impl SensoryPolicy for DeterministicSensoryPolicy {
                 action: SensoryAction::Halt,
                 score_ppm: spread,
                 reason: "spread above regime-conditioned threshold".into(),
+            });
+        }
+        // Constant-time threshold comparisons (step: no raw `>=` on ppm).
+        let vol_above: bool = (!snapshot.volatility_ppm.ct_lt(&vol_threshold)).into();
+        if vol_above {
+            return Ok(SensoryDecision {
+                symbol: snapshot.symbol.clone(),
+                action: SensoryAction::Alert,
+                score_ppm: snapshot.volatility_ppm,
+                reason: "volatility above regime-conditioned threshold".into(),
             });
         }
         Ok(SensoryDecision {
@@ -224,10 +229,17 @@ pub struct SensoryOutcome {
     pub decision: SensoryDecision,
     pub conditioning: Conditioning,
     /// The id journaled via `record_authorized` (empty when the append failed).
-    pub journal_id: String,
-    pub journal_ack: bool,
-    pub dual_signed: bool,
-    pub sensory_degraded: bool,
+    journal_id: String,
+    journal_ack: bool,
+    dual_signed: bool,
+    sensory_degraded: bool,
+}
+
+impl SensoryOutcome {
+    pub fn journal_id(&self) -> &str { &self.journal_id }
+    pub fn journal_ack(&self) -> bool { self.journal_ack }
+    pub fn dual_signed(&self) -> bool { self.dual_signed }
+    pub fn sensory_degraded(&self) -> bool { self.sensory_degraded }
 }
 
 /// Operator-view status of the desk.

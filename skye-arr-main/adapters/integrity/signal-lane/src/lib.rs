@@ -397,6 +397,74 @@ pub struct SigioGroupProbe {
     pub setfl_async: i32,
 }
 
+/// Errnos from ioctl-based SIGIO ownership and arming operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SigioIoctlProbe {
+    pub setown: i32,
+    pub async_: i32,
+}
+
+/// Issues the FIOSETOWN/SIOCSPGRP and FIOASYNC ioctl alternatives on a pipe.
+pub fn probe_sigio_ioctl() -> io::Result<SigioIoctlProbe> {
+    const FIOSETOWN: libc::c_ulong = 0x8902;
+    const FIOASYNC: libc::c_ulong = 0x5452;
+    // SAFETY: pipe2 returns two owned fds, and both are closed before return.
+    unsafe {
+        let mut fds = [0; 2];
+        if libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let setown = ioctl_errno(fds[0], FIOSETOWN, libc::getpid() as libc::c_long);
+        let mut enabled = 1;
+        let async_ = ioctl_errno(
+            fds[0],
+            FIOASYNC,
+            &mut enabled as *mut libc::c_int as libc::c_long,
+        );
+        libc::close(fds[0]);
+        libc::close(fds[1]);
+        Ok(SigioIoctlProbe { setown, async_ })
+    }
+}
+
+/// Issues the FIOSETOWN/SIOCSPGRP ioctl alternative on a pipe.
+pub fn probe_sigio_ioctl_owner() -> io::Result<i32> {
+    probe_sigio_ioctl_request(0x8902, 0)
+}
+
+/// Issues the FIOASYNC ioctl alternative on a pipe.
+pub fn probe_sigio_ioctl_async() -> io::Result<i32> {
+    let mut enabled = 1;
+    probe_sigio_ioctl_request(0x5452, &mut enabled as *mut libc::c_int as libc::c_long)
+}
+
+fn probe_sigio_ioctl_request(request: libc::c_ulong, arg: libc::c_long) -> io::Result<i32> {
+    // SAFETY: pipe2 returns two owned fds, and both are closed before return.
+    unsafe {
+        let mut fds = [0; 2];
+        if libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let result = ioctl_errno(fds[0], request, arg);
+        libc::close(fds[0]);
+        libc::close(fds[1]);
+        Ok(result)
+    }
+}
+
+unsafe fn ioctl_errno(fd: RawFd, request: libc::c_ulong, arg: libc::c_long) -> i32 {
+    // SAFETY: caller provides a valid pipe fd and ioctl argument appropriate
+    // for the selected request.
+    let rc = unsafe { libc::syscall(libc::SYS_ioctl, fd, request, arg) };
+    if rc < 0 {
+        io::Error::last_os_error()
+            .raw_os_error()
+            .unwrap_or(libc::EIO)
+    } else {
+        0
+    }
+}
+
 /// Arms `SIGUSR1` at this process group and does not write.
 ///
 /// A successful arm would queue `SIGIO` at the supervisor. The caller asserts
@@ -483,6 +551,57 @@ pub fn probe_socket_high_bit() -> io::Result<i32> {
         }
         libc::close(rc as RawFd);
         Ok(0)
+    }
+}
+
+/// Errnos from io_uring syscalls. Zero means the syscall was accepted.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IoUringProbe {
+    pub setup: i32,
+    pub enter: i32,
+    pub register: i32,
+}
+
+/// Probes the io_uring syscall boundary with intentionally invalid arguments.
+#[cfg(target_os = "linux")]
+pub fn probe_io_uring() -> IoUringProbe {
+    // SAFETY: setup receives a null params pointer so it cannot create a
+    // usable ring; any unexpectedly returned fd is closed. enter/register
+    // use fd -1 and null arguments, and do not access caller memory.
+    unsafe {
+        let setup = libc::syscall(
+            libc::SYS_io_uring_setup,
+            1u32,
+            std::ptr::null_mut::<libc::c_void>(),
+        );
+        let setup_errno = if setup < 0 {
+            raw_errno(setup)
+        } else {
+            libc::close(setup as RawFd);
+            0
+        };
+        let enter = libc::syscall(
+            libc::SYS_io_uring_enter,
+            -1i32,
+            0u32,
+            0u32,
+            0u32,
+            0i32,
+            0usize,
+        );
+        let register = libc::syscall(
+            libc::SYS_io_uring_register,
+            -1i32,
+            0u32,
+            0usize,
+            0u32,
+        );
+        IoUringProbe {
+            setup: setup_errno,
+            enter: raw_errno(enter),
+            register: raw_errno(register),
+        }
     }
 }
 

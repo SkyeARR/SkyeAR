@@ -324,6 +324,7 @@ fn restrict(
         let canary_sigkill = sigkill_canary(signal_armed, supervisor, user_notif)?;
         let canary_pidfd = pidfd_canary(signal_armed, &supervisor_fd)?;
         fcntl_owner_canary(user_notif)?;
+        ioctl_owner_canary(user_notif)?;
         sigio_group_canary()?;
         fcntl_high_canary()?;
         udp_canary()?;
@@ -628,6 +629,49 @@ fn fcntl_owner_canary(user_notif: bool) -> Result<()> {
             ),
         )),
     }
+}
+
+#[cfg(target_os = "linux")]
+fn ioctl_owner_canary(user_notif: bool) -> Result<()> {
+    let probe = signal_lane::probe_sigio_ioctl().map_err(|err| {
+        refusal(
+            EX_SANDBOX_MISCONFIGURED,
+            format!("landlock: policy misconfigured: SIGIO ioctl probe {err}; refusing to run unprotected"),
+        )
+    })?;
+    if probe.setown != libc::EPERM || probe.async_ != libc::EPERM {
+        return Err(refusal(
+            EX_SANDBOX_MISCONFIGURED,
+            format!(
+                "landlock: self-canary was not denied (SIGIO ioctl setown={} async={}); refusing to run unprotected",
+                probe.setown, probe.async_
+            ),
+        ));
+    }
+    if !user_notif {
+        return Ok(());
+    }
+    for request in [0x8902u64, 0x5452u64] {
+        match signal_lane::wait_for_veto(
+            |line| signal_lane::veto_matches(line, libc::SYS_ioctl as i64, request),
+            std::time::Duration::from_secs(2),
+        ) {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err(refusal(
+                    EX_SANDBOX_MISCONFIGURED,
+                    "landlock: SIGIO ioctl was not vetoed by the supervisor; refusing to run unprotected",
+                ));
+            }
+            Err(err) => {
+                return Err(refusal(
+                    EX_SANDBOX_MISCONFIGURED,
+                    format!("landlock: SIGIO ioctl veto {err}; refusing to run unprotected"),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]

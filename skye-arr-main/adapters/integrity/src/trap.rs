@@ -16,6 +16,9 @@
 
 use anyhow::{bail, Context, Result};
 use std::fs;
+#[cfg(unix)]
+use std::fs::File;
+#[cfg(unix)]
 use std::io::Write;
 use std::path::Path;
 
@@ -55,27 +58,33 @@ pub const CANARIES: &[(&str, &[u8])] = &[
 ];
 
 /// Creates the decoy directory and writes each canary mode 0400.
+#[cfg(unix)]
 pub fn install(root: &Path) -> Result<()> {
     let dir = root.join(TRAP_DIR);
-    if dir.exists() && !dir.is_dir() {
-        bail!("{} exists and is not a directory", dir.display());
+    match fs::create_dir(&dir) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(err) => return Err(err).with_context(|| format!("create {}", dir.display())),
     }
-    if dir.is_dir() && fs::read_dir(&dir)?.next().is_some() {
+    let meta = fs::symlink_metadata(&dir)
+        .with_context(|| format!("inspect {}", dir.display()))?;
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        bail!("{} exists and is not a real directory", dir.display());
+    }
+    let dir_handle = open_trap_dir(&dir)
+        .with_context(|| format!("open decoy directory {}", dir.display()))?;
+    if dir_handle.metadata()?.is_dir() && fs::read_dir(&dir)?.next().is_some() {
         bail!(
             "decoy directory {} is not empty; remove it before installing again",
             dir.display()
         );
     }
-    fs::create_dir_all(&dir)?;
 
     for (name, body) in CANARIES {
-        let path = dir.join(name);
-        write_readonly(&path, body)?;
-        println!("[trap] wrote {}", path.display());
+        write_readonly(&dir_handle, name, body)?;
+        println!("[trap] wrote {TRAP_DIR}/{name}");
     }
-    fs::File::open(&dir)
-        .and_then(|f| f.sync_all())
-        .context("sync decoy directory")?;
+    dir_handle.sync_all().context("sync decoy directory")?;
     println!(
         "[trap] wrote {} decoy files; run baseline before the next check",
         CANARIES.len()
@@ -83,17 +92,33 @@ pub fn install(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn write_readonly(path: &Path, body: &[u8]) -> Result<()> {
-    let mut opts = fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o400);
-    }
-    let mut file = opts
+#[cfg(not(unix))]
+pub fn install(_root: &Path) -> Result<()> {
+    bail!("secure trap installation is unavailable on this platform")
+}
+
+#[cfg(unix)]
+fn open_trap_dir(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(path)
-        .with_context(|| format!("cannot create {}", path.display()))?;
+}
+
+#[cfg(unix)]
+fn write_readonly(dir: &File, name: &str, body: &[u8]) -> Result<()> {
+    use rustix::fs::{openat, Mode, OFlags};
+    use std::os::fd::AsFd;
+
+    let fd = openat(
+        dir.as_fd(),
+        name,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_bits_truncate(0o400),
+    )
+    .context("cannot create decoy file")?;
+    let mut file = File::from(fd);
     file.write_all(body)?;
     file.sync_all()?;
     Ok(())
