@@ -12,14 +12,17 @@
 //! These root files are not signed: `.watchdog_baseline.json`,
 //! `.watchdog_baseline.json.tmp`, `.watchdog_alerts.log`, `.watchdog.lock`.
 //! The same names in a subdirectory are signed.
-//! The baseline and the high-water file are written mode `0600`.
-//! The temporary file is a random name in the destination directory,
-//! created with `O_EXCL`. It is not `.watchdog_baseline.json.tmp`.
+//! The baseline is written mode `0600`. Its temporary file is a random
+//! name in the destination directory, created with `O_EXCL`.
 //! A regular file larger than 32 MiB is not hashed.
-//! The signed payload includes `created` and a monotonic `seq`.
-//! The highest `seq` is stored outside the watched root. A lower `seq`
-//! is a replay. A baseline older than seven days is rejected even when
-//! that outside file has been rolled back with it.
+//! The signed payload includes `created`, a monotonic `seq`, and `prev`
+//! (the digest of the previous chain record). The chain is a log outside
+//! the watched root, mode `0600`, opened only for append. The baseline
+//! must be the last record. Age is not a control: a current tip is
+//! accepted at any age, and an older signed baseline is rejected at any
+//! age. Where the kernel allows `FS_APPEND_FL`, the log and its directory
+//! are sealed so they cannot be shortened. A kernel that refuses the seal
+//! does not block a snapshot.
 //!
 //! `--fast` compares size and whole-second mtime for ordinary files.
 //! It does not hash those files. Decoys, dependency manifests, and
@@ -168,11 +171,11 @@ const ROOT_FILES: &[&str] = &[
 /// pin the watcher in a read loop.
 const MAX_HASH_BYTES: u64 = 32 * 1024 * 1024;
 
-/// Signed baselines older than this are rejected.
-const BASELINE_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// The chain log is one short record per snapshot. A larger file is refused.
+const MAX_CHAIN_BYTES: u64 = 32 * 1024 * 1024;
 
-/// How far `created` may sit ahead of the local clock.
-const BASELINE_FUTURE_SKEW_SECS: i64 = 120;
+/// One chain record is a single line of digests and a timestamp.
+const MAX_CHAIN_LINE: usize = 1024;
 
 /// One signed record in the baseline map.
 #[derive(Clone, Serialize, Deserialize)]
@@ -204,6 +207,7 @@ struct BaselineFile {
     version: u32,
     created: String,
     seq: u64,
+    prev: String,
     algorithm: String,
     key_id: String,
     files_sha3_512: String,
@@ -211,13 +215,13 @@ struct BaselineFile {
     files: BTreeMap<String, FileEntry>,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BaselineState {
+#[derive(Clone, PartialEq, Eq)]
+struct ChainLink {
     seq: u64,
     created: String,
     key_id: String,
     files_sha3_512: String,
+    prev: String,
 }
 
 struct Observed {
@@ -235,12 +239,12 @@ pub struct Watchdog {
     baseline_path: PathBuf,
     alert_path: PathBuf,
     quar_dir: PathBuf,
-    state_path: PathBuf,
-    trusted_state: RefCell<Option<BaselineState>>,
+    chain_dir: PathBuf,
+    chain_log: PathBuf,
+    trusted_state: RefCell<Option<ChainLink>>,
     quarantined: RefCell<HashSet<String>>,
     /// Pre-opened write-only append descriptor, set before confinement.
     alert_fd: RefCell<Option<fs::File>>,
-    max_age: Duration,
 }
 
 /// Refuses when `dir` is a symlink. A missing path is not a symlink.
@@ -260,17 +264,22 @@ impl Watchdog {
     pub fn new(root: PathBuf, quarantine: bool, trusted_pubs: Vec<PublicBundle>) -> Result<Self> {
         let root = fs::canonicalize(&root)
             .with_context(|| format!("cannot canonicalize {}", root.display()))?;
-        let state_path = baseline_state_path(&root);
-        let trusted_state = read_state_file(&state_path)?;
+        let chain_dir = chain_dir_path(&root);
+        let chain_log = chain_dir.join("log");
+        let trusted_state = if chain_dir.exists() {
+            read_chain(&chain_dir, &chain_log)?
+        } else {
+            None
+        };
         Ok(Self {
             baseline_path: root.join(".watchdog_baseline.json"),
             alert_path: root.join(".watchdog_alerts.log"),
             quar_dir: root.join(".quarantine"),
-            state_path,
+            chain_dir,
+            chain_log,
             trusted_state: RefCell::new(trusted_state),
             quarantined: RefCell::new(HashSet::new()),
             alert_fd: RefCell::new(None),
-            max_age: BASELINE_MAX_AGE,
             root,
             quarantine,
             trusted_pubs,
@@ -292,50 +301,60 @@ impl Watchdog {
         *self.alert_fd.borrow_mut() = Some(alert);
     }
 
-    /// Shortens the freshness window. The default is seven days.
-    #[cfg(test)]
-    fn set_max_age(&mut self, max_age: Duration) {
-        self.max_age = max_age;
-    }
-
     fn prepare_trusted_state(&self) -> Result<()> {
-        self.load_state_from_disk()?;
+        self.reload_chain()?;
         if self.trusted_state.borrow().is_none() {
             bail!(
-                "no trusted baseline state at {} — run `baseline` on a tree you trust first",
-                self.state_path.display()
+                "no chain tip at {} — run `baseline` on a tree you trust first",
+                self.chain_log.display()
             );
         }
         Ok(())
     }
 
-    /// Reads the high-water file. A higher `seq` on disk replaces memory.
-    /// A lower `seq` does not: this process keeps the highest seq it has
-    /// already accepted. The file is not rewritten here. After confinement
-    /// the state path is outside the ruleset, and a failed rewrite must
-    /// not turn a check into a crash.
-    fn load_state_from_disk(&self) -> Result<()> {
-        let Some(disk) = read_state_file(&self.state_path)? else {
+    /// Reloads the append-only log. A higher tip replaces memory.
+    /// A lower tip is a rewind and is rejected. The log is not rewritten.
+    /// After confinement the chain is outside the ruleset, so a check uses
+    /// the tip loaded here.
+    fn reload_chain(&self) -> Result<()> {
+        if !self.chain_dir.exists() {
             return Ok(());
-        };
-        let replace = match self.trusted_state.borrow().as_ref() {
-            None => true,
-            Some(mem) if disk.seq > mem.seq => true,
-            Some(mem) if disk.seq < mem.seq => false,
-            Some(mem) => {
-                if mem != &disk {
+        }
+        let disk = read_chain(&self.chain_dir, &self.chain_log)?;
+        let memory = self.trusted_state.borrow().clone();
+        match (disk, memory) {
+            (None, None) => Ok(()),
+            (None, Some(_)) => {
+                bail!("chain log {} was rewound", self.chain_log.display())
+            }
+            (Some(disk), None) => {
+                *self.trusted_state.borrow_mut() = Some(disk);
+                Ok(())
+            }
+            (Some(disk), Some(memory)) if disk.seq > memory.seq => {
+                *self.trusted_state.borrow_mut() = Some(disk);
+                Ok(())
+            }
+            (Some(disk), Some(memory)) if disk.seq < memory.seq => bail!(
+                "chain log {} was rewound from seq {} to {}",
+                self.chain_log.display(),
+                memory.seq,
+                disk.seq
+            ),
+            (Some(disk), Some(memory)) => {
+                if disk != memory {
                     bail!(
-                        "trusted baseline state at {} does not match this process",
-                        self.state_path.display()
+                        "chain log {} does not match this process",
+                        self.chain_log.display()
                     );
                 }
-                false
+                Ok(())
             }
-        };
-        if replace {
-            *self.trusted_state.borrow_mut() = Some(disk);
         }
-        Ok(())
+    }
+
+    fn ensure_chain(&self) -> Result<()> {
+        ensure_chain_store(&self.chain_dir, &self.chain_log)
     }
 
     /// Hashes the tree and writes `.watchdog_baseline.json` only when every symlink stays inside the tree.
@@ -386,23 +405,34 @@ impl Watchdog {
             bail!("{msg} ({failures} paths could not be recorded)");
         }
 
-        self.load_state_from_disk()?;
-        let seq = match self.trusted_state.borrow().as_ref() {
-            Some(state) => state
-                .seq
-                .checked_add(1)
-                .ok_or_else(|| anyhow!("baseline sequence number is exhausted"))?,
-            None => 1,
+        self.ensure_chain()?;
+        self.reload_chain()?;
+        let (seq, prev) = match self.trusted_state.borrow().clone() {
+            Some(tip) => {
+                let seq = tip
+                    .seq
+                    .checked_add(1)
+                    .ok_or_else(|| anyhow!("baseline sequence number is exhausted"))?;
+                (seq, link_digest(&tip))
+            }
+            None => (1, genesis_prev()),
         };
         let files_hash = files_digest(&map)?;
         let created = Utc::now().to_rfc3339();
-        let msg =
-            crypto::build_sign_message(&created, seq, ALGO_ID, &signing_pub.key_id, &files_hash);
+        let msg = crypto::build_sign_message(
+            &created,
+            seq,
+            &prev,
+            ALGO_ID,
+            &signing_pub.key_id,
+            &files_hash,
+        );
         let signature = crypto::sign_hybrid(signing_key, &msg)?;
         let bf = BaselineFile {
             version: BASELINE_VERSION,
             created,
             seq,
+            prev,
             algorithm: ALGO_ID.into(),
             key_id: signing_pub.key_id.clone(),
             files_sha3_512: files_hash,
@@ -414,14 +444,20 @@ impl Watchdog {
         let n = parsed.files.len();
         self.verify_signed_baseline(&parsed)?;
         write_private_atomic(&self.baseline_path, &bytes)?;
-        let state = BaselineState {
+        let link = ChainLink {
             seq: parsed.seq,
             created: parsed.created.clone(),
             key_id: parsed.key_id.clone(),
             files_sha3_512: parsed.files_sha3_512.clone(),
+            prev: parsed.prev.clone(),
         };
-        write_trusted_state(&self.state_path, &state)?;
-        *self.trusted_state.borrow_mut() = Some(state);
+        append_link(&self.chain_dir, &self.chain_log, &link)?;
+        let tip = read_chain(&self.chain_dir, &self.chain_log)?
+            .ok_or_else(|| anyhow!("chain log has no tip after it was appended"))?;
+        if tip != link {
+            bail!("chain tip does not match the baseline that was just written");
+        }
+        *self.trusted_state.borrow_mut() = Some(tip);
         self.load_and_verify_baseline()
             .context("baseline failed verification after it was written")?;
         println!(
@@ -448,36 +484,17 @@ impl Watchdog {
     fn enforce_current(&self, bf: &BaselineFile) -> Result<()> {
         let state = self.trusted_state.borrow().clone().ok_or_else(|| {
             anyhow!(
-                "no trusted baseline state at {} — run `baseline` on a tree you trust first",
-                self.state_path.display()
+                "no chain tip at {} — run `baseline` on a tree you trust first",
+                self.chain_log.display()
             )
         })?;
         if state.seq != bf.seq
             || state.created != bf.created
             || state.key_id != bf.key_id
             || state.files_sha3_512 != bf.files_sha3_512
+            || state.prev != bf.prev
         {
             bail!("baseline is not the latest authorized snapshot");
-        }
-        self.enforce_age(&bf.created)
-    }
-
-    fn enforce_age(&self, created: &str) -> Result<()> {
-        let signed_at = chrono::DateTime::parse_from_rfc3339(created)
-            .with_context(|| format!("baseline created time {created} is not RFC3339"))?
-            .with_timezone(&Utc);
-        let now = Utc::now();
-        if signed_at > now + chrono::Duration::seconds(BASELINE_FUTURE_SKEW_SECS) {
-            bail!("baseline created time is too far in the future");
-        }
-        let age = now.signed_duration_since(signed_at);
-        let max_age = chrono::Duration::from_std(self.max_age)
-            .map_err(|_| anyhow!("baseline max age does not fit in a signed duration"))?;
-        if age > max_age {
-            bail!(
-                "baseline is older than the allowed {}s window",
-                self.max_age.as_secs()
-            );
         }
         Ok(())
     }
@@ -491,6 +508,9 @@ impl Watchdog {
         }
         if bf.seq == 0 {
             bail!("baseline has no sequence number");
+        }
+        if !is_digest(&bf.prev) {
+            bail!("baseline prev is not a chain digest");
         }
         let pk = self
             .trusted_pubs
@@ -514,6 +534,7 @@ impl Watchdog {
         let msg = crypto::build_sign_message(
             &bf.created,
             bf.seq,
+            &bf.prev,
             &bf.algorithm,
             &bf.key_id,
             &bf.files_sha3_512,
@@ -896,36 +917,320 @@ fn files_digest(map: &BTreeMap<String, FileEntry>) -> Result<String> {
     Ok(hex::encode(Sha3_512::digest(serde_json::to_vec(map)?)))
 }
 
-fn baseline_state_path(root: &Path) -> PathBuf {
+fn chain_dir_path(root: &Path) -> PathBuf {
     root.parent()
         .unwrap_or_else(|| Path::new("/"))
         .join(format!(
-            ".{}.watchdog_baseline.state",
+            ".{}.watchdog_chain",
             root.file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or("root")
         ))
 }
 
-fn read_state_file(path: &Path) -> Result<Option<BaselineState>> {
-    match fs::read(path) {
-        Ok(bytes) => {
-            let state: BaselineState = serde_json::from_slice(&bytes).with_context(|| {
-                format!("trusted baseline state {} is not valid", path.display())
-            })?;
-            if state.seq == 0 {
-                bail!(
-                    "trusted baseline state {} has no sequence number",
-                    path.display()
-                );
-            }
-            Ok(Some(state))
+fn genesis_prev() -> String {
+    hex::encode(Sha3_512::digest(
+        b"codebase-watchdog/baseline-chain/genesis\n",
+    ))
+}
+
+fn link_digest(link: &ChainLink) -> String {
+    let canonical = format!(
+        "codebase-watchdog/baseline-chain/v1\nseq={}\ncreated={}\nkey_id={}\nfiles_sha3_512={}\nprev={}\n",
+        link.seq, link.created, link.key_id, link.files_sha3_512, link.prev
+    );
+    hex::encode(Sha3_512::digest(canonical.as_bytes()))
+}
+
+fn is_digest(value: &str) -> bool {
+    value.len() == 128 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn ensure_chain_store(dir: &Path, log: &Path) -> Result<()> {
+    match fs::symlink_metadata(dir) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            bail!("{} is a symlink; refusing the chain log", dir.display());
         }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => {
-            Err(err).with_context(|| format!("read trusted baseline state {}", path.display()))
+        Ok(meta) if !meta.is_dir() => bail!("{} is not a directory", dir.display()),
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir(dir).with_context(|| format!("create {}", dir.display()))?;
+        }
+        Err(err) => return Err(err).with_context(|| format!("lstat {}", dir.display())),
+    }
+    set_owner_mode(dir, 0o700)?;
+    let records = dir.join("records");
+    match fs::symlink_metadata(&records) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            bail!("{} is a symlink; refusing chain records", records.display());
+        }
+        Ok(meta) if !meta.is_dir() => bail!("{} is not a directory", records.display()),
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir(&records).with_context(|| format!("create {}", records.display()))?;
+        }
+        Err(err) => return Err(err).with_context(|| format!("lstat {}", records.display())),
+    }
+    set_owner_mode(&records, 0o700)?;
+    match fs::symlink_metadata(log) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => bail!("{} is not a regular file", log.display()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let mut opts = fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            opts.open(log)
+                .with_context(|| format!("create {}", log.display()))?;
+        }
+        Err(err) => return Err(err).with_context(|| format!("lstat {}", log.display())),
+    }
+    set_owner_mode(log, 0o600)?;
+    seal_append_only(log)?;
+    seal_append_only(dir)?;
+    seal_append_only(&records)?;
+    Ok(())
+}
+
+fn read_chain(dir: &Path, log: &Path) -> Result<Option<ChainLink>> {
+    if !dir.is_dir() {
+        bail!("{} is not a chain directory", dir.display());
+    }
+    let log_bytes = fs::read(log).with_context(|| format!("read {}", log.display()))?;
+    if log_bytes.len() as u64 > MAX_CHAIN_BYTES {
+        bail!(
+            "chain log {} is over the {MAX_CHAIN_BYTES} byte limit",
+            log.display()
+        );
+    }
+    let from_log = parse_chain(&log_bytes)?;
+    let from_records = read_record_files(&dir.join("records"))?;
+    match (from_log, from_records) {
+        (None, None) => Ok(None),
+        (Some(log_tip), Some(record_tip)) if log_tip == record_tip => Ok(Some(log_tip)),
+        _ => bail!("chain log {} does not match its records", log.display()),
+    }
+}
+
+fn read_record_files(dir: &Path) -> Result<Option<ChainLink>> {
+    if !dir.is_dir() {
+        bail!("{} is not a chain-record directory", dir.display());
+    }
+    let mut names = Vec::new();
+    for entry in fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(text) = name.to_str() else {
+            bail!("chain record name is not unicode");
+        };
+        if text.len() != 20 || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+            bail!("unexpected chain record {text}");
+        }
+        names.push(text.to_owned());
+    }
+    names.sort();
+    let mut body = String::new();
+    for name in &names {
+        let bytes =
+            fs::read(dir.join(name)).with_context(|| format!("read chain record {name}"))?;
+        if bytes.len() as u64 > MAX_CHAIN_LINE as u64 {
+            bail!("chain record {name} is too long");
+        }
+        let line = std::str::from_utf8(&bytes).context("chain record is not utf-8")?;
+        if !line.ends_with('\n') || line.matches('\n').count() != 1 {
+            bail!("chain record {name} is not one line");
+        }
+        body.push_str(line);
+    }
+    parse_chain(body.as_bytes())
+}
+
+fn parse_chain(bytes: &[u8]) -> Result<Option<ChainLink>> {
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    let text = std::str::from_utf8(bytes).context("chain log is not utf-8")?;
+    if !text.ends_with('\n') {
+        bail!("chain log is truncated");
+    }
+    let mut prev_digest = genesis_prev();
+    let mut expect = 1u64;
+    let mut tip = None;
+    for (index, line) in text.split_terminator('\n').enumerate() {
+        if line.is_empty() {
+            bail!("chain log has an empty record");
+        }
+        if line.len() > MAX_CHAIN_LINE {
+            bail!("chain record {} is too long", index + 1);
+        }
+        let link = parse_log_line(line)?;
+        if link.seq != expect {
+            bail!("chain seq {} is not {expect}", link.seq);
+        }
+        if link.prev != prev_digest {
+            bail!("chain record {} does not link to its predecessor", link.seq);
+        }
+        prev_digest = link_digest(&link);
+        expect = expect
+            .checked_add(1)
+            .ok_or_else(|| anyhow!("chain sequence is exhausted"))?;
+        tip = Some(link);
+    }
+    Ok(tip)
+}
+
+fn parse_log_line(line: &str) -> Result<ChainLink> {
+    let mut seq = None;
+    let mut created = None;
+    let mut key_id = None;
+    let mut files_sha3_512 = None;
+    let mut prev = None;
+    for part in line.split(' ') {
+        let (key, value) = part
+            .split_once('=')
+            .ok_or_else(|| anyhow!("chain record is not valid"))?;
+        if value.is_empty() || value.bytes().any(|byte| byte.is_ascii_whitespace()) {
+            bail!("chain record is not valid");
+        }
+        let slot = match key {
+            "seq" => &mut seq,
+            "created" => &mut created,
+            "key_id" => &mut key_id,
+            "files_sha3_512" => &mut files_sha3_512,
+            "prev" => &mut prev,
+            _ => bail!("chain record is not valid"),
+        };
+        if slot.is_some() {
+            bail!("chain record repeats {key}");
+        }
+        *slot = Some(value.to_owned());
+    }
+    let seq = seq.ok_or_else(|| anyhow!("chain record has no seq"))?;
+    let seq = seq
+        .parse::<u64>()
+        .map_err(|_| anyhow!("chain seq is not a number"))?;
+    let created = created.ok_or_else(|| anyhow!("chain record has no created"))?;
+    let key_id = key_id.ok_or_else(|| anyhow!("chain record has no key_id"))?;
+    let files_sha3_512 = files_sha3_512.ok_or_else(|| anyhow!("chain record has no files hash"))?;
+    let prev = prev.ok_or_else(|| anyhow!("chain record has no prev"))?;
+    if !is_digest(&files_sha3_512) || !is_digest(&prev) {
+        bail!("chain record has a bad digest");
+    }
+    if seq == 0 {
+        bail!("chain record has no sequence number");
+    }
+    Ok(ChainLink {
+        seq,
+        created,
+        key_id,
+        files_sha3_512,
+        prev,
+    })
+}
+
+fn append_link(dir: &Path, log: &Path, link: &ChainLink) -> Result<()> {
+    let line = format_log_line(link)?;
+    let record = dir.join("records").join(format!("{:020}", link.seq));
+    if record.exists() {
+        bail!("{} already exists", record.display());
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o400);
+    }
+    {
+        let mut file = opts
+            .open(&record)
+            .with_context(|| format!("create {}", record.display()))?;
+        file.write_all(line.as_bytes())?;
+        file.sync_all()?;
+    }
+    set_owner_mode(&record, 0o400)?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .append(true)
+        .open(log)
+        .with_context(|| format!("append {}", log.display()))?;
+    file.write_all(line.as_bytes())?;
+    file.sync_all()?;
+    if let Some(parent) = log.parent() {
+        let _ = File::open(parent).and_then(|opened| opened.sync_all());
+    }
+    Ok(())
+}
+
+fn format_log_line(link: &ChainLink) -> Result<String> {
+    if link.created.is_empty()
+        || link.created.bytes().any(|byte| byte.is_ascii_whitespace())
+        || link.key_id.bytes().any(|byte| byte.is_ascii_whitespace())
+        || !is_digest(&link.files_sha3_512)
+        || !is_digest(&link.prev)
+    {
+        bail!("chain record fields are not safe to append");
+    }
+    Ok(format!(
+        "seq={} created={} key_id={} files_sha3_512={} prev={}\n",
+        link.seq, link.created, link.key_id, link.files_sha3_512, link.prev
+    ))
+}
+
+fn set_owner_mode(path: &Path, mode: u32) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let current = fs::symlink_metadata(path)?.permissions().mode() & 0o777;
+        if current != mode {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode))
+                .with_context(|| format!("restrict permissions on {}", path.display()))?;
         }
     }
+    let _ = (path, mode);
+    Ok(())
+}
+
+fn seal_append_only(path: &Path) -> Result<()> {
+    let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let flags = match rustix::fs::ioctl_getflags(&file) {
+        Ok(flags) => flags,
+        Err(err) if flag_seal_unsupported(&err) => return Ok(()),
+        Err(err) => {
+            return Err(err).with_context(|| format!("read flags of {}", path.display()));
+        }
+    };
+    if flags.contains(rustix::fs::IFlags::APPEND) {
+        return Ok(());
+    }
+    match rustix::fs::ioctl_setflags(&file, flags | rustix::fs::IFlags::APPEND) {
+        Ok(()) => Ok(()),
+        Err(err) if flag_seal_unsupported(&err) => Ok(()),
+        Err(err) => Err(err).with_context(|| {
+            format!(
+                "{} could not be made append-only; CAP_LINUX_IMMUTABLE is required",
+                path.display()
+            )
+        }),
+    }
+}
+
+fn flag_seal_unsupported(err: &rustix::io::Errno) -> bool {
+    matches!(err.raw_os_error(), 1 | 95)
+}
+
+#[cfg(test)]
+fn clear_append_only(path: &Path) {
+    let Ok(file) = File::open(path) else {
+        return;
+    };
+    let Ok(flags) = rustix::fs::ioctl_getflags(&file) else {
+        return;
+    };
+    let _ = rustix::fs::ioctl_setflags(&file, flags.difference(rustix::fs::IFlags::APPEND));
 }
 
 fn fingerprint(
@@ -1173,11 +1478,6 @@ fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn write_trusted_state(path: &Path, state: &BaselineState) -> Result<()> {
-    let bytes = serde_json::to_vec(state)?;
-    write_private_atomic(path, &bytes)
-}
-
 fn is_skipped_dir(root: &Path, entry: &DirEntry) -> bool {
     if !entry.file_type().is_dir() {
         return false;
@@ -1319,7 +1619,7 @@ mod baseline_tests {
     use super::*;
     use std::os::unix::fs::symlink;
 
-    fn temp_dir(label: &str) -> PathBuf {
+    fn temp_dir(label: &str) -> (PathBuf, ChainGuard) {
         let dir = std::env::temp_dir().join(format!(
             "skye-wd-{label}-{}-{}",
             std::process::id(),
@@ -1330,7 +1630,11 @@ mod baseline_tests {
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        dir
+        let root = fs::canonicalize(&dir).unwrap();
+        let guard = ChainGuard {
+            dir: chain_dir_path(&root),
+        };
+        (root, guard)
     }
 
     fn keys() -> (PrivateBundle, PublicBundle) {
@@ -1340,7 +1644,7 @@ mod baseline_tests {
 
     #[test]
     fn replayed_signed_baseline_is_rejected_as_not_latest() {
-        let root = temp_dir("baseline-replay");
+        let (root, _chain) = temp_dir("baseline-replay");
         let (sk, pk) = keys();
         let wd = Watchdog::new(root.clone(), false, vec![pk]).unwrap();
         fs::write(root.join("keep.txt"), b"old").unwrap();
@@ -1358,14 +1662,13 @@ mod baseline_tests {
             "{err:#}"
         );
         let _ = fs::remove_dir_all(&root);
-        let _ = fs::remove_file(&wd.state_path);
     }
 
     #[test]
     fn an_escaping_symlink_is_not_signed() {
         let (sk, pk) = keys();
         for (label, dest) in [("abs", "/tmp"), ("dotdot", "../outside")] {
-            let root = temp_dir(label);
+            let (root, _chain) = temp_dir(label);
             fs::write(root.join("keep.txt"), b"ok").unwrap();
             symlink(dest, root.join(label)).unwrap();
             let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
@@ -1382,7 +1685,7 @@ mod baseline_tests {
         use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
 
-        let root = temp_dir("rawlink");
+        let (root, _chain) = temp_dir("rawlink");
         fs::write(root.join("keep.txt"), b"ok").unwrap();
         let link = root.join("link");
         symlink(OsStr::from_bytes(b"rel\x80"), &link).unwrap();
@@ -1401,8 +1704,8 @@ mod baseline_tests {
 
     #[test]
     fn a_symlinked_quarantine_creates_no_outside_file() {
-        let root = temp_dir("quar");
-        let outside = temp_dir("quar-out");
+        let (root, _chain) = temp_dir("quar");
+        let (outside, _outside_chain) = temp_dir("quar-out");
         fs::write(root.join("keep.txt"), b"v1").unwrap();
         let (sk, pk) = keys();
         let wd = Watchdog::new(root.clone(), true, vec![pk.clone()]).unwrap();
@@ -1431,7 +1734,7 @@ mod baseline_tests {
         use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
 
-        let root = temp_dir("bslash");
+        let (root, _chain) = temp_dir("bslash");
         fs::write(root.join("keep.txt"), b"ok").unwrap();
         let (sk, pk) = keys();
         let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
@@ -1465,7 +1768,7 @@ mod baseline_tests {
 
     #[test]
     fn an_older_signed_baseline_cannot_be_replayed() {
-        let root = temp_dir("replay");
+        let (root, _chain) = temp_dir("replay");
         fs::write(root.join("keep.txt"), b"v1").unwrap();
         let (sk, pk) = keys();
         let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
@@ -1483,12 +1786,11 @@ mod baseline_tests {
             "{err:#}"
         );
         let _ = fs::remove_dir_all(&root);
-        let _ = fs::remove_file(wd.state_path);
     }
 
     #[test]
     fn rust_sources_are_content_scanned_and_the_build_dir_is_not() {
-        let root = temp_dir("rustsrc");
+        let (root, _chain) = temp_dir("rustsrc");
         fs::write(root.join("keep.txt"), b"ok").unwrap();
         let (sk, pk) = keys();
         let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
@@ -1522,7 +1824,7 @@ mod baseline_tests {
 
     #[test]
     fn the_baseline_and_its_state_are_owner_readable_only() {
-        let root = temp_dir("mode");
+        let (root, _chain) = temp_dir("mode");
         fs::write(root.join("keep.txt"), b"ok").unwrap();
         let planted = root.join(".watchdog_baseline.json.tmp");
         fs::write(&planted, b"planted").unwrap();
@@ -1531,14 +1833,14 @@ mod baseline_tests {
         wd.snapshot(&sk, &wd.trusted_pubs[0]).unwrap();
         assert_eq!(fs::read(&planted).unwrap(), b"planted");
         assert_eq!(unix_mode(&wd.baseline_path), 0o600, "baseline mode");
-        assert_eq!(unix_mode(&wd.state_path), 0o600, "state mode");
+        assert_eq!(unix_mode(&wd.chain_log), 0o600, "chain log mode");
+        assert_eq!(unix_mode(&wd.chain_dir), 0o700, "chain directory mode");
         let _ = fs::remove_dir_all(&root);
-        let _ = fs::remove_file(&wd.state_path);
     }
 
     #[test]
     fn a_file_over_the_hash_limit_is_not_hashed() {
-        let root = temp_dir("hashcap");
+        let (root, _chain) = temp_dir("hashcap");
         let huge = root.join("huge.bin");
         File::create(&huge)
             .unwrap()
@@ -1565,53 +1867,78 @@ mod baseline_tests {
             "{alerts:?}"
         );
         let _ = fs::remove_dir_all(&root);
-        let _ = fs::remove_file(&wd.state_path);
     }
 
     #[test]
-    fn a_baseline_older_than_the_window_is_rejected() {
-        let root = temp_dir("max-age");
+    fn a_current_tip_is_accepted_with_no_age_window() {
+        let (root, _chain) = temp_dir("no-window");
         fs::write(root.join("keep.txt"), b"ok").unwrap();
         let (sk, pk) = keys();
-        let mut wd = Watchdog::new(root.clone(), false, vec![pk]).unwrap();
+        let wd = Watchdog::new(root.clone(), false, vec![pk]).unwrap();
         wd.snapshot(&sk, &wd.trusted_pubs[0]).unwrap();
-        wd.set_max_age(Duration::from_millis(1));
         std::thread::sleep(Duration::from_millis(20));
-        let err = wd.collect_alerts(false).unwrap_err();
-        assert!(format!("{err:#}").contains("older than"), "{err:#}");
+        assert!(wd.collect_alerts(false).unwrap().is_empty());
         let _ = fs::remove_dir_all(&root);
-        let _ = fs::remove_file(&wd.state_path);
     }
 
     #[test]
-    fn a_rolled_back_state_file_cannot_replay_outside_the_window() {
-        let root = temp_dir("state-replay");
+    fn a_restored_baseline_is_rejected_and_the_chain_cannot_be_rewound() {
+        let (root, _chain) = temp_dir("rewind");
         fs::write(root.join("keep.txt"), b"v1").unwrap();
         let (sk, pk) = keys();
         let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
         wd.snapshot(&sk, &pk).unwrap();
         let old_baseline = fs::read(&wd.baseline_path).unwrap();
-        let old_state = fs::read(&wd.state_path).unwrap();
         fs::write(root.join("keep.txt"), b"v2").unwrap();
         wd.snapshot(&sk, &pk).unwrap();
-        fs::write(&wd.baseline_path, old_baseline).unwrap();
-        fs::write(&wd.state_path, old_state).unwrap();
+        fs::write(&wd.baseline_path, &old_baseline).unwrap();
         let err = wd.collect_alerts(false).unwrap_err();
         assert!(
             format!("{err:#}").contains("not the latest authorized snapshot"),
             "{err:#}"
         );
-        let mut restarted = Watchdog::new(root.clone(), false, vec![pk]).unwrap();
-        restarted.set_max_age(Duration::from_millis(1));
-        std::thread::sleep(Duration::from_millis(20));
+        let restarted = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
         let err = restarted.collect_alerts(false).unwrap_err();
-        assert!(format!("{err:#}").contains("older than"), "{err:#}");
+        assert!(
+            format!("{err:#}").contains("not the latest authorized snapshot"),
+            "{err:#}"
+        );
+        let text = fs::read_to_string(&wd.chain_log).unwrap();
+        assert_eq!(text.lines().count(), 2, "chain log was shortened");
+        let first = text.lines().next().unwrap().to_owned() + "\n";
+        match fs::write(&wd.chain_log, first.as_bytes()) {
+            Err(_) => {}
+            Ok(()) => {
+                let err = match Watchdog::new(root.clone(), false, vec![pk]) {
+                    Ok(_) => panic!("shortened chain log was accepted"),
+                    Err(err) => err,
+                };
+                assert!(
+                    format!("{err:#}").contains("does not match its records"),
+                    "{err:#}"
+                );
+            }
+        }
         let _ = fs::remove_dir_all(&root);
-        let _ = fs::remove_file(&wd.state_path);
     }
 
     fn unix_mode(path: &Path) -> u32 {
         use std::os::unix::fs::PermissionsExt;
         fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
+    }
+}
+
+#[cfg(test)]
+struct ChainGuard {
+    dir: PathBuf,
+}
+
+#[cfg(test)]
+impl Drop for ChainGuard {
+    fn drop(&mut self) {
+        let log = self.dir.join("log");
+        clear_append_only(&log);
+        clear_append_only(&self.dir);
+        let _ = fs::remove_dir_all(&self.dir);
     }
 }
