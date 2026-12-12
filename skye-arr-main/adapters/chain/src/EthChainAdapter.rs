@@ -23,21 +23,21 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "1.0-rust";
-pub const WEI_PER_ETH: u128 = 1_000_000_000_000_000_000;
+#[doc = "VERSION."] pub const VERSION: &str = "1.0-rust";
+#[doc = "WEI PER ETH."] pub const WEI_PER_ETH: u128 = 1_000_000_000_000_000_000;
 
 #[derive(Clone, Debug)]
-pub struct EthConfig {
-    pub rpc_timeout: Duration,
-    pub health_timeout: Duration,
-    pub journal_timeout: Duration,
-    pub max_raw_transaction_bytes: usize,
-    pub max_identifier_len: usize,
-    pub emergency_capacity: usize,
-    pub fallback_base_fee_wei: u128,
-    pub fallback_priority_fee_wei: u128,
-    pub max_fee_per_gas_wei: u128,
-    pub price_fallback_microusd: u128,
+#[doc = "Eth Config."] pub struct EthConfig {
+    #[doc = "Rpc timeout."] pub rpc_timeout: Duration,
+    #[doc = "Health timeout."] pub health_timeout: Duration,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Max raw transaction bytes."] pub max_raw_transaction_bytes: usize,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
+    #[doc = "Emergency capacity."] pub emergency_capacity: usize,
+    #[doc = "Fallback base fee wei."] pub fallback_base_fee_wei: u128,
+    #[doc = "Fallback priority fee wei."] pub fallback_priority_fee_wei: u128,
+    #[doc = "Max fee per gas wei."] pub max_fee_per_gas_wei: u128,
+    #[doc = "Price fallback microusd."] pub price_fallback_microusd: u128,
 }
 impl Default for EthConfig {
     fn default() -> Self {
@@ -73,14 +73,14 @@ impl EthConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput, InvalidAddress, InvalidResponse, PolicyViolation, Rpc, Timeout,
-    Persistence, Capacity, Unsupported, ShuttingDown, Poisoned, Arithmetic,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput, #[doc = "Invalid Address."] InvalidAddress, #[doc = "Invalid Response."] InvalidResponse, #[doc = "Policy Violation."] PolicyViolation, #[doc = "Rpc."] Rpc, #[doc = "Timeout."] Timeout,
+    #[doc = "Persistence."] Persistence, #[doc = "Capacity."] Capacity, #[doc = "Unsupported."] Unsupported, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned, #[doc = "Arithmetic."] Arithmetic,
 }
 #[derive(Clone, Debug)]
-pub struct EthError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+#[doc = "Eth Error."] pub struct EthError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
 impl EthError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -97,12 +97,12 @@ impl fmt::Display for EthError {
 impl Error for EthError {}
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub struct EthereumAddress(String);
-impl EthereumAddress { pub fn as_str(&self) -> &str { &self.0 } }
+#[doc = "Ethereum Address."] pub struct EthereumAddress(String);
+impl EthereumAddress { #[doc = "As str."] pub fn as_str(&self) -> &str { &self.0 } }
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub struct TransactionHash(String);
+#[doc = "Transaction Hash."] pub struct TransactionHash(String);
 impl TransactionHash {
-    pub fn parse(value: impl Into<String>) -> Result<Self, EthError> {
+    #[doc = "Parse."] pub fn parse(value: impl Into<String>) -> Result<Self, EthError> {
         let value = value.into();
         if value.len() != 66 || !value.starts_with("0x")
             || !value[2..].bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -112,12 +112,12 @@ impl TransactionHash {
         }
         Ok(Self(value.to_ascii_lowercase()))
     }
-    pub fn as_str(&self) -> &str { &self.0 }
+    #[doc = "As str."] pub fn as_str(&self) -> &str { &self.0 }
 }
 #[derive(Clone, Debug)]
-pub struct RawTransaction(Vec<u8>);
+#[doc = "Raw Transaction."] pub struct RawTransaction(Vec<u8>);
 impl RawTransaction {
-    pub fn from_hex(value: &str, max_bytes: usize) -> Result<Self, EthError> {
+    #[doc = "From hex."] pub fn from_hex(value: &str, max_bytes: usize) -> Result<Self, EthError> {
         let value = value.trim();
         if !value.starts_with("0x") || value.len() <= 2 || (value.len() - 2) % 2 != 0 {
             return Err(EthError::invalid("raw transaction must be nonempty 0x-prefixed even-length hex"));
@@ -133,107 +133,107 @@ impl RawTransaction {
         }
         Ok(Self(bytes))
     }
-    pub fn as_bytes(&self) -> &[u8] { &self.0 }
+    #[doc = "As bytes."] pub fn as_bytes(&self) -> &[u8] { &self.0 }
 }
 
-pub trait AddressCodec: Send + Sync + 'static {
+#[doc = "Contract for address codec."] pub trait AddressCodec: Send + Sync + 'static {
     /// Must validate EVM syntax and checksum policy and return a canonical address.
     fn normalize(&self, value: &str) -> Result<EthereumAddress, EthError>;
 }
-pub trait CryptographicHasher: Send + Sync + 'static {
+#[doc = "Contract for cryptographic hasher."] pub trait CryptographicHasher: Send + Sync + 'static {
     /// Must return a collision-resistant digest, such as Keccak-256 or SHA-256.
     fn digest_hex(&self, bytes: &[u8]) -> Result<String, EthError>;
 }
-pub trait TransactionPolicy: Send + Sync + 'static {
-    fn validate_raw_transaction(&self, transaction: &RawTransaction, timeout: Duration)
+#[doc = "Contract for transaction policy."] pub trait TransactionPolicy: Send + Sync + 'static {
+    #[doc = "Validate raw transaction."] fn validate_raw_transaction(&self, transaction: &RawTransaction, timeout: Duration)
         -> Result<(), EthError>;
 }
 #[derive(Clone, Debug)]
-pub struct RpcFeeData {
-    pub base_fee_per_gas_wei: u128,
-    pub priority_fee_per_gas_wei: u128,
+#[doc = "Rpc Fee Data."] pub struct RpcFeeData {
+    #[doc = "Base fee per gas wei."] pub base_fee_per_gas_wei: u128,
+    #[doc = "Priority fee per gas wei."] pub priority_fee_per_gas_wei: u128,
 }
-pub trait EthereumRpc: Send + Sync + 'static {
-    fn send_raw_transaction(&self, transaction: &RawTransaction, timeout: Duration)
+#[doc = "Contract for ethereum rpc."] pub trait EthereumRpc: Send + Sync + 'static {
+    #[doc = "Send raw transaction."] fn send_raw_transaction(&self, transaction: &RawTransaction, timeout: Duration)
         -> Result<TransactionHash, EthError>;
-    fn block_number(&self, timeout: Duration) -> Result<u64, EthError>;
-    fn fee_data(&self, timeout: Duration) -> Result<RpcFeeData, EthError>;
+    #[doc = "Block number."] fn block_number(&self, timeout: Duration) -> Result<u64, EthError>;
+    #[doc = "Fee data."] fn fee_data(&self, timeout: Duration) -> Result<RpcFeeData, EthError>;
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum EndpointFailure { Timeout, Rpc, InvalidResponse, Transport }
-pub trait RpcSelector: Send + Sync + 'static {
-    fn select_for_execution(&self, chain: &str) -> Result<Arc<dyn EthereumRpc>, EthError>;
-    fn mark_failure(&self, chain: &str, cause: EndpointFailure);
+#[doc = "Endpoint Failure."] pub enum EndpointFailure { #[doc = "Timeout."] Timeout, #[doc = "Rpc."] Rpc, #[doc = "Invalid Response."] InvalidResponse, #[doc = "Transport."] Transport }
+#[doc = "Contract for rpc selector."] pub trait RpcSelector: Send + Sync + 'static {
+    #[doc = "Select for execution."] fn select_for_execution(&self, chain: &str) -> Result<Arc<dyn EthereumRpc>, EthError>;
+    #[doc = "Mark failure."] fn mark_failure(&self, chain: &str, cause: EndpointFailure);
 }
 
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    BroadcastIntent { commitment: String, bytes: usize, correlation_id: Option<String>,
-        wall_ms: u64, mono_ms: u64 },
-    BroadcastCompleted { commitment: String, tx_hash: String, latency_ms: u64,
-        wall_ms: u64, mono_ms: u64 },
-    HopStarted { action: String, correlation_id: String, strategy: &'static str,
-        wall_ms: u64, mono_ms: u64 },
-    HopCompleted { action: String, correlation_id: String, tx_hash: String,
-        latency_ms: u64, wall_ms: u64, mono_ms: u64 },
-    Flush { emergency_depth: usize, wall_ms: u64, mono_ms: u64 },
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Broadcast Intent."] BroadcastIntent { #[doc = "Commitment."] commitment: String, #[doc = "Bytes."] bytes: usize, #[doc = "Correlation id."] correlation_id: Option<String>,
+        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Broadcast Completed."] BroadcastCompleted { #[doc = "Commitment."] commitment: String, #[doc = "Tx hash."] tx_hash: String, #[doc = "Latency ms."] latency_ms: u64,
+        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Hop Started."] HopStarted { #[doc = "Action."] action: String, #[doc = "Correlation id."] correlation_id: String, #[doc = "Strategy."] strategy: &'static str,
+        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Hop Completed."] HopCompleted { #[doc = "Action."] action: String, #[doc = "Correlation id."] correlation_id: String, #[doc = "Tx hash."] tx_hash: String,
+        #[doc = "Latency ms."] latency_ms: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Flush."] Flush { #[doc = "Emergency depth."] emergency_depth: usize, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
 }
-pub trait Journal: Send + Sync + 'static {
-    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), EthError>;
-    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), EthError>;
+    #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
         -> Result<(), EthError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct BroadcastReceipt {
-    pub tx_hash: TransactionHash,
-    pub chain: &'static str,
-    pub status: &'static str,
-    pub latency_ms: u64,
-    pub provenance_commitment: String,
+#[doc = "Broadcast Receipt."] pub struct BroadcastReceipt {
+    #[doc = "Tx hash."] pub tx_hash: TransactionHash,
+    #[doc = "Chain."] pub chain: &'static str,
+    #[doc = "Status."] pub status: &'static str,
+    #[doc = "Latency ms."] pub latency_ms: u64,
+    #[doc = "Provenance commitment."] pub provenance_commitment: String,
 }
 #[derive(Clone, Debug)]
-pub struct HopReceipt {
-    pub broadcast: BroadcastReceipt,
-    pub hop_action: String,
-    pub strategy: &'static str,
-    pub hop_ms: u64,
-    pub correlation_id: String,
+#[doc = "Hop Receipt."] pub struct HopReceipt {
+    #[doc = "Broadcast."] pub broadcast: BroadcastReceipt,
+    #[doc = "Hop action."] pub hop_action: String,
+    #[doc = "Strategy."] pub strategy: &'static str,
+    #[doc = "Hop ms."] pub hop_ms: u64,
+    #[doc = "Correlation id."] pub correlation_id: String,
 }
 #[derive(Clone, Debug)]
-pub struct FeeEstimate {
-    pub max_fee_per_gas_wei: u128,
-    pub max_priority_fee_per_gas_wei: u128,
-    pub base_fee_per_gas_wei: u128,
-    pub confidence: &'static str,
-    pub strategy: &'static str,
+#[doc = "Fee Estimate."] pub struct FeeEstimate {
+    #[doc = "Max fee per gas wei."] pub max_fee_per_gas_wei: u128,
+    #[doc = "Max priority fee per gas wei."] pub max_priority_fee_per_gas_wei: u128,
+    #[doc = "Base fee per gas wei."] pub base_fee_per_gas_wei: u128,
+    #[doc = "Confidence."] pub confidence: &'static str,
+    #[doc = "Strategy."] pub strategy: &'static str,
 }
 #[derive(Clone, Debug)]
-pub struct MevStrategy {
-    pub strategy: &'static str,
-    pub tip_native_wei: u128,
-    pub fragment_threshold_wei: u128,
-    pub pressure_multiplier_milli: u32,
-    pub routing_preference: &'static str,
+#[doc = "Mev Strategy."] pub struct MevStrategy {
+    #[doc = "Strategy."] pub strategy: &'static str,
+    #[doc = "Tip native wei."] pub tip_native_wei: u128,
+    #[doc = "Fragment threshold wei."] pub fragment_threshold_wei: u128,
+    #[doc = "Pressure multiplier milli."] pub pressure_multiplier_milli: u32,
+    #[doc = "Routing preference."] pub routing_preference: &'static str,
 }
 #[derive(Clone, Debug)]
-pub struct MempoolConfig {
-    pub kind: &'static str,
-    pub websocket_capable: bool,
-    pub block_time_ms: u64,
-    pub private_routing: bool,
+#[doc = "Mempool Config."] pub struct MempoolConfig {
+    #[doc = "Kind."] pub kind: &'static str,
+    #[doc = "Websocket capable."] pub websocket_capable: bool,
+    #[doc = "Block time ms."] pub block_time_ms: u64,
+    #[doc = "Private routing."] pub private_routing: bool,
 }
 #[derive(Clone, Debug)]
-pub struct Capabilities {
-    pub evm: bool, pub eip1559: bool, pub flashbots: bool,
+#[doc = "Capabilities."] pub struct Capabilities {
+    #[doc = "Evm."] pub evm: bool, #[doc = "Eip1559."] pub eip1559: bool, #[doc = "Flashbots."] pub flashbots: bool,
 }
 #[derive(Clone, Debug)]
-pub struct Health { pub ok: bool, pub block_number: Option<u64>, pub error: Option<String> }
+#[doc = "Health."] pub struct Health { #[doc = "Ok."] pub ok: bool, #[doc = "Block number."] pub block_number: Option<u64>, #[doc = "Error."] pub error: Option<String> }
 #[derive(Clone, Debug)]
-pub struct AdapterStatus {
-    pub component: &'static str, pub version: &'static str, pub chain: &'static str,
-    pub healthy: bool, pub shutting_down: bool, pub emergency_depth: usize,
-    pub uptime_ms: u64, pub wall_ms: u64, pub mono_ms: u64,
+#[doc = "Adapter Status."] pub struct AdapterStatus {
+    #[doc = "Component."] pub component: &'static str, #[doc = "Version."] pub version: &'static str, #[doc = "Chain."] pub chain: &'static str,
+    #[doc = "Healthy."] pub healthy: bool, #[doc = "Shutting down."] pub shutting_down: bool, #[doc = "Emergency depth."] pub emergency_depth: usize,
+    #[doc = "Uptime ms."] pub uptime_ms: u64, #[doc = "Wall ms."] pub wall_ms: u64, #[doc = "Mono ms."] pub mono_ms: u64,
 }
 
 struct State {
@@ -244,7 +244,7 @@ struct State {
     emergency: VecDeque<JournalEvent>,
 }
 
-pub struct EthChainAdapter<S, A, H, P, J>
+#[doc = "Eth Chain Adapter."] pub struct EthChainAdapter<S, A, H, P, J>
 where S: RpcSelector, A: AddressCodec, H: CryptographicHasher,
       P: TransactionPolicy, J: Journal
 {
@@ -256,7 +256,7 @@ impl<S, A, H, P, J> EthChainAdapter<S, A, H, P, J>
 where S: RpcSelector, A: AddressCodec, H: CryptographicHasher,
       P: TransactionPolicy, J: Journal
 {
-    pub fn new(selector: Arc<S>, addresses: Arc<A>, hasher: Arc<H>, policy: Arc<P>,
+    #[doc = "New."] pub fn new(selector: Arc<S>, addresses: Arc<A>, hasher: Arc<H>, policy: Arc<P>,
         journal: Arc<J>, config: EthConfig) -> Result<Self, EthError>
     {
         Ok(Self { selector, addresses, hasher, policy, journal,
@@ -266,13 +266,13 @@ where S: RpcSelector, A: AddressCodec, H: CryptographicHasher,
             started: Instant::now() })
     }
 
-    pub fn chain_id(&self) -> &'static str { "ethereum" }
-    pub fn native_symbol(&self) -> &'static str { "ETH" }
-    pub fn native_decimals(&self) -> u8 { 18 }
-    pub fn capabilities(&self) -> Capabilities {
+    #[doc = "Chain id."] pub fn chain_id(&self) -> &'static str { "ethereum" }
+    #[doc = "Native symbol."] pub fn native_symbol(&self) -> &'static str { "ETH" }
+    #[doc = "Native decimals."] pub fn native_decimals(&self) -> u8 { 18 }
+    #[doc = "Capabilities."] pub fn capabilities(&self) -> Capabilities {
         Capabilities { evm: true, eip1559: true, flashbots: true }
     }
-    pub fn normalize_address(&self, value: Option<&str>)
+    #[doc = "Normalize address."] pub fn normalize_address(&self, value: Option<&str>)
         -> Result<Option<EthereumAddress>, EthError>
     {
         let Some(value) = value else { return Ok(None) };
@@ -281,7 +281,7 @@ where S: RpcSelector, A: AddressCodec, H: CryptographicHasher,
         self.addresses.normalize(value).map(Some)
     }
 
-    pub fn execute_raw(&self, transaction: RawTransaction,
+    #[doc = "Execute raw."] pub fn execute_raw(&self, transaction: RawTransaction,
         correlation_id: Option<&str>) -> Result<BroadcastReceipt, EthError>
     {
         self.ensure_running()?;
@@ -310,17 +310,17 @@ where S: RpcSelector, A: AddressCodec, H: CryptographicHasher,
             latency_ms: latency, provenance_commitment: commitment })
     }
 
-    pub fn execute_psbt_order(&self, transaction: RawTransaction,
+    #[doc = "Execute psbt order."] pub fn execute_psbt_order(&self, transaction: RawTransaction,
         correlation_id: Option<&str>) -> Result<BroadcastReceipt, EthError>
     { self.execute_raw(transaction, correlation_id) }
-    pub fn execute_versioned_transaction(&self, transaction: RawTransaction,
+    #[doc = "Execute versioned transaction."] pub fn execute_versioned_transaction(&self, transaction: RawTransaction,
         correlation_id: Option<&str>) -> Result<BroadcastReceipt, EthError>
     { self.execute_raw(transaction, correlation_id) }
-    pub fn execute_swap(&self, transaction: RawTransaction,
+    #[doc = "Execute swap."] pub fn execute_swap(&self, transaction: RawTransaction,
         correlation_id: Option<&str>) -> Result<BroadcastReceipt, EthError>
     { self.execute_raw(transaction, correlation_id) }
 
-    pub fn execute_hop(&self, action: &str, transaction: RawTransaction,
+    #[doc = "Execute hop."] pub fn execute_hop(&self, action: &str, transaction: RawTransaction,
         correlation_id: &str) -> Result<HopReceipt, EthError>
     {
         let action = validated_string(action, self.config.max_identifier_len)?;
@@ -338,7 +338,7 @@ where S: RpcSelector, A: AddressCodec, H: CryptographicHasher,
             hop_ms, correlation_id })
     }
 
-    pub fn health(&self) -> Health {
+    #[doc = "Health."] pub fn health(&self) -> Health {
         match self.selector.select_for_execution("ethereum")
             .and_then(|rpc| rpc.block_number(self.config.health_timeout))
         {
@@ -347,7 +347,7 @@ where S: RpcSelector, A: AddressCodec, H: CryptographicHasher,
         }
     }
 
-    pub fn estimate_fee(&self) -> FeeEstimate {
+    #[doc = "Estimate fee."] pub fn estimate_fee(&self) -> FeeEstimate {
         match self.selector.select_for_execution("ethereum")
             .and_then(|rpc| rpc.fee_data(self.config.health_timeout))
         {
@@ -376,17 +376,17 @@ where S: RpcSelector, A: AddressCodec, H: CryptographicHasher,
         }
     }
 
-    pub fn price_fallback_microusd(&self) -> u128 { self.config.price_fallback_microusd }
-    pub fn mev_strategy(&self) -> MevStrategy {
+    #[doc = "Price fallback microusd."] pub fn price_fallback_microusd(&self) -> u128 { self.config.price_fallback_microusd }
+    #[doc = "Mev strategy."] pub fn mev_strategy(&self) -> MevStrategy {
         MevStrategy { strategy: "flashbots", tip_native_wei: 0,
             fragment_threshold_wei: 5 * WEI_PER_ETH,
             pressure_multiplier_milli: 1_000, routing_preference: "private" }
     }
-    pub fn mempool_config(&self) -> MempoolConfig {
+    #[doc = "Mempool config."] pub fn mempool_config(&self) -> MempoolConfig {
         MempoolConfig { kind: "evm", websocket_capable: true,
             block_time_ms: 12_000, private_routing: true }
     }
-    pub fn status(&self) -> AdapterStatus {
+    #[doc = "Status."] pub fn status(&self) -> AdapterStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         AdapterStatus { component: "EthChainAdapter", version: VERSION, chain: "ethereum",
             healthy: state.healthy && !state.shutting_down,
@@ -395,7 +395,7 @@ where S: RpcSelector, A: AddressCodec, H: CryptographicHasher,
             mono_ms: millis(self.started.elapsed()) }
     }
 
-    pub fn flush(&self) -> Result<(), EthError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), EthError> {
         let mut state = self.state.lock().map_err(poison)?;
         if state.flushed { return Ok(()); }
         while state.flush_in_progress { state = self.flush_cv.wait(state).map_err(poison)?; }

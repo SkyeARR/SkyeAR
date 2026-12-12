@@ -1,3 +1,4 @@
+//! Mission runner. A dry run journals and returns. A live mission is refused until a runner is explicitly configured.
 #![forbid(unsafe_code)]
 
 pub mod mission_runner;

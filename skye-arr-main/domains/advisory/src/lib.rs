@@ -1,3 +1,4 @@
+//! Signals, the two-persona agent, and inference routing. Advisory modules propose; they do not authorize.
 #![forbid(unsafe_code)]
 
 pub mod autonomous_signal_generator;

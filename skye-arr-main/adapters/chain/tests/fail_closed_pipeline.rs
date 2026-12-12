@@ -1,3 +1,5 @@
+//! The safety pipeline is included by path so this adapter crate does not depend on a domain service.
+#![allow(unreachable_pub)]
 #[path = "../../../domains/safety/src/safety_pipeline.rs"]
 mod safety_pipeline;
 

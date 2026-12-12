@@ -9,33 +9,33 @@
 //! construction. It never embeds asset addresses, RPC error strings, decimal scales,
 //! or protocol names.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::error::Error;
 use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "2.0-rust";
-pub const PPM_SCALE: i64 = 1_000_000;
+#[doc = "VERSION."] pub const VERSION: &str = "2.0-rust";
+#[doc = "PPM SCALE."] pub const PPM_SCALE: i64 = 1_000_000;
 
 #[derive(Clone, Debug)]
-pub struct SignalPolicy {
-    pub signal_cooldown: Duration,
-    pub post_trade_cooldown: Duration,
-    pub attempt_cooldown: Duration,
-    pub recently_sold_cooldown: Duration,
-    pub unprofitable_cooldown: Duration,
-    pub execution_lock_timeout: Duration,
-    pub minimum_confidence_ppm: i64,
-    pub minimum_convergence_ppm: i64,
-    pub minimum_capital_reserve_atomic: u128,
-    pub maximum_daily_sold_ppm: i64,
-    pub maximum_position_ppm: i64,
-    pub guard_capacity: usize,
-    pub journal_timeout: Duration,
-    pub persistence_timeout: Duration,
-    pub emergency_capacity: usize,
-    pub max_identifier_len: usize,
+#[doc = "Signal Policy."] pub struct SignalPolicy {
+    #[doc = "Signal cooldown."] pub signal_cooldown: Duration,
+    #[doc = "Post trade cooldown."] pub post_trade_cooldown: Duration,
+    #[doc = "Attempt cooldown."] pub attempt_cooldown: Duration,
+    #[doc = "Recently sold cooldown."] pub recently_sold_cooldown: Duration,
+    #[doc = "Unprofitable cooldown."] pub unprofitable_cooldown: Duration,
+    #[doc = "Execution lock timeout."] pub execution_lock_timeout: Duration,
+    #[doc = "Minimum confidence ppm."] pub minimum_confidence_ppm: i64,
+    #[doc = "Minimum convergence ppm."] pub minimum_convergence_ppm: i64,
+    #[doc = "Minimum capital reserve atomic."] pub minimum_capital_reserve_atomic: u128,
+    #[doc = "Maximum daily sold ppm."] pub maximum_daily_sold_ppm: i64,
+    #[doc = "Maximum position ppm."] pub maximum_position_ppm: i64,
+    #[doc = "Guard capacity."] pub guard_capacity: usize,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Persistence timeout."] pub persistence_timeout: Duration,
+    #[doc = "Emergency capacity."] pub emergency_capacity: usize,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for SignalPolicy {
     fn default() -> Self {
@@ -80,14 +80,14 @@ impl SignalPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput, PolicyRejected, Conflict, Capacity, Arithmetic,
-    Dependency, Persistence, ShuttingDown, Poisoned,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput, #[doc = "Policy Rejected."] PolicyRejected, #[doc = "Conflict."] Conflict, #[doc = "Capacity."] Capacity, #[doc = "Arithmetic."] Arithmetic,
+    #[doc = "Dependency."] Dependency, #[doc = "Persistence."] Persistence, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned,
 }
 #[derive(Clone, Debug)]
-pub struct SignalError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+#[doc = "Signal Error."] pub struct SignalError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
 impl SignalError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -104,164 +104,164 @@ impl fmt::Display for SignalError {
 impl Error for SignalError {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Side { Buy, Sell }
+#[doc = "Side."] pub enum Side { #[doc = "Buy."] Buy, #[doc = "Sell."] Sell }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Regime { Favorable, Neutral, Unfavorable, Unknown }
+#[doc = "Regime."] pub enum Regime { #[doc = "Favorable."] Favorable, #[doc = "Neutral."] Neutral, #[doc = "Unfavorable."] Unfavorable, #[doc = "Unknown."] Unknown }
 #[derive(Clone, Debug)]
-pub struct Candidate {
-    pub candidate_id: String,
-    pub asset_id: String,
-    pub side: Side,
-    pub confidence_ppm: i64,
-    pub convergence_ppm: i64,
-    pub observed_wall_ms: u64,
-    pub source: String,
+#[doc = "Candidate."] pub struct Candidate {
+    #[doc = "Candidate id."] pub candidate_id: String,
+    #[doc = "Asset id."] pub asset_id: String,
+    #[doc = "Side."] pub side: Side,
+    #[doc = "Confidence ppm."] pub confidence_ppm: i64,
+    #[doc = "Convergence ppm."] pub convergence_ppm: i64,
+    #[doc = "Observed wall ms."] pub observed_wall_ms: u64,
+    #[doc = "Source."] pub source: String,
 }
 #[derive(Clone, Debug, Default)]
-pub struct Enrichment {
-    pub quality_ppm: Option<i64>,
-    pub liquidity_atomic: Option<u128>,
-    pub volume_atomic: Option<u128>,
-    pub buy_count: Option<u64>,
-    pub sell_count: Option<u64>,
+#[doc = "Enrichment."] pub struct Enrichment {
+    #[doc = "Quality ppm."] pub quality_ppm: Option<i64>,
+    #[doc = "Liquidity atomic."] pub liquidity_atomic: Option<u128>,
+    #[doc = "Volume atomic."] pub volume_atomic: Option<u128>,
+    #[doc = "Buy count."] pub buy_count: Option<u64>,
+    #[doc = "Sell count."] pub sell_count: Option<u64>,
 }
 #[derive(Clone, Debug)]
-pub struct FilterResult {
-    pub passed: bool,
-    pub score_ppm: i64,
-    pub reasons: Vec<String>,
+#[doc = "Filter Result."] pub struct FilterResult {
+    #[doc = "Passed."] pub passed: bool,
+    #[doc = "Score ppm."] pub score_ppm: i64,
+    #[doc = "Reasons."] pub reasons: Vec<String>,
 }
 #[derive(Clone, Debug)]
-pub struct GateDecision {
-    pub approved: bool,
-    pub reason: String,
-    pub maximum_position_atomic: Option<u128>,
+#[doc = "Gate Decision."] pub struct GateDecision {
+    #[doc = "Approved."] pub approved: bool,
+    #[doc = "Reason."] pub reason: String,
+    #[doc = "Maximum position atomic."] pub maximum_position_atomic: Option<u128>,
 }
 #[derive(Clone, Debug)]
-pub struct CapitalSnapshot {
-    pub available_atomic: u128,
-    pub starting_day_atomic: u128,
-    pub in_use_atomic: u128,
+#[doc = "Capital Snapshot."] pub struct CapitalSnapshot {
+    #[doc = "Available atomic."] pub available_atomic: u128,
+    #[doc = "Starting day atomic."] pub starting_day_atomic: u128,
+    #[doc = "In use atomic."] pub in_use_atomic: u128,
 }
 #[derive(Clone, Debug)]
-pub struct ExecutionIntent {
-    pub operation_id: String,
-    pub candidate_id: String,
-    pub asset_id: String,
-    pub side: Side,
-    pub amount_atomic: u128,
-    pub confidence_ppm: i64,
-    pub source: String,
+#[doc = "Execution Intent."] pub struct ExecutionIntent {
+    #[doc = "Operation id."] pub operation_id: String,
+    #[doc = "Candidate id."] pub candidate_id: String,
+    #[doc = "Asset id."] pub asset_id: String,
+    #[doc = "Side."] pub side: Side,
+    #[doc = "Amount atomic."] pub amount_atomic: u128,
+    #[doc = "Confidence ppm."] pub confidence_ppm: i64,
+    #[doc = "Source."] pub source: String,
 }
 #[derive(Clone, Debug)]
-pub struct ExecutionReceipt {
-    pub transaction_id: String,
-    pub input_atomic: u128,
-    pub output_atomic: u128,
-    pub fee_atomic: u128,
-    pub confirmed: bool,
+#[doc = "Execution Receipt."] pub struct ExecutionReceipt {
+    #[doc = "Transaction id."] pub transaction_id: String,
+    #[doc = "Input atomic."] pub input_atomic: u128,
+    #[doc = "Output atomic."] pub output_atomic: u128,
+    #[doc = "Fee atomic."] pub fee_atomic: u128,
+    #[doc = "Confirmed."] pub confirmed: bool,
 }
 
-pub trait CandidateSource: Send + Sync + 'static {
-    fn next_candidates(&self, limit: usize) -> Result<Vec<Candidate>, SignalError>;
+#[doc = "Contract for candidate source."] pub trait CandidateSource: Send + Sync + 'static {
+    #[doc = "Next candidates."] fn next_candidates(&self, limit: usize) -> Result<Vec<Candidate>, SignalError>;
 }
-pub trait CandidateEnricher: Send + Sync + 'static {
-    fn enrich(&self, candidate: &Candidate) -> Result<Enrichment, SignalError>;
+#[doc = "Contract for candidate enricher."] pub trait CandidateEnricher: Send + Sync + 'static {
+    #[doc = "Enrich."] fn enrich(&self, candidate: &Candidate) -> Result<Enrichment, SignalError>;
 }
-pub trait CandidateFilter: Send + Sync + 'static {
-    fn evaluate(&self, candidate: &Candidate, enrichment: &Enrichment)
+#[doc = "Contract for candidate filter."] pub trait CandidateFilter: Send + Sync + 'static {
+    #[doc = "Evaluate."] fn evaluate(&self, candidate: &Candidate, enrichment: &Enrichment)
         -> Result<FilterResult, SignalError>;
 }
-pub trait ExecutionGate: Send + Sync + 'static {
-    fn evaluate(&self, candidate: &Candidate, enrichment: &Enrichment,
+#[doc = "Contract for execution gate."] pub trait ExecutionGate: Send + Sync + 'static {
+    #[doc = "Evaluate."] fn evaluate(&self, candidate: &Candidate, enrichment: &Enrichment,
         filter: &FilterResult, regime: Regime, capital: &CapitalSnapshot)
         -> Result<GateDecision, SignalError>;
 }
-pub trait RegimeSource: Send + Sync + 'static {
-    fn regime(&self) -> Result<Regime, SignalError>;
+#[doc = "Contract for regime source."] pub trait RegimeSource: Send + Sync + 'static {
+    #[doc = "Regime."] fn regime(&self) -> Result<Regime, SignalError>;
 }
-pub trait CapitalSource: Send + Sync + 'static {
-    fn snapshot(&self) -> Result<CapitalSnapshot, SignalError>;
-    fn apply_execution(&self, intent: &ExecutionIntent, receipt: &ExecutionReceipt)
+#[doc = "Contract for capital source."] pub trait CapitalSource: Send + Sync + 'static {
+    #[doc = "Snapshot."] fn snapshot(&self) -> Result<CapitalSnapshot, SignalError>;
+    #[doc = "Apply execution."] fn apply_execution(&self, intent: &ExecutionIntent, receipt: &ExecutionReceipt)
         -> Result<(), SignalError>;
 }
-pub trait PositionSizer: Send + Sync + 'static {
-    fn size(&self, candidate: &Candidate, enrichment: &Enrichment,
+#[doc = "Contract for position sizer."] pub trait PositionSizer: Send + Sync + 'static {
+    #[doc = "Size."] fn size(&self, candidate: &Candidate, enrichment: &Enrichment,
         filter: &FilterResult, gate: &GateDecision, capital: &CapitalSnapshot,
         policy_limit_atomic: u128) -> Result<u128, SignalError>;
 }
-pub trait TradeExecutor: Send + Sync + 'static {
-    fn execute(&self, intent: &ExecutionIntent) -> Result<ExecutionReceipt, SignalError>;
+#[doc = "Contract for trade executor."] pub trait TradeExecutor: Send + Sync + 'static {
+    #[doc = "Execute."] fn execute(&self, intent: &ExecutionIntent) -> Result<ExecutionReceipt, SignalError>;
 }
-pub trait PositionSink: Send + Sync + 'static {
-    fn opened(&self, intent: &ExecutionIntent, receipt: &ExecutionReceipt)
+#[doc = "Contract for position sink."] pub trait PositionSink: Send + Sync + 'static {
+    #[doc = "Opened."] fn opened(&self, intent: &ExecutionIntent, receipt: &ExecutionReceipt)
         -> Result<(), SignalError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct GuardEntry { pub asset_id: String, pub remaining_ms: u64 }
+#[doc = "Guard Entry."] pub struct GuardEntry { #[doc = "Asset id."] pub asset_id: String, #[doc = "Remaining ms."] pub remaining_ms: u64 }
 #[derive(Clone, Debug)]
-pub struct StoredSignalState {
-    pub version: &'static str,
-    pub recently_sold: Vec<GuardEntry>,
-    pub attempted: Vec<GuardEntry>,
-    pub unprofitable: Vec<GuardEntry>,
-    pub daily_sold_atomic: u128,
-    pub day_key: String,
-    pub saved_wall_ms: u64,
+#[doc = "Stored Signal State."] pub struct StoredSignalState {
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Recently sold."] pub recently_sold: Vec<GuardEntry>,
+    #[doc = "Attempted."] pub attempted: Vec<GuardEntry>,
+    #[doc = "Unprofitable."] pub unprofitable: Vec<GuardEntry>,
+    #[doc = "Daily sold atomic."] pub daily_sold_atomic: u128,
+    #[doc = "Day key."] pub day_key: String,
+    #[doc = "Saved wall ms."] pub saved_wall_ms: u64,
 }
-pub trait SignalStateStore: Send + Sync + 'static {
-    fn load(&self, timeout: Duration) -> Result<Option<StoredSignalState>, SignalError>;
-    fn save_atomic(&self, state: &StoredSignalState, timeout: Duration)
+#[doc = "Contract for signal state store."] pub trait SignalStateStore: Send + Sync + 'static {
+    #[doc = "Load."] fn load(&self, timeout: Duration) -> Result<Option<StoredSignalState>, SignalError>;
+    #[doc = "Save atomic."] fn save_atomic(&self, state: &StoredSignalState, timeout: Duration)
         -> Result<(), SignalError>;
 }
 
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    Initialized { wall_ms: u64, mono_ms: u64 },
-    Decision { candidate_id: String, asset_id: String, approved: bool,
-        reason: String, wall_ms: u64, mono_ms: u64 },
-    IntentRecorded { intent: ExecutionIntent, wall_ms: u64, mono_ms: u64 },
-    ExecutionCompleted { intent: ExecutionIntent, receipt: ExecutionReceipt,
-        latency_ms: u64, wall_ms: u64, mono_ms: u64 },
-    ExecutionFailed { operation_id: String, asset_id: String, error_kind: ErrorKind,
-        latency_ms: u64, wall_ms: u64, mono_ms: u64 },
-    Flushed { stats: SignalStats, wall_ms: u64, mono_ms: u64 },
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Initialized."] Initialized { #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Decision."] Decision { #[doc = "Candidate id."] candidate_id: String, #[doc = "Asset id."] asset_id: String, #[doc = "Approved."] approved: bool,
+        #[doc = "Reason."] reason: String, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Intent Recorded."] IntentRecorded { #[doc = "Intent Recorded."] intent: ExecutionIntent, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Execution Completed."] ExecutionCompleted { #[doc = "Intent."] intent: ExecutionIntent, #[doc = "Receipt."] receipt: ExecutionReceipt,
+        #[doc = "Latency ms."] latency_ms: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Execution Failed."] ExecutionFailed { #[doc = "Operation id."] operation_id: String, #[doc = "Asset id."] asset_id: String, #[doc = "Error kind."] error_kind: ErrorKind,
+        #[doc = "Latency ms."] latency_ms: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Flushed."] Flushed { #[doc = "Stats."] stats: SignalStats, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
 }
-pub trait Journal: Send + Sync + 'static {
-    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), SignalError>;
-    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), SignalError>;
+    #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
         -> Result<(), SignalError>;
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct SignalStats {
-    pub candidates_seen: u64,
-    pub signals_generated: u64,
-    pub executions_succeeded: u64,
-    pub executions_failed: u64,
-    pub rejected: u64,
-    pub duplicate_or_cooldown: u64,
+#[doc = "Signal Stats."] pub struct SignalStats {
+    #[doc = "Candidates seen."] pub candidates_seen: u64,
+    #[doc = "Signals generated."] pub signals_generated: u64,
+    #[doc = "Executions succeeded."] pub executions_succeeded: u64,
+    #[doc = "Executions failed."] pub executions_failed: u64,
+    #[doc = "Rejected."] pub rejected: u64,
+    #[doc = "Duplicate or cooldown."] pub duplicate_or_cooldown: u64,
 }
 #[derive(Clone, Debug)]
-pub enum ProcessOutcome {
-    Executed(ExecutionReceipt),
-    Rejected(String),
-    Cooldown,
+#[doc = "Process Outcome."] pub enum ProcessOutcome {
+    #[doc = "Executed."] Executed(ExecutionReceipt),
+    #[doc = "Rejected."] Rejected(String),
+    #[doc = "Cooldown."] Cooldown,
 }
 #[derive(Clone, Debug)]
-pub struct SignalGeneratorStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub shutting_down: bool,
-    pub executing: bool,
-    pub guard_entries: usize,
-    pub daily_sold_atomic: u128,
-    pub stats: SignalStats,
-    pub emergency_depth: usize,
-    pub uptime_ms: u64,
-    pub wall_ms: u64,
+#[doc = "Signal Generator Status."] pub struct SignalGeneratorStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Executing."] pub executing: bool,
+    #[doc = "Guard entries."] pub guard_entries: usize,
+    #[doc = "Daily sold atomic."] pub daily_sold_atomic: u128,
+    #[doc = "Stats."] pub stats: SignalStats,
+    #[doc = "Emergency depth."] pub emergency_depth: usize,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 
 struct ExpiringSet {
@@ -332,7 +332,7 @@ struct State {
     flush_result: Option<Result<(), SignalError>>,
 }
 
-pub struct AutonomousSignalGenerator {
+#[doc = "Autonomous Signal Generator."] pub struct AutonomousSignalGenerator {
     candidates: Arc<dyn CandidateSource>,
     enricher: Arc<dyn CandidateEnricher>,
     filter: Arc<dyn CandidateFilter>,
@@ -352,7 +352,7 @@ pub struct AutonomousSignalGenerator {
 }
 impl AutonomousSignalGenerator {
     #[allow(clippy::too_many_arguments)]
-    pub fn new(candidates: Arc<dyn CandidateSource>, enricher: Arc<dyn CandidateEnricher>,
+    #[doc = "New."] pub fn new(candidates: Arc<dyn CandidateSource>, enricher: Arc<dyn CandidateEnricher>,
         filter: Arc<dyn CandidateFilter>, gate: Arc<dyn ExecutionGate>,
         regime: Arc<dyn RegimeSource>, capital: Arc<dyn CapitalSource>,
         sizer: Arc<dyn PositionSizer>, executor: Arc<dyn TradeExecutor>,
@@ -393,13 +393,13 @@ impl AutonomousSignalGenerator {
         Ok(engine)
     }
 
-    pub fn poll_once(&self, limit: usize) -> Result<Vec<ProcessOutcome>, SignalError> {
+    #[doc = "Poll once."] pub fn poll_once(&self, limit: usize) -> Result<Vec<ProcessOutcome>, SignalError> {
         self.ensure_running()?;
         let candidates = self.candidates.next_candidates(limit.clamp(1, 10_000))?;
         candidates.into_iter().map(|candidate| self.process(candidate)).collect()
     }
 
-    pub fn process(&self, candidate: Candidate) -> Result<ProcessOutcome, SignalError> {
+    #[doc = "Process."] pub fn process(&self, candidate: Candidate) -> Result<ProcessOutcome, SignalError> {
         self.ensure_running()?;
         validate_candidate(&candidate, &self.policy)?;
         self.roll_day();
@@ -558,21 +558,21 @@ impl AutonomousSignalGenerator {
         Ok(ProcessOutcome::Rejected(reason))
     }
 
-    pub fn mark_recently_sold(&self, asset_id: &str) -> Result<(), SignalError> {
+    #[doc = "Mark recently sold."] pub fn mark_recently_sold(&self, asset_id: &str) -> Result<(), SignalError> {
         self.ensure_running()?;
         let asset = validated(asset_id, self.policy.max_identifier_len)?;
         self.state.lock().map_err(poison)?.recently_sold
             .insert(asset, self.policy.recently_sold_cooldown);
         self.persist()
     }
-    pub fn blacklist_unprofitable(&self, asset_id: &str) -> Result<(), SignalError> {
+    #[doc = "Blacklist unprofitable."] pub fn blacklist_unprofitable(&self, asset_id: &str) -> Result<(), SignalError> {
         self.ensure_running()?;
         let asset = validated(asset_id, self.policy.max_identifier_len)?;
         self.state.lock().map_err(poison)?.unprofitable
             .insert(asset, self.policy.unprofitable_cooldown);
         self.persist()
     }
-    pub fn status(&self) -> SignalGeneratorStatus {
+    #[doc = "Status."] pub fn status(&self) -> SignalGeneratorStatus {
         let mut state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         let guards = state.signal_cooldown.len() + state.post_trade.len()
             + state.attempted.len() + state.recently_sold.len()
@@ -585,7 +585,7 @@ impl AutonomousSignalGenerator {
             uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
     }
 
-    pub fn flush(&self) -> Result<(), SignalError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), SignalError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {

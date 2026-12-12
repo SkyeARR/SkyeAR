@@ -1,3 +1,4 @@
+//! Chain contract. execute_authorized accepts an AuthorizedPlan and nothing weaker.
 #![forbid(unsafe_code)]
 
 pub mod btcface;
@@ -56,6 +57,6 @@ pub fn seal_authorized(proposal: Proposal) -> AuthorizedPlan {
     AuthorizedPlan::new(proposal)
 }
 
-pub trait ChainExecutor {
-    fn execute_authorized(&self, plan: &AuthorizedPlan) -> Result<(), PipelineError>;
+#[doc = "Contract for chain executor."] pub trait ChainExecutor {
+    #[doc = "Execute authorized."] fn execute_authorized(&self, plan: &AuthorizedPlan) -> Result<(), PipelineError>;
 }

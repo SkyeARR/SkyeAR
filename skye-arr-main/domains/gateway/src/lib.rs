@@ -1,3 +1,4 @@
+//! The operator API in front of status, risk, and proposed changes. Privileged routes require the operator grant.
 #![forbid(unsafe_code)]
 
 pub mod skyear_api;

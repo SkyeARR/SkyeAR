@@ -1,3 +1,4 @@
+//! Audit, metrics, prices, replay, and continuity. Observation does not broadcast a transaction.
 #![forbid(unsafe_code)]
 
 pub mod auditor;

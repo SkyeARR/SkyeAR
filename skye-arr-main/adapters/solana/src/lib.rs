@@ -1,6 +1,9 @@
+//! Solana broadcast and shred ingest. The shred socket defaults to loopback and refuses a wildcard bind.
 #![forbid(unsafe_code)]
 
+#[allow(non_snake_case)]
 pub mod SolanaChainAdapter;
+#[allow(non_snake_case)]
 pub mod SolanaShredAdapter;
 
 pub use SolanaChainAdapter::SCHEMA_VERSION;

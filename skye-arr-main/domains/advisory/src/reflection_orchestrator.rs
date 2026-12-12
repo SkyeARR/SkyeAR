@@ -21,22 +21,22 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "1.0.2-rust";
+#[doc = "VERSION."] pub const VERSION: &str = "1.0.2-rust";
 
 #[derive(Clone, Debug)]
-pub struct ReflectionConfig {
-    pub poll_interval: Duration,
-    pub source_event_type: String,
-    pub fetch_limit: usize,
-    pub dependency_timeout: Duration,
-    pub journal_timeout: Duration,
-    pub history_capacity: usize,
-    pub idempotency_capacity: usize,
-    pub emergency_capacity: usize,
-    pub circuit_failure_threshold: u32,
-    pub circuit_reset_after: Duration,
-    pub max_identifier_len: usize,
-    pub max_insight_bytes: usize,
+#[doc = "Reflection Config."] pub struct ReflectionConfig {
+    #[doc = "Poll interval."] pub poll_interval: Duration,
+    #[doc = "Source event type."] pub source_event_type: String,
+    #[doc = "Fetch limit."] pub fetch_limit: usize,
+    #[doc = "Dependency timeout."] pub dependency_timeout: Duration,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "History capacity."] pub history_capacity: usize,
+    #[doc = "Idempotency capacity."] pub idempotency_capacity: usize,
+    #[doc = "Emergency capacity."] pub emergency_capacity: usize,
+    #[doc = "Circuit failure threshold."] pub circuit_failure_threshold: u32,
+    #[doc = "Circuit reset after."] pub circuit_reset_after: Duration,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
+    #[doc = "Max insight bytes."] pub max_insight_bytes: usize,
 }
 impl Default for ReflectionConfig {
     fn default() -> Self {
@@ -78,25 +78,25 @@ impl ReflectionConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput,
-    Dependency,
-    Timeout,
-    CircuitOpen,
-    Persistence,
-    Capacity,
-    Conflict,
-    ShuttingDown,
-    Poisoned,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput,
+    #[doc = "Dependency."] Dependency,
+    #[doc = "Timeout."] Timeout,
+    #[doc = "Circuit Open."] CircuitOpen,
+    #[doc = "Persistence."] Persistence,
+    #[doc = "Capacity."] Capacity,
+    #[doc = "Conflict."] Conflict,
+    #[doc = "Shutting Down."] ShuttingDown,
+    #[doc = "Poisoned."] Poisoned,
 }
 #[derive(Clone, Debug)]
-pub struct ReflectionError {
-    pub kind: ErrorKind,
-    pub message: String,
-    pub retryable: bool,
+#[doc = "Reflection Error."] pub struct ReflectionError {
+    #[doc = "Kind."] pub kind: ErrorKind,
+    #[doc = "Message."] pub message: String,
+    #[doc = "Retryable."] pub retryable: bool,
 }
 impl ReflectionError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -113,12 +113,12 @@ impl fmt::Display for ReflectionError {
 impl Error for ReflectionError {}
 
 #[derive(Clone, Debug)]
-pub struct MissionEvent {
-    pub event_id: String,
-    pub event_type: String,
-    pub wall_clock_ms: u64,
-    pub source_sequence: Option<u64>,
-    pub payload: Vec<u8>,
+#[doc = "Mission Event."] pub struct MissionEvent {
+    #[doc = "Event id."] pub event_id: String,
+    #[doc = "Event type."] pub event_type: String,
+    #[doc = "Wall clock ms."] pub wall_clock_ms: u64,
+    #[doc = "Source sequence."] pub source_sequence: Option<u64>,
+    #[doc = "Payload."] pub payload: Vec<u8>,
 }
 impl MissionEvent {
     fn validate(&self, config: &ReflectionConfig) -> Result<(), ReflectionError> {
@@ -134,50 +134,50 @@ impl MissionEvent {
     }
 }
 
-pub trait MissionEventSource: Send + Sync + 'static {
-    fn recent_by_type(&self, event_type: &str, limit: usize, timeout: Duration)
+#[doc = "Contract for mission event source."] pub trait MissionEventSource: Send + Sync + 'static {
+    #[doc = "Recent by type."] fn recent_by_type(&self, event_type: &str, limit: usize, timeout: Duration)
         -> Result<Vec<MissionEvent>, ReflectionError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct ReflectionInsight {
-    pub insight_text: String,
-    pub statistics: Vec<(String, f64)>,
+#[doc = "Reflection Insight."] pub struct ReflectionInsight {
+    #[doc = "Insight text."] pub insight_text: String,
+    #[doc = "Statistics."] pub statistics: Vec<(String, f64)>,
 }
-pub trait ReflectionEngine: Send + Sync + 'static {
-    fn reflect(&self, event: &MissionEvent, timeout: Duration)
+#[doc = "Contract for reflection engine."] pub trait ReflectionEngine: Send + Sync + 'static {
+    #[doc = "Reflect."] fn reflect(&self, event: &MissionEvent, timeout: Duration)
         -> Result<Option<ReflectionInsight>, ReflectionError>;
 }
-pub trait EvolutionSink: Send + Sync + 'static {
-    fn evolve(&self, insight: &ReflectionInsight, timeout: Duration)
+#[doc = "Contract for evolution sink."] pub trait EvolutionSink: Send + Sync + 'static {
+    #[doc = "Evolve."] fn evolve(&self, insight: &ReflectionInsight, timeout: Duration)
         -> Result<(), ReflectionError>;
 }
-pub trait CryptographicHasher: Send + Sync + 'static {
-    fn digest_hex(&self, payload: &[u8]) -> Result<String, ReflectionError>;
+#[doc = "Contract for cryptographic hasher."] pub trait CryptographicHasher: Send + Sync + 'static {
+    #[doc = "Digest hex."] fn digest_hex(&self, payload: &[u8]) -> Result<String, ReflectionError>;
 }
 
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    Initialized { version: &'static str, poll_interval_ms: u64,
-        source_event_type: String, wall_ms: u64, mono_ms: u64 },
-    CycleSkipped { event_id: String, reason: &'static str,
-        wall_ms: u64, mono_ms: u64 },
-    CycleCompleted { event_id: String, duration_ms: u64, has_insight: bool,
-        cycle_root: String, wall_ms: u64, mono_ms: u64 },
-    CycleFailed { event_id: String, error_kind: ErrorKind, duration_ms: u64,
-        wall_ms: u64, mono_ms: u64 },
-    Flushed { total_cycles: u64, total_reflected: u64, total_skipped: u64,
-        total_errors: u64, wall_ms: u64, mono_ms: u64 },
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Initialized."] Initialized { #[doc = "Version."] version: &'static str, #[doc = "Poll interval ms."] poll_interval_ms: u64,
+        #[doc = "Source event type."] source_event_type: String, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Cycle Skipped."] CycleSkipped { #[doc = "Event id."] event_id: String, #[doc = "Reason."] reason: &'static str,
+        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Cycle Completed."] CycleCompleted { #[doc = "Event id."] event_id: String, #[doc = "Duration ms."] duration_ms: u64, #[doc = "Has insight."] has_insight: bool,
+        #[doc = "Cycle root."] cycle_root: String, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Cycle Failed."] CycleFailed { #[doc = "Event id."] event_id: String, #[doc = "Error kind."] error_kind: ErrorKind, #[doc = "Duration ms."] duration_ms: u64,
+        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Flushed."] Flushed { #[doc = "Total cycles."] total_cycles: u64, #[doc = "Total reflected."] total_reflected: u64, #[doc = "Total skipped."] total_skipped: u64,
+        #[doc = "Total errors."] total_errors: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
 }
-pub trait Journal: Send + Sync + 'static {
-    fn log(&self, event: &JournalEvent, timeout: Duration)
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration)
         -> Result<(), ReflectionError>;
-    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
+    #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
         -> Result<(), ReflectionError>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CircuitState { Closed, Open, HalfOpen }
+#[doc = "Circuit State."] pub enum CircuitState { #[doc = "Closed."] Closed, #[doc = "Open."] Open, #[doc = "Half Open."] HalfOpen }
 struct Circuit {
     state: CircuitState,
     failures: u32,
@@ -210,29 +210,29 @@ impl Circuit {
 }
 
 #[derive(Clone, Debug)]
-pub enum CycleOutcome { Reflected, NoInsight, Duplicate, Busy }
+#[doc = "Cycle Outcome."] pub enum CycleOutcome { #[doc = "Reflected."] Reflected, #[doc = "No Insight."] NoInsight, #[doc = "Duplicate."] Duplicate, #[doc = "Busy."] Busy }
 #[derive(Clone, Debug)]
-pub struct ReflectionStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub shutting_down: bool,
-    pub polling: bool,
-    pub cycle_running: bool,
-    pub poll_interval_ms: u64,
-    pub source_event_type: String,
-    pub total_cycles: u64,
-    pub total_reflected: u64,
-    pub total_skipped: u64,
-    pub total_errors: u64,
-    pub circuit_state: CircuitState,
-    pub last_seen_sequence: Option<u64>,
-    pub last_seen_wall_ms: u64,
-    pub cycle_root: String,
-    pub cycle_history_len: usize,
-    pub emergency_depth: usize,
-    pub uptime_ms: u64,
-    pub wall_ms: u64,
+#[doc = "Reflection Status."] pub struct ReflectionStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Polling."] pub polling: bool,
+    #[doc = "Cycle running."] pub cycle_running: bool,
+    #[doc = "Poll interval ms."] pub poll_interval_ms: u64,
+    #[doc = "Source event type."] pub source_event_type: String,
+    #[doc = "Total cycles."] pub total_cycles: u64,
+    #[doc = "Total reflected."] pub total_reflected: u64,
+    #[doc = "Total skipped."] pub total_skipped: u64,
+    #[doc = "Total errors."] pub total_errors: u64,
+    #[doc = "Circuit state."] pub circuit_state: CircuitState,
+    #[doc = "Last seen sequence."] pub last_seen_sequence: Option<u64>,
+    #[doc = "Last seen wall ms."] pub last_seen_wall_ms: u64,
+    #[doc = "Cycle root."] pub cycle_root: String,
+    #[doc = "Cycle history len."] pub cycle_history_len: usize,
+    #[doc = "Emergency depth."] pub emergency_depth: usize,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 
 struct State {
@@ -255,7 +255,7 @@ struct State {
     flush_result: Option<Result<(), ReflectionError>>,
 }
 
-pub struct ReflectionOrchestrator<S, R, E, H, J>
+#[doc = "Reflection Orchestrator."] pub struct ReflectionOrchestrator<S, R, E, H, J>
 where
     S: MissionEventSource,
     R: ReflectionEngine,
@@ -284,7 +284,7 @@ where
     H: CryptographicHasher,
     J: Journal,
 {
-    pub fn new(source: Arc<S>, reflection: Arc<R>, evolution: Arc<E>,
+    #[doc = "New."] pub fn new(source: Arc<S>, reflection: Arc<R>, evolution: Arc<E>,
         hasher: Arc<H>, journal: Arc<J>, config: ReflectionConfig)
         -> Result<Arc<Self>, ReflectionError>
     {
@@ -330,7 +330,7 @@ where
         Ok(orchestrator)
     }
 
-    pub fn start(self: &Arc<Self>) -> Result<(), ReflectionError> {
+    #[doc = "Start."] pub fn start(self: &Arc<Self>) -> Result<(), ReflectionError> {
         {
             let mut state = self.state.lock().map_err(poison)?;
             if state.shutting_down {
@@ -358,12 +358,12 @@ where
         Ok(())
     }
 
-    pub fn stop(&self) {
+    #[doc = "Stop."] pub fn stop(&self) {
         self.stop.store(true, Ordering::Release);
         if let Ok(mut state) = self.state.lock() { state.running = false; }
     }
 
-    pub fn poll_once(&self) -> Result<usize, ReflectionError> {
+    #[doc = "Poll once."] pub fn poll_once(&self) -> Result<usize, ReflectionError> {
         self.ensure_running()?;
         let mut events = self.source.recent_by_type(&self.config.source_event_type,
             self.config.fetch_limit, self.config.dependency_timeout)?;
@@ -384,7 +384,7 @@ where
         Ok(terminal)
     }
 
-    pub fn trigger_reflection(&self, event: MissionEvent)
+    #[doc = "Trigger reflection."] pub fn trigger_reflection(&self, event: MissionEvent)
         -> Result<CycleOutcome, ReflectionError>
     {
         self.run_cycle_for(event)
@@ -523,7 +523,7 @@ where
         })
     }
 
-    pub fn status(&self) -> ReflectionStatus {
+    #[doc = "Status."] pub fn status(&self) -> ReflectionStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         ReflectionStatus {
             component: "ReflectionOrchestrator",
@@ -549,7 +549,7 @@ where
         }
     }
 
-    pub fn flush(&self) -> Result<(), ReflectionError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), ReflectionError> {
         {
             let mut state = self.state.lock().map_err(poison)?;
             if let Some(result) = &state.flush_result { return result.clone(); }

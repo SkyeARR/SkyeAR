@@ -1,3 +1,4 @@
+//! Model-provider contract. The desk does not bundle a live model.
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
@@ -8,36 +9,36 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum Intent {
-    Assess,
-    Reflect,
-    Pattern,
-    Adaptive,
-    Custom(String),
+#[doc = "Intent."] pub enum Intent {
+    #[doc = "Assess."] Assess,
+    #[doc = "Reflect."] Reflect,
+    #[doc = "Pattern."] Pattern,
+    #[doc = "Adaptive."] Adaptive,
+    #[doc = "Custom."] Custom(String),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput,
-    Provider,
-    Timeout,
-    Cancelled,
-    CircuitOpen,
-    Capacity,
-    Persistence,
-    ShuttingDown,
-    Poisoned,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput,
+    #[doc = "Provider."] Provider,
+    #[doc = "Timeout."] Timeout,
+    #[doc = "Cancelled."] Cancelled,
+    #[doc = "Circuit Open."] CircuitOpen,
+    #[doc = "Capacity."] Capacity,
+    #[doc = "Persistence."] Persistence,
+    #[doc = "Shutting Down."] ShuttingDown,
+    #[doc = "Poisoned."] Poisoned,
 }
 
 #[derive(Clone, Debug)]
-pub struct MindError {
-    pub kind: ErrorKind,
-    pub message: String,
-    pub retryable: bool,
+#[doc = "Mind Error."] pub struct MindError {
+    #[doc = "Kind."] pub kind: ErrorKind,
+    #[doc = "Message."] pub message: String,
+    #[doc = "Retryable."] pub retryable: bool,
 }
 
 impl MindError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 {
             message.truncate(boundary(&message, 512));
@@ -49,7 +50,7 @@ impl MindError {
         }
     }
 
-    pub fn invalid(message: impl Into<String>) -> Self {
+    #[doc = "Invalid."] pub fn invalid(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::InvalidInput, message, false)
     }
 }
@@ -63,39 +64,39 @@ impl fmt::Display for MindError {
 impl Error for MindError {}
 
 #[derive(Clone, Debug, Default)]
-pub struct CancellationToken(Arc<AtomicBool>);
+#[doc = "Cancellation Token."] pub struct CancellationToken(Arc<AtomicBool>);
 
 impl CancellationToken {
-    pub fn cancel(&self) {
+    #[doc = "Cancel."] pub fn cancel(&self) {
         self.0.store(true, Ordering::Release);
     }
 
-    pub fn is_cancelled(&self) -> bool {
+    #[doc = "Is cancelled."] pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::Acquire)
     }
 }
 
 #[derive(Clone, Debug)]
-pub struct InferenceRequest {
-    pub intent: Intent,
-    pub model_identifier: String,
-    pub prompt: String,
-    pub temperature_milli: u16,
-    pub max_output_tokens: u32,
-    pub correlation_id: Option<String>,
+#[doc = "Inference Request."] pub struct InferenceRequest {
+    #[doc = "Intent."] pub intent: Intent,
+    #[doc = "El identifier."] pub model_identifier: String,
+    #[doc = "Prompt."] pub prompt: String,
+    #[doc = "Temperature milli."] pub temperature_milli: u16,
+    #[doc = "Max output tokens."] pub max_output_tokens: u32,
+    #[doc = "Correlation id."] pub correlation_id: Option<String>,
 }
 
 #[derive(Clone, Debug)]
-pub struct ProviderResponse {
-    pub text: String,
-    pub provider_request_id: Option<String>,
-    pub metadata: BTreeMap<String, String>,
+#[doc = "Provider Response."] pub struct ProviderResponse {
+    #[doc = "Text."] pub text: String,
+    #[doc = "Provider request id."] pub provider_request_id: Option<String>,
+    #[doc = "Metadata."] pub metadata: BTreeMap<String, String>,
 }
 
-pub trait InferenceProvider: Send + Sync + 'static {
-    fn provider_kind(&self) -> &'static str;
-    fn ready(&self, timeout: Duration) -> Result<(), MindError>;
-    fn generate(
+#[doc = "Contract for inference provider."] pub trait InferenceProvider: Send + Sync + 'static {
+    #[doc = "Provider kind."] fn provider_kind(&self) -> &'static str;
+    #[doc = "Ready."] fn ready(&self, timeout: Duration) -> Result<(), MindError>;
+    #[doc = "Generate."] fn generate(
         &self,
         request: &InferenceRequest,
         timeout: Duration,

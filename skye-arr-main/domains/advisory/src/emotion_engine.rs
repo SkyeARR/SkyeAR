@@ -16,17 +16,17 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "2.0-rust";
-pub const SCALE: i64 = 1_000_000;
+#[doc = "VERSION."] pub const VERSION: &str = "2.0-rust";
+#[doc = "SCALE."] pub const SCALE: i64 = 1_000_000;
 
 #[derive(Clone, Debug)]
-pub struct EmotionConfig {
-    pub idle_exhaustion: Duration,
-    pub max_history: usize,
-    pub persistence_timeout: Duration,
-    pub journal_timeout: Duration,
-    pub emergency_capacity: usize,
-    pub max_reason_len: usize,
+#[doc = "Emotion Config."] pub struct EmotionConfig {
+    #[doc = "Idle exhaustion."] pub idle_exhaustion: Duration,
+    #[doc = "Max history."] pub max_history: usize,
+    #[doc = "Persistence timeout."] pub persistence_timeout: Duration,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Emergency capacity."] pub emergency_capacity: usize,
+    #[doc = "Max reason len."] pub max_reason_len: usize,
 }
 impl Default for EmotionConfig {
     fn default() -> Self {
@@ -54,22 +54,22 @@ impl EmotionConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput,
-    Persistence,
-    Capacity,
-    Arithmetic,
-    ShuttingDown,
-    Poisoned,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput,
+    #[doc = "Persistence."] Persistence,
+    #[doc = "Capacity."] Capacity,
+    #[doc = "Arithmetic."] Arithmetic,
+    #[doc = "Shutting Down."] ShuttingDown,
+    #[doc = "Poisoned."] Poisoned,
 }
 #[derive(Clone, Debug)]
-pub struct EmotionError {
-    pub kind: ErrorKind,
-    pub message: String,
-    pub retryable: bool,
+#[doc = "Emotion Error."] pub struct EmotionError {
+    #[doc = "Kind."] pub kind: ErrorKind,
+    #[doc = "Message."] pub message: String,
+    #[doc = "Retryable."] pub retryable: bool,
 }
 impl EmotionError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -86,29 +86,29 @@ impl fmt::Display for EmotionError {
 impl Error for EmotionError {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum EmotionState {
-    Neutral,
-    Confident,
-    Euphoric,
-    Curious,
-    Cautious,
-    Fearful,
-    Exhausted,
+#[doc = "Emotion State."] pub enum EmotionState {
+    #[doc = "Neutral."] Neutral,
+    #[doc = "Confident."] Confident,
+    #[doc = "Euphoric."] Euphoric,
+    #[doc = "Curious."] Curious,
+    #[doc = "Cautious."] Cautious,
+    #[doc = "Fearful."] Fearful,
+    #[doc = "Exhausted."] Exhausted,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TradeResult { Win, Loss, Flat }
+#[doc = "Trade Result."] pub enum TradeResult { #[doc = "Win."] Win, #[doc = "Loss."] Loss, #[doc = "Flat."] Flat }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TransitionReason {
-    FiveWinStreak,
-    EuphoriaCooling,
-    EuphoriaShattered,
-    TwoLossStreak,
-    FourLossStreak,
-    FirstWinFromFearful,
-    TwoWinsFromCurious,
-    ThreeWinStreak,
-    IdleExhaustion,
-    ActivityResumed,
+#[doc = "Transition Reason."] pub enum TransitionReason {
+    #[doc = "Five Win Streak."] FiveWinStreak,
+    #[doc = "Euphoria Cooling."] EuphoriaCooling,
+    #[doc = "Euphoria Shattered."] EuphoriaShattered,
+    #[doc = "Two Loss Streak."] TwoLossStreak,
+    #[doc = "Four Loss Streak."] FourLossStreak,
+    #[doc = "First Win From Fearful."] FirstWinFromFearful,
+    #[doc = "Two Wins From Curious."] TwoWinsFromCurious,
+    #[doc = "Three Win Streak."] ThreeWinStreak,
+    #[doc = "Idle Exhaustion."] IdleExhaustion,
+    #[doc = "Activity Resumed."] ActivityResumed,
 }
 impl TransitionReason {
     fn as_str(self) -> &'static str {
@@ -128,13 +128,13 @@ impl TransitionReason {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct StateModifiers {
-    pub size_multiplier_ppm: i64,
-    pub confidence_delta_points: i16,
-    pub trail_multiplier_ppm: i64,
-    pub hold_multiplier_ppm: i64,
+#[doc = "State Modifiers."] pub struct StateModifiers {
+    #[doc = "Size multiplier ppm."] pub size_multiplier_ppm: i64,
+    #[doc = "Confidence delta points."] pub confidence_delta_points: i16,
+    #[doc = "Trail multiplier ppm."] pub trail_multiplier_ppm: i64,
+    #[doc = "Hold multiplier ppm."] pub hold_multiplier_ppm: i64,
 }
-pub fn modifiers(state: EmotionState) -> StateModifiers {
+#[doc = "Modifiers."] pub fn modifiers(state: EmotionState) -> StateModifiers {
     match state {
         EmotionState::Neutral => StateModifiers { size_multiplier_ppm: 1_000_000,
             confidence_delta_points: 0, trail_multiplier_ppm: 1_000_000,
@@ -161,72 +161,72 @@ pub fn modifiers(state: EmotionState) -> StateModifiers {
 }
 
 #[derive(Clone, Debug)]
-pub struct TransitionRecord {
-    pub from: EmotionState,
-    pub to: EmotionState,
-    pub reason: TransitionReason,
-    pub profit_native_micro: Option<i128>,
-    pub wall_ms: u64,
+#[doc = "Transition Record."] pub struct TransitionRecord {
+    #[doc = "From."] pub from: EmotionState,
+    #[doc = "To."] pub to: EmotionState,
+    #[doc = "Reason."] pub reason: TransitionReason,
+    #[doc = "Profit native micro."] pub profit_native_micro: Option<i128>,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub struct StoredEmotionState {
-    pub version: &'static str,
-    pub state: EmotionState,
-    pub win_streak: u64,
-    pub loss_streak: u64,
-    pub last_result: Option<TradeResult>,
-    pub last_trade_wall_ms: Option<u64>,
-    pub exhaustion_start_wall_ms: Option<u64>,
-    pub history: Vec<TransitionRecord>,
-    pub saved_wall_ms: u64,
+#[doc = "Stored Emotion State."] pub struct StoredEmotionState {
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "State."] pub state: EmotionState,
+    #[doc = "Win streak."] pub win_streak: u64,
+    #[doc = "Loss streak."] pub loss_streak: u64,
+    #[doc = "Last result."] pub last_result: Option<TradeResult>,
+    #[doc = "Last trade wall ms."] pub last_trade_wall_ms: Option<u64>,
+    #[doc = "Exhaustion start wall ms."] pub exhaustion_start_wall_ms: Option<u64>,
+    #[doc = "History."] pub history: Vec<TransitionRecord>,
+    #[doc = "Saved wall ms."] pub saved_wall_ms: u64,
 }
-pub trait StateStore: Send + Sync + 'static {
-    fn load_primary_or_backup(&self, timeout: Duration)
+#[doc = "Contract for state store."] pub trait StateStore: Send + Sync + 'static {
+    #[doc = "Load primary or backup."] fn load_primary_or_backup(&self, timeout: Duration)
         -> Result<Option<StoredEmotionState>, EmotionError>;
-    fn save_atomic(&self, state: &StoredEmotionState, timeout: Duration)
+    #[doc = "Save atomic."] fn save_atomic(&self, state: &StoredEmotionState, timeout: Duration)
         -> Result<(), EmotionError>;
 }
 
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    Initialized { state: EmotionState, history_count: usize,
-        wall_ms: u64, mono_ms: u64 },
-    Transition { from: EmotionState, to: EmotionState,
-        reason: TransitionReason, win_streak: u64, loss_streak: u64,
-        profit_native_micro: Option<i128>, wall_ms: u64, mono_ms: u64 },
-    TradeUpdated { state: EmotionState, result: TradeResult,
-        win_streak: u64, loss_streak: u64, profit_native_micro: i128,
-        wall_ms: u64, mono_ms: u64 },
-    Flushed { state: EmotionState, history_count: usize,
-        wall_ms: u64, mono_ms: u64 },
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Initialized."] Initialized { #[doc = "State."] state: EmotionState, #[doc = "History count."] history_count: usize,
+        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Transition."] Transition { #[doc = "From."] from: EmotionState, #[doc = "To."] to: EmotionState,
+        #[doc = "Reason."] reason: TransitionReason, #[doc = "Win streak."] win_streak: u64, #[doc = "Loss streak."] loss_streak: u64,
+        #[doc = "Profit native micro."] profit_native_micro: Option<i128>, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Trade Updated."] TradeUpdated { #[doc = "State."] state: EmotionState, #[doc = "Result."] result: TradeResult,
+        #[doc = "Win streak."] win_streak: u64, #[doc = "Loss streak."] loss_streak: u64, #[doc = "Profit native micro."] profit_native_micro: i128,
+        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Flushed."] Flushed { #[doc = "State."] state: EmotionState, #[doc = "History count."] history_count: usize,
+        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
 }
-pub trait Journal: Send + Sync + 'static {
-    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), EmotionError>;
-    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), EmotionError>;
+    #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
         -> Result<(), EmotionError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct EmotionSummary {
-    pub state: EmotionState,
-    pub win_streak: u64,
-    pub loss_streak: u64,
-    pub last_result: Option<TradeResult>,
-    pub last_trade_wall_ms: Option<u64>,
-    pub exhaustion_start_wall_ms: Option<u64>,
-    pub modifiers: StateModifiers,
+#[doc = "Emotion Summary."] pub struct EmotionSummary {
+    #[doc = "State."] pub state: EmotionState,
+    #[doc = "Win streak."] pub win_streak: u64,
+    #[doc = "Loss streak."] pub loss_streak: u64,
+    #[doc = "Last result."] pub last_result: Option<TradeResult>,
+    #[doc = "Last trade wall ms."] pub last_trade_wall_ms: Option<u64>,
+    #[doc = "Exhaustion start wall ms."] pub exhaustion_start_wall_ms: Option<u64>,
+    #[doc = "Ifiers."] pub modifiers: StateModifiers,
 }
 #[derive(Clone, Debug)]
-pub struct EmotionStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub shutting_down: bool,
-    pub summary: EmotionSummary,
-    pub history_count: usize,
-    pub emergency_depth: usize,
-    pub uptime_ms: u64,
-    pub wall_ms: u64,
+#[doc = "Emotion Status."] pub struct EmotionStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Summary."] pub summary: EmotionSummary,
+    #[doc = "History count."] pub history_count: usize,
+    #[doc = "Emergency depth."] pub emergency_depth: usize,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 
 struct State {
@@ -247,7 +247,7 @@ struct State {
     flush_result: Option<Result<(), EmotionError>>,
 }
 
-pub struct EmotionEngine<S: StateStore, J: Journal> {
+#[doc = "Emotion Engine."] pub struct EmotionEngine<S: StateStore, J: Journal> {
     store: Arc<S>,
     journal: Arc<J>,
     config: EmotionConfig,
@@ -256,7 +256,7 @@ pub struct EmotionEngine<S: StateStore, J: Journal> {
     started: Instant,
 }
 impl<S: StateStore, J: Journal> EmotionEngine<S, J> {
-    pub fn new(store: Arc<S>, journal: Arc<J>, config: EmotionConfig)
+    #[doc = "New."] pub fn new(store: Arc<S>, journal: Arc<J>, config: EmotionConfig)
         -> Result<Self, EmotionError> {
         let config = config.validate()?;
         let mut state = State {
@@ -290,7 +290,7 @@ impl<S: StateStore, J: Journal> EmotionEngine<S, J> {
         Ok(engine)
     }
 
-    pub fn update(&self, profit_native_micro: i128)
+    #[doc = "Update."] pub fn update(&self, profit_native_micro: i128)
         -> Result<EmotionState, EmotionError> {
         self.ensure_running()?;
         let result = if profit_native_micro > 0 { TradeResult::Win }
@@ -339,7 +339,7 @@ impl<S: StateStore, J: Journal> EmotionEngine<S, J> {
         Ok(preview.emotion)
     }
 
-    pub fn tick(&self) -> Result<bool, EmotionError> {
+    #[doc = "Tick."] pub fn tick(&self) -> Result<bool, EmotionError> {
         self.ensure_running()?;
         let transition = {
             let state = self.state.lock().map_err(poison)?;
@@ -371,7 +371,7 @@ impl<S: StateStore, J: Journal> EmotionEngine<S, J> {
         Ok(true)
     }
 
-    pub fn summary(&self) -> EmotionSummary {
+    #[doc = "Summary."] pub fn summary(&self) -> EmotionSummary {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         EmotionSummary { state: state.emotion,
             win_streak: state.win_streak, loss_streak: state.loss_streak,
@@ -380,9 +380,9 @@ impl<S: StateStore, J: Journal> EmotionEngine<S, J> {
             exhaustion_start_wall_ms: state.exhaustion_start_wall_ms,
             modifiers: modifiers(state.emotion) }
     }
-    pub fn state(&self) -> EmotionState { self.summary().state }
-    pub fn is_exhausted(&self) -> bool { self.state() == EmotionState::Exhausted }
-    pub fn status(&self) -> EmotionStatus {
+    #[doc = "State."] pub fn state(&self) -> EmotionState { self.summary().state }
+    #[doc = "Is exhausted."] pub fn is_exhausted(&self) -> bool { self.state() == EmotionState::Exhausted }
+    #[doc = "Status."] pub fn status(&self) -> EmotionStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         EmotionStatus { component: "EmotionEngine", version: VERSION,
             healthy: state.healthy && !state.shutting_down,
@@ -398,7 +398,7 @@ impl<S: StateStore, J: Journal> EmotionEngine<S, J> {
             uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
     }
 
-    pub fn flush(&self) -> Result<(), EmotionError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), EmotionError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {
@@ -548,6 +548,9 @@ fn restore(state: &mut State, saved: StoredEmotionState,
     Ok(())
 }
 fn push_history(state: &mut State, record: TransitionRecord, capacity: usize) {
+    if record.reason.as_str().is_empty() {
+        return;
+    }
     if state.history.len() == capacity { state.history.pop_front(); }
     state.history.push_back(record);
 }

@@ -33,22 +33,22 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: &str = "2.6-rust";
+#[doc = "SCHEMA VERSION."] pub const SCHEMA_VERSION: &str = "2.6-rust";
 
 #[derive(Clone, Debug)]
-pub struct MetricsConfig {
-    pub emit_interval: Duration,
-    pub rolling_window: usize,
-    pub min_flip_threshold: f64,
-    pub anomaly_rpc_error_rate: f64,
-    pub anomaly_rug_rate: f64,
-    pub anomaly_cooldown: Duration,
-    pub emergency_capacity: usize,
-    pub journal_retry_attempts: u8,
-    pub journal_retry_base: Duration,
-    pub persistence_timeout: Duration,
-    pub max_identifier_len: usize,
-    pub max_metadata_bytes: usize,
+#[doc = "Metrics Config."] pub struct MetricsConfig {
+    #[doc = "Emit interval."] pub emit_interval: Duration,
+    #[doc = "Rolling window."] pub rolling_window: usize,
+    #[doc = "Min flip threshold."] pub min_flip_threshold: f64,
+    #[doc = "Anomaly rpc error rate."] pub anomaly_rpc_error_rate: f64,
+    #[doc = "Anomaly rug rate."] pub anomaly_rug_rate: f64,
+    #[doc = "Anomaly cooldown."] pub anomaly_cooldown: Duration,
+    #[doc = "Emergency capacity."] pub emergency_capacity: usize,
+    #[doc = "Journal retry attempts."] pub journal_retry_attempts: u8,
+    #[doc = "Journal retry base."] pub journal_retry_base: Duration,
+    #[doc = "Persistence timeout."] pub persistence_timeout: Duration,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
+    #[doc = "Max metadata bytes."] pub max_metadata_bytes: usize,
 }
 impl Default for MetricsConfig {
     fn default() -> Self {
@@ -89,23 +89,23 @@ impl MetricsConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput,
-    InvariantViolation,
-    Persistence,
-    Timeout,
-    ShuttingDown,
-    Poisoned,
-    Internal,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput,
+    #[doc = "Invariant Violation."] InvariantViolation,
+    #[doc = "Persistence."] Persistence,
+    #[doc = "Timeout."] Timeout,
+    #[doc = "Shutting Down."] ShuttingDown,
+    #[doc = "Poisoned."] Poisoned,
+    #[doc = "Internal."] Internal,
 }
 #[derive(Clone, Debug)]
-pub struct MetricsError {
-    pub kind: ErrorKind,
-    pub message: String,
-    pub retryable: bool,
+#[doc = "Metrics Error."] pub struct MetricsError {
+    #[doc = "Kind."] pub kind: ErrorKind,
+    #[doc = "Message."] pub message: String,
+    #[doc = "Retryable."] pub retryable: bool,
 }
 impl MetricsError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(char_boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -178,19 +178,19 @@ impl RollingStats {
 }
 
 #[derive(Clone, Debug)]
-pub enum MetricEvent {
-    BuyAttempt,
-    BuyConfirmed,
-    SellAttempt,
-    SellConfirmed,
-    RpcCall,
-    RpcError,
-    DecisionLatencyMs(f64),
-    SlippageFraction(f64),
-    HoldDurationMs(f64),
-    MitigationLatencyMs(f64),
-    TradeOutcome { win: bool, is_rug: bool },
-    RedTeamAttack { mitigated: bool },
+#[doc = "Metric Event."] pub enum MetricEvent {
+    #[doc = "Buy Attempt."] BuyAttempt,
+    #[doc = "Buy Confirmed."] BuyConfirmed,
+    #[doc = "Sell Attempt."] SellAttempt,
+    #[doc = "Sell Confirmed."] SellConfirmed,
+    #[doc = "Rpc Call."] RpcCall,
+    #[doc = "Rpc Error."] RpcError,
+    #[doc = "Decision Latency Ms."] DecisionLatencyMs(f64),
+    #[doc = "Slippage Fraction."] SlippageFraction(f64),
+    #[doc = "Hold Duration Ms."] HoldDurationMs(f64),
+    #[doc = "Mitigation Latency Ms."] MitigationLatencyMs(f64),
+    #[doc = "Trade Outcome."] TradeOutcome { #[doc = "Win."] win: bool, #[doc = "Is rug."] is_rug: bool },
+    #[doc = "Red Team Attack."] RedTeamAttack { #[doc = "Mitigated."] mitigated: bool },
 }
 impl MetricEvent {
     fn critical(&self) -> bool {
@@ -216,41 +216,41 @@ impl MetricEvent {
 }
 
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    Init {
-        version: &'static str,
-        native_symbol: String,
-        wall_ms: u64,
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Init."] Init {
+        #[doc = "Version."] version: &'static str,
+        #[doc = "Native symbol."] native_symbol: String,
+        #[doc = "Wall ms."] wall_ms: u64,
     },
-    Metric {
-        name: &'static str,
-        event: MetricEvent,
-        native_symbol: String,
-        wall_ms: u64,
+    #[doc = "Metric."] Metric {
+        #[doc = "Name."] name: &'static str,
+        #[doc = "Event."] event: MetricEvent,
+        #[doc = "Native symbol."] native_symbol: String,
+        #[doc = "Wall ms."] wall_ms: u64,
     },
-    Anomaly {
-        version: &'static str,
-        rpc_error_rate: Option<f64>,
-        rug_rate: Option<f64>,
-        wall_ms: u64,
+    #[doc = "Anomaly."] Anomaly {
+        #[doc = "Version."] version: &'static str,
+        #[doc = "Rpc error rate."] rpc_error_rate: Option<f64>,
+        #[doc = "Rug rate."] rug_rate: Option<f64>,
+        #[doc = "Wall ms."] wall_ms: u64,
     },
-    Flush {
-        version: &'static str,
-        final_snapshot: MetricsSnapshot,
-        wall_ms: u64,
+    #[doc = "Flush."] Flush {
+        #[doc = "Version."] version: &'static str,
+        #[doc = "Final snapshot."] final_snapshot: MetricsSnapshot,
+        #[doc = "Wall ms."] wall_ms: u64,
     },
 }
 
 #[derive(Clone, Debug)]
-pub struct EmergencyRecord {
-    pub sequence: u64,
-    pub event: JournalEvent,
+#[doc = "Emergency Record."] pub struct EmergencyRecord {
+    #[doc = "Sequence."] pub sequence: u64,
+    #[doc = "Event."] pub event: JournalEvent,
 }
 
-pub trait Journal: Send + Sync + 'static {
-    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), MetricsError>;
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), MetricsError>;
 }
-pub trait MetricsStore: Send + Sync + 'static {
+#[doc = "Contract for metrics store."] pub trait MetricsStore: Send + Sync + 'static {
     /// Must atomically and durably append exactly one snapshot record.
     fn append_snapshot_atomic(
         &self,
@@ -266,55 +266,55 @@ pub trait MetricsStore: Send + Sync + 'static {
         timeout: Duration,
     ) -> Result<(), MetricsError>;
 }
-pub trait DomainClock: Send + Sync + 'static {
-    fn now_ms(&self) -> u64;
+#[doc = "Contract for domain clock."] pub trait DomainClock: Send + Sync + 'static {
+    #[doc = "Now ms."] fn now_ms(&self) -> u64;
 }
 
 #[derive(Clone, Debug)]
-pub struct MetricsSnapshot {
-    pub schema_version: &'static str,
-    pub chain: String,
-    pub native_symbol: String,
-    pub hardware_uptime_sec: u64,
-    pub domain_uptime_sec: Option<u64>,
-    pub fill_rate: Option<f64>,
-    pub rpc_error_rate: Option<f64>,
-    pub rug_rate: Option<f64>,
-    pub win_rate: Option<f64>,
-    pub avg_decision_ms: f64,
-    pub decision_std_dev_ms: f64,
-    pub avg_slippage_pct: f64,
-    pub avg_hold_ms: f64,
-    pub avg_mitigation_ms: f64,
-    pub buy_attempts: u64,
-    pub buy_confirmed: u64,
-    pub sell_attempts: u64,
-    pub sell_confirmed: u64,
-    pub rpc_calls: u64,
-    pub rpc_errors: u64,
-    pub trade_outcomes: u64,
-    pub wins: u64,
-    pub losses: u64,
-    pub rugs: u64,
-    pub red_team_attacks_detected: u64,
-    pub red_team_mitigation_rate: Option<f64>,
-    pub total_snapshots_emitted: u64,
-    pub emergency_buffer_depth: usize,
-    pub wall_clock_ms: u64,
+#[doc = "Metrics Snapshot."] pub struct MetricsSnapshot {
+    #[doc = "Schema version."] pub schema_version: &'static str,
+    #[doc = "Chain."] pub chain: String,
+    #[doc = "Native symbol."] pub native_symbol: String,
+    #[doc = "Hardware uptime sec."] pub hardware_uptime_sec: u64,
+    #[doc = "Domain uptime sec."] pub domain_uptime_sec: Option<u64>,
+    #[doc = "Fill rate."] pub fill_rate: Option<f64>,
+    #[doc = "Rpc error rate."] pub rpc_error_rate: Option<f64>,
+    #[doc = "Rug rate."] pub rug_rate: Option<f64>,
+    #[doc = "Win rate."] pub win_rate: Option<f64>,
+    #[doc = "Avg decision ms."] pub avg_decision_ms: f64,
+    #[doc = "Decision std dev ms."] pub decision_std_dev_ms: f64,
+    #[doc = "Avg slippage pct."] pub avg_slippage_pct: f64,
+    #[doc = "Avg hold ms."] pub avg_hold_ms: f64,
+    #[doc = "Avg mitigation ms."] pub avg_mitigation_ms: f64,
+    #[doc = "Buy attempts."] pub buy_attempts: u64,
+    #[doc = "Buy confirmed."] pub buy_confirmed: u64,
+    #[doc = "Sell attempts."] pub sell_attempts: u64,
+    #[doc = "Sell confirmed."] pub sell_confirmed: u64,
+    #[doc = "Rpc calls."] pub rpc_calls: u64,
+    #[doc = "Rpc errors."] pub rpc_errors: u64,
+    #[doc = "Trade outcomes."] pub trade_outcomes: u64,
+    #[doc = "Wins."] pub wins: u64,
+    #[doc = "Losses."] pub losses: u64,
+    #[doc = "Rugs."] pub rugs: u64,
+    #[doc = "Red team attacks detected."] pub red_team_attacks_detected: u64,
+    #[doc = "Red team mitigation rate."] pub red_team_mitigation_rate: Option<f64>,
+    #[doc = "Total snapshots emitted."] pub total_snapshots_emitted: u64,
+    #[doc = "Emergency buffer depth."] pub emergency_buffer_depth: usize,
+    #[doc = "Wall clock ms."] pub wall_clock_ms: u64,
 }
 
 #[derive(Clone, Debug)]
-pub struct MetricsStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub shutting_down: bool,
-    pub total_snapshots_emitted: u64,
-    pub emergency_buffer_depth: usize,
-    pub dropped_emergency_events: u64,
-    pub last_emit_wall_ms: Option<u64>,
-    pub hardware_uptime_sec: u64,
-    pub wall_clock_ms: u64,
+#[doc = "Metrics Status."] pub struct MetricsStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Total snapshots emitted."] pub total_snapshots_emitted: u64,
+    #[doc = "Emergency buffer depth."] pub emergency_buffer_depth: usize,
+    #[doc = "Dropped emergency events."] pub dropped_emergency_events: u64,
+    #[doc = "Last emit wall ms."] pub last_emit_wall_ms: Option<u64>,
+    #[doc = "Hardware uptime sec."] pub hardware_uptime_sec: u64,
+    #[doc = "Wall clock ms."] pub wall_clock_ms: u64,
 }
 
 struct State {
@@ -347,7 +347,7 @@ struct State {
     healthy: bool,
 }
 
-pub struct MetricsEngine<J: Journal, S: MetricsStore, C: DomainClock> {
+#[doc = "Metrics Engine."] pub struct MetricsEngine<J: Journal, S: MetricsStore, C: DomainClock> {
     journal: Arc<J>,
     store: Arc<S>,
     clock: Arc<C>,
@@ -361,7 +361,7 @@ pub struct MetricsEngine<J: Journal, S: MetricsStore, C: DomainClock> {
 }
 
 impl<J: Journal, S: MetricsStore, C: DomainClock> MetricsEngine<J, S, C> {
-    pub fn new(
+    #[doc = "New."] pub fn new(
         journal: Arc<J>,
         store: Arc<S>,
         clock: Arc<C>,
@@ -448,7 +448,7 @@ impl<J: Journal, S: MetricsStore, C: DomainClock> MetricsEngine<J, S, C> {
         EmitterGuard { stop_tx: Some(stop_tx), join: Some(join) }
     }
 
-    pub fn record(&self, event: MetricEvent) -> Result<(), MetricsError> {
+    #[doc = "Record."] pub fn record(&self, event: MetricEvent) -> Result<(), MetricsError> {
         self.validate_event(&event)?;
         {
             let state = self.state.lock().map_err(poison)?;
@@ -514,7 +514,7 @@ impl<J: Journal, S: MetricsStore, C: DomainClock> MetricsEngine<J, S, C> {
         Ok(())
     }
 
-    pub fn snapshot(&self) -> MetricsSnapshot {
+    #[doc = "Snapshot."] pub fn snapshot(&self) -> MetricsSnapshot {
         let mut state = match self.state.lock() {
             Ok(value) => value,
             Err(error) => error.into_inner(),
@@ -522,7 +522,7 @@ impl<J: Journal, S: MetricsStore, C: DomainClock> MetricsEngine<J, S, C> {
         self.snapshot_locked(&mut state)
     }
 
-    pub fn emit_snapshot(&self) -> Result<MetricsSnapshot, MetricsError> {
+    #[doc = "Emit snapshot."] pub fn emit_snapshot(&self) -> Result<MetricsSnapshot, MetricsError> {
         {
             let state = self.state.lock().map_err(poison)?;
             if state.shutting_down && !state.flush_in_progress {
@@ -540,7 +540,7 @@ impl<J: Journal, S: MetricsStore, C: DomainClock> MetricsEngine<J, S, C> {
         Ok(snapshot)
     }
 
-    pub fn persist_emergency(&self) -> Result<usize, MetricsError> {
+    #[doc = "Persist emergency."] pub fn persist_emergency(&self) -> Result<usize, MetricsError> {
         let batch: Vec<_> = {
             let state = self.state.lock().map_err(poison)?;
             state.emergency.iter().cloned().collect()
@@ -555,7 +555,7 @@ impl<J: Journal, S: MetricsStore, C: DomainClock> MetricsEngine<J, S, C> {
         Ok(batch.len())
     }
 
-    pub fn status(&self) -> MetricsStatus {
+    #[doc = "Status."] pub fn status(&self) -> MetricsStatus {
         let state = match self.state.lock() {
             Ok(value) => value,
             Err(error) => error.into_inner(),
@@ -574,7 +574,7 @@ impl<J: Journal, S: MetricsStore, C: DomainClock> MetricsEngine<J, S, C> {
         }
     }
 
-    pub fn flush(&self) -> Result<(), MetricsError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), MetricsError> {
         {
             let mut state = self.state.lock().map_err(poison)?;
             while state.flush_in_progress && !state.flushed {
@@ -746,7 +746,7 @@ impl<J: Journal, S: MetricsStore, C: DomainClock> MetricsEngine<J, S, C> {
     }
 }
 
-pub struct EmitterGuard {
+#[doc = "Emitter Guard."] pub struct EmitterGuard {
     stop_tx: Option<std::sync::mpsc::SyncSender<()>>,
     join: Option<thread::JoinHandle<()>>,
 }

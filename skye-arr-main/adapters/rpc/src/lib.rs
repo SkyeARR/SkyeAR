@@ -1,3 +1,4 @@
+//! RPC selection and connection status. Endpoints shown in status are redacted.
 #![forbid(unsafe_code)]
 
 pub mod rpc_selector;

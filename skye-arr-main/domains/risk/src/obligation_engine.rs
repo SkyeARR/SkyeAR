@@ -19,27 +19,27 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "2.1-rust";
-pub const MONEY_SCALE: i128 = 1_000_000;
-pub const RATE_SCALE: i128 = 1_000_000;
-pub const VELOCITY_RING_SIZE: usize = 16;
+#[doc = "VERSION."] pub const VERSION: &str = "2.1-rust";
+#[doc = "MONEY SCALE."] pub const MONEY_SCALE: i128 = 1_000_000;
+#[doc = "RATE SCALE."] pub const RATE_SCALE: i128 = 1_000_000;
+#[doc = "VELOCITY RING SIZE."] pub const VELOCITY_RING_SIZE: usize = 16;
 
 #[derive(Clone, Debug)]
-pub struct ObligationConfig {
-    pub daily_need_microusd: i128,
-    pub achievable_return_ppm: i128,
-    pub initial_target_ppm: i128,
-    pub min_target_ppm: i128,
-    pub max_target_ppm: i128,
-    pub target_adjust_ppm: i128,
-    pub history_days: usize,
-    pub velocity_loss_alarm_microusd: i128,
-    pub velocity_alarm_cooldown: Duration,
-    pub idempotency_capacity: usize,
-    pub emergency_capacity: usize,
-    pub persistence_timeout: Duration,
-    pub journal_timeout: Duration,
-    pub max_identifier_len: usize,
+#[doc = "Obligation Config."] pub struct ObligationConfig {
+    #[doc = "Daily need microusd."] pub daily_need_microusd: i128,
+    #[doc = "Achievable return ppm."] pub achievable_return_ppm: i128,
+    #[doc = "Initial target ppm."] pub initial_target_ppm: i128,
+    #[doc = "Min target ppm."] pub min_target_ppm: i128,
+    #[doc = "Max target ppm."] pub max_target_ppm: i128,
+    #[doc = "Target adjust ppm."] pub target_adjust_ppm: i128,
+    #[doc = "History days."] pub history_days: usize,
+    #[doc = "Velocity loss alarm microusd."] pub velocity_loss_alarm_microusd: i128,
+    #[doc = "Velocity alarm cooldown."] pub velocity_alarm_cooldown: Duration,
+    #[doc = "Idempotency capacity."] pub idempotency_capacity: usize,
+    #[doc = "Emergency capacity."] pub emergency_capacity: usize,
+    #[doc = "Persistence timeout."] pub persistence_timeout: Duration,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for ObligationConfig {
     fn default() -> Self {
@@ -81,7 +81,7 @@ impl ObligationConfig {
         self.max_identifier_len = self.max_identifier_len.clamp(8, 4_096);
         Ok(self)
     }
-    pub fn sustainability_microusd(&self) -> Result<i128, ObligationError> {
+    #[doc = "Sustainability microusd."] pub fn sustainability_microusd(&self) -> Result<i128, ObligationError> {
         self.daily_need_microusd.checked_mul(RATE_SCALE)
             .map(|value| value / self.achievable_return_ppm)
             .ok_or_else(|| ObligationError::new(ErrorKind::Arithmetic,
@@ -90,18 +90,18 @@ impl ObligationConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput, Persistence, Capacity, Arithmetic, Calendar,
-    ShuttingDown, Poisoned,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput, #[doc = "Persistence."] Persistence, #[doc = "Capacity."] Capacity, #[doc = "Arithmetic."] Arithmetic, #[doc = "Calendar."] Calendar,
+    #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned,
 }
 #[derive(Clone, Debug)]
-pub struct ObligationError {
-    pub kind: ErrorKind,
-    pub message: String,
-    pub retryable: bool,
+#[doc = "Obligation Error."] pub struct ObligationError {
+    #[doc = "Kind."] pub kind: ErrorKind,
+    #[doc = "Message."] pub message: String,
+    #[doc = "Retryable."] pub retryable: bool,
 }
 impl ObligationError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -118,9 +118,9 @@ impl fmt::Display for ObligationError {
 impl Error for ObligationError {}
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct DayKey(String);
+#[doc = "Day Key."] pub struct DayKey(String);
 impl DayKey {
-    pub fn parse(value: impl Into<String>) -> Result<Self, ObligationError> {
+    #[doc = "Parse."] pub fn parse(value: impl Into<String>) -> Result<Self, ObligationError> {
         let value = value.into();
         if value.len() != 10 {
             return Err(ObligationError::invalid("day key must use YYYY-MM-DD format"));
@@ -135,109 +135,109 @@ impl DayKey {
         }
         Ok(Self(value))
     }
-    pub fn as_str(&self) -> &str { &self.0 }
+    #[doc = "As str."] pub fn as_str(&self) -> &str { &self.0 }
 }
-pub trait Calendar: Send + Sync + 'static {
-    fn current_day(&self) -> Result<DayKey, ObligationError>;
+#[doc = "Contract for calendar."] pub trait Calendar: Send + Sync + 'static {
+    #[doc = "Current day."] fn current_day(&self) -> Result<DayKey, ObligationError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct HistoryEntry {
-    pub day: DayKey,
-    pub profit_native_micro: i128,
-    pub target_native_micro: i128,
-    pub met: bool,
+#[doc = "History Entry."] pub struct HistoryEntry {
+    #[doc = "Day."] pub day: DayKey,
+    #[doc = "Profit native micro."] pub profit_native_micro: i128,
+    #[doc = "Target native micro."] pub target_native_micro: i128,
+    #[doc = "Met."] pub met: bool,
 }
 #[derive(Clone, Debug)]
-pub struct StoredState {
-    pub version: &'static str,
-    pub day: DayKey,
-    pub daily_profit_native_micro: i128,
-    pub daily_target_native_micro: Option<i128>,
-    pub target_ppm: i128,
-    pub history: Vec<HistoryEntry>,
-    pub native_price_microusd: i128,
-    pub updated_wall_ms: u64,
+#[doc = "Stored State."] pub struct StoredState {
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Day."] pub day: DayKey,
+    #[doc = "Daily profit native micro."] pub daily_profit_native_micro: i128,
+    #[doc = "Daily target native micro."] pub daily_target_native_micro: Option<i128>,
+    #[doc = "Target ppm."] pub target_ppm: i128,
+    #[doc = "History."] pub history: Vec<HistoryEntry>,
+    #[doc = "Native price microusd."] pub native_price_microusd: i128,
+    #[doc = "Updated wall ms."] pub updated_wall_ms: u64,
 }
-pub trait StateStore: Send + Sync + 'static {
-    fn load_primary_or_backup(&self, timeout: Duration)
+#[doc = "Contract for state store."] pub trait StateStore: Send + Sync + 'static {
+    #[doc = "Load primary or backup."] fn load_primary_or_backup(&self, timeout: Duration)
         -> Result<Option<StoredState>, ObligationError>;
-    fn save_atomic(&self, state: &StoredState, timeout: Duration)
+    #[doc = "Save atomic."] fn save_atomic(&self, state: &StoredState, timeout: Duration)
         -> Result<(), ObligationError>;
 }
 
 #[derive(Clone, Debug)]
-pub enum EmotionAlert {
-    VelocityDanger { day: String, recent_losses_microusd: i128 },
+#[doc = "Emotion Alert."] pub enum EmotionAlert {
+    #[doc = "Velocity Danger."] VelocityDanger { #[doc = "Day."] day: String, #[doc = "Recent losses microusd."] recent_losses_microusd: i128 },
 }
-pub trait EmotionSink: Send + Sync + 'static {
-    fn notify(&self, alert: EmotionAlert, timeout: Duration) -> Result<(), ObligationError>;
+#[doc = "Contract for emotion sink."] pub trait EmotionSink: Send + Sync + 'static {
+    #[doc = "Notify."] fn notify(&self, alert: EmotionAlert, timeout: Duration) -> Result<(), ObligationError>;
 }
 
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    Initialized { target_ppm: i128, sustainability_microusd: i128,
-        history_days: usize, wall_ms: u64, mono_ms: u64 },
-    DayArchived { day: String, profit_native_micro: i128,
-        target_native_micro: i128, met: bool, new_target_ppm: i128, wall_ms: u64 },
-    TargetCalibrated { previous_ppm: i128, new_ppm: i128,
-        met_rate_ppm: i128, window: usize, wall_ms: u64 },
-    TradeRecorded { trade_id: String, profit_native_micro: i128,
-        daily_profit_native_micro: i128, capital_native_micro: i128,
-        progress_ppm: i128, phase: Phase, status: Status, wall_ms: u64 },
-    VelocityAlarm { recent_losses_microusd: i128, wall_ms: u64 },
-    Flushed { day: String, daily_profit_native_micro: i128,
-        target_ppm: i128, history_days: usize, wall_ms: u64, mono_ms: u64 },
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Initialized."] Initialized { #[doc = "Target ppm."] target_ppm: i128, #[doc = "Sustainability microusd."] sustainability_microusd: i128,
+        #[doc = "History days."] history_days: usize, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Day Archived."] DayArchived { #[doc = "Day Archived."] day: String, #[doc = "Profit native micro."] profit_native_micro: i128,
+        #[doc = "Target native micro."] target_native_micro: i128, #[doc = "Met."] met: bool, #[doc = "New target ppm."] new_target_ppm: i128, #[doc = "Wall ms."] wall_ms: u64 },
+    #[doc = "Target Calibrated."] TargetCalibrated { #[doc = "Previous ppm."] previous_ppm: i128, #[doc = "New ppm."] new_ppm: i128,
+        #[doc = "Met rate ppm."] met_rate_ppm: i128, #[doc = "Window."] window: usize, #[doc = "Wall ms."] wall_ms: u64 },
+    #[doc = "Trade Recorded."] TradeRecorded { #[doc = "Trade id."] trade_id: String, #[doc = "Profit native micro."] profit_native_micro: i128,
+        #[doc = "Daily profit native micro."] daily_profit_native_micro: i128, #[doc = "Capital native micro."] capital_native_micro: i128,
+        #[doc = "Progress ppm."] progress_ppm: i128, #[doc = "Phase."] phase: Phase, #[doc = "Status."] status: Status, #[doc = "Wall ms."] wall_ms: u64 },
+    #[doc = "Velocity Alarm."] VelocityAlarm { #[doc = "Recent losses microusd."] recent_losses_microusd: i128, #[doc = "Wall ms."] wall_ms: u64 },
+    #[doc = "Flushed."] Flushed { #[doc = "Day."] day: String, #[doc = "Daily profit native micro."] daily_profit_native_micro: i128,
+        #[doc = "Target ppm."] target_ppm: i128, #[doc = "History days."] history_days: usize, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
 }
-pub trait Journal: Send + Sync + 'static {
-    fn log(&self, event: &JournalEvent, timeout: Duration)
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration)
         -> Result<(), ObligationError>;
-    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
+    #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
         -> Result<(), ObligationError>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Phase { Bootstrap, Growth, Approaching, Sustainable }
+#[doc = "Phase."] pub enum Phase { #[doc = "Bootstrap."] Bootstrap, #[doc = "Growth."] Growth, #[doc = "Approaching."] Approaching, #[doc = "Sustainable."] Sustainable }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Status { Critical, Starving, Hungry, Working, Fed, Thriving }
+#[doc = "Status."] pub enum Status { #[doc = "Critical."] Critical, #[doc = "Starving."] Starving, #[doc = "Hungry."] Hungry, #[doc = "Working."] Working, #[doc = "Fed."] Fed, #[doc = "Thriving."] Thriving }
 #[derive(Clone, Copy, Debug)]
-pub struct Multipliers {
-    pub min_profit_ppm: i128,
-    pub trail_ppm: i128,
-    pub size_ppm: i128,
-    pub confidence_points: i16,
+#[doc = "Multipliers."] pub struct Multipliers {
+    #[doc = "Min profit ppm."] pub min_profit_ppm: i128,
+    #[doc = "Trail ppm."] pub trail_ppm: i128,
+    #[doc = "Size ppm."] pub size_ppm: i128,
+    #[doc = "Confidence points."] pub confidence_points: i16,
 }
 #[derive(Clone, Debug)]
-pub struct TradeOutcome {
-    pub duplicate: bool,
-    pub phase: Phase,
-    pub status: Status,
-    pub progress_ppm: i128,
-    pub velocity_danger: bool,
+#[doc = "Trade Outcome."] pub struct TradeOutcome {
+    #[doc = "Duplicate."] pub duplicate: bool,
+    #[doc = "Phase."] pub phase: Phase,
+    #[doc = "Status."] pub status: Status,
+    #[doc = "Progress ppm."] pub progress_ppm: i128,
+    #[doc = "Velocity danger."] pub velocity_danger: bool,
 }
 #[derive(Clone, Debug)]
-pub struct ObligationSummary {
-    pub day: String,
-    pub daily_profit_native_micro: i128,
-    pub daily_target_native_micro: Option<i128>,
-    pub target_ppm: i128,
-    pub progress_ppm: i128,
-    pub capital_gap_microusd: i128,
-    pub phase: Phase,
-    pub status: Status,
-    pub velocity_danger: bool,
-    pub history_days: usize,
+#[doc = "Obligation Summary."] pub struct ObligationSummary {
+    #[doc = "Day."] pub day: String,
+    #[doc = "Daily profit native micro."] pub daily_profit_native_micro: i128,
+    #[doc = "Daily target native micro."] pub daily_target_native_micro: Option<i128>,
+    #[doc = "Target ppm."] pub target_ppm: i128,
+    #[doc = "Progress ppm."] pub progress_ppm: i128,
+    #[doc = "Capital gap microusd."] pub capital_gap_microusd: i128,
+    #[doc = "Phase."] pub phase: Phase,
+    #[doc = "Status."] pub status: Status,
+    #[doc = "Velocity danger."] pub velocity_danger: bool,
+    #[doc = "History days."] pub history_days: usize,
 }
 #[derive(Clone, Debug)]
-pub struct ObligationStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub shutting_down: bool,
-    pub summary: ObligationSummary,
-    pub emergency_depth: usize,
-    pub uptime_ms: u64,
-    pub wall_ms: u64,
+#[doc = "Obligation Status."] pub struct ObligationStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Summary."] pub summary: ObligationSummary,
+    #[doc = "Emergency depth."] pub emergency_depth: usize,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 
 struct State {
@@ -260,7 +260,7 @@ struct State {
     flushed: bool,
 }
 
-pub struct ObligationEngine<C, S, E, J>
+#[doc = "Obligation Engine."] pub struct ObligationEngine<C, S, E, J>
 where C: Calendar, S: StateStore, E: EmotionSink, J: Journal
 {
     calendar: Arc<C>, store: Arc<S>, emotions: Arc<E>, journal: Arc<J>,
@@ -271,7 +271,7 @@ where C: Calendar, S: StateStore, E: EmotionSink, J: Journal
 impl<C, S, E, J> ObligationEngine<C, S, E, J>
 where C: Calendar, S: StateStore, E: EmotionSink, J: Journal
 {
-    pub fn new(calendar: Arc<C>, store: Arc<S>, emotions: Arc<E>, journal: Arc<J>,
+    #[doc = "New."] pub fn new(calendar: Arc<C>, store: Arc<S>, emotions: Arc<E>, journal: Arc<J>,
         config: ObligationConfig) -> Result<Self, ObligationError>
     {
         let config = config.validate()?;
@@ -312,14 +312,14 @@ where C: Calendar, S: StateStore, E: EmotionSink, J: Journal
         Ok(engine)
     }
 
-    pub fn set_native_price_microusd(&self, price: i128) -> Result<(), ObligationError> {
+    #[doc = "Set native price microusd."] pub fn set_native_price_microusd(&self, price: i128) -> Result<(), ObligationError> {
         if price <= 0 { return Err(ObligationError::invalid("native price must be positive")); }
         self.ensure_running()?;
         self.state.lock().map_err(poison)?.native_price_microusd = price;
         Ok(())
     }
 
-    pub fn record_trade(&self, trade_id: &str, profit_native_micro: i128,
+    #[doc = "Record trade."] pub fn record_trade(&self, trade_id: &str, profit_native_micro: i128,
         capital_native_micro: i128) -> Result<TradeOutcome, ObligationError>
     {
         self.ensure_running()?;
@@ -386,33 +386,33 @@ where C: Calendar, S: StateStore, E: EmotionSink, J: Journal
             velocity_danger: self.is_velocity_danger() })
     }
 
-    pub fn phase(&self, capital_native_micro: i128) -> Result<Phase, ObligationError> {
+    #[doc = "Phase."] pub fn phase(&self, capital_native_micro: i128) -> Result<Phase, ObligationError> {
         let state = self.state.lock().map_err(poison)?;
         phase_from(&state, &self.config, capital_native_micro)
     }
-    pub fn status_level(&self, capital_native_micro: i128) -> Result<Status, ObligationError> {
+    #[doc = "Status level."] pub fn status_level(&self, capital_native_micro: i128) -> Result<Status, ObligationError> {
         let state = self.state.lock().map_err(poison)?;
         Ok(status_from(progress_ppm(&state, capital_native_micro)?))
     }
-    pub fn progress_ppm(&self, capital_native_micro: i128) -> Result<i128, ObligationError> {
+    #[doc = "Progress ppm."] pub fn progress_ppm(&self, capital_native_micro: i128) -> Result<i128, ObligationError> {
         let state = self.state.lock().map_err(poison)?;
         progress_ppm(&state, capital_native_micro)
     }
-    pub fn capital_gap_microusd(&self, capital_native_micro: i128)
+    #[doc = "Capital gap microusd."] pub fn capital_gap_microusd(&self, capital_native_micro: i128)
         -> Result<i128, ObligationError>
     {
         let state = self.state.lock().map_err(poison)?;
         capital_gap(&state, &self.config, capital_native_micro)
     }
 
-    pub fn multipliers(&self, capital_native_micro: i128) -> Result<Multipliers, ObligationError> {
+    #[doc = "Multipliers."] pub fn multipliers(&self, capital_native_micro: i128) -> Result<Multipliers, ObligationError> {
         let state = self.state.lock().map_err(poison)?;
         let phase = phase_from(&state, &self.config, capital_native_micro)?;
         let status = status_from(progress_ppm(&state, capital_native_micro)?);
         Ok(multiplier_table(phase, status))
     }
 
-    pub fn max_trade_risk_native_micro(&self, capital_native_micro: i128)
+    #[doc = "Max trade risk native micro."] pub fn max_trade_risk_native_micro(&self, capital_native_micro: i128)
         -> Result<i128, ObligationError>
     {
         if capital_native_micro < 0 { return Err(ObligationError::invalid("capital cannot be negative")); }
@@ -433,18 +433,18 @@ where C: Calendar, S: StateStore, E: EmotionSink, J: Journal
         checked_ratio(checked_ratio(capital_native_micro, cap_ppm)?, modifier_ppm)
     }
 
-    pub fn is_velocity_danger(&self) -> bool {
+    #[doc = "Is velocity danger."] pub fn is_velocity_danger(&self) -> bool {
         self.state.lock().map(|state| velocity_danger(&state, &self.config)).unwrap_or(true)
     }
 
-    pub fn summary(&self, capital_native_micro: i128)
+    #[doc = "Summary."] pub fn summary(&self, capital_native_micro: i128)
         -> Result<ObligationSummary, ObligationError>
     {
         let state = self.state.lock().map_err(poison)?;
         summary_from(&state, &self.config, capital_native_micro)
     }
 
-    pub fn status(&self, capital_native_micro: i128)
+    #[doc = "Status."] pub fn status(&self, capital_native_micro: i128)
         -> Result<ObligationStatus, ObligationError>
     {
         let state = self.state.lock().map_err(poison)?;
@@ -460,7 +460,7 @@ where C: Calendar, S: StateStore, E: EmotionSink, J: Journal
         })
     }
 
-    pub fn flush(&self) -> Result<(), ObligationError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), ObligationError> {
         let mut state = self.state.lock().map_err(poison)?;
         if state.flushed { return Ok(()); }
         while state.flush_in_progress { state = self.flush_cv.wait(state).map_err(poison)?; }
@@ -590,7 +590,6 @@ where C: Calendar, S: StateStore, E: EmotionSink, J: Journal
 }
 
 struct StatePreview {
-    day: DayKey,
     daily_profit_native_micro: i128,
     daily_target_native_micro: Option<i128>,
     target_ppm: i128,
@@ -598,7 +597,7 @@ struct StatePreview {
 }
 impl StatePreview {
     fn from_state(state: &State) -> Self {
-        Self { day: state.day.clone(), daily_profit_native_micro: state.daily_profit_native_micro,
+        Self { daily_profit_native_micro: state.daily_profit_native_micro,
             daily_target_native_micro: state.daily_target_native_micro,
             target_ppm: state.target_ppm, native_price_microusd: state.native_price_microusd }
     }

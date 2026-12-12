@@ -15,21 +15,21 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: &str = "2.4-rust";
-pub const SCORE_SCALE: i32 = 1_000_000;
+#[doc = "SCHEMA VERSION."] pub const SCHEMA_VERSION: &str = "2.4-rust";
+#[doc = "SCORE SCALE."] pub const SCORE_SCALE: i32 = 1_000_000;
 
 #[derive(Clone, Debug)]
-pub struct ReputationConfig {
-    pub max_wallets: usize,
-    pub idempotency_capacity: usize,
-    pub emergency_capacity: usize,
-    pub smart_money_threshold: i32,
-    pub threat_threshold: i32,
-    pub min_score: i32,
-    pub max_score: i32,
-    pub journal_timeout: Duration,
-    pub persistence_timeout: Duration,
-    pub max_identifier_len: usize,
+#[doc = "Reputation Config."] pub struct ReputationConfig {
+    #[doc = "Max wallets."] pub max_wallets: usize,
+    #[doc = "Idempotency capacity."] pub idempotency_capacity: usize,
+    #[doc = "Emergency capacity."] pub emergency_capacity: usize,
+    #[doc = "Smart money threshold."] pub smart_money_threshold: i32,
+    #[doc = "Threat threshold."] pub threat_threshold: i32,
+    #[doc = "Min score."] pub min_score: i32,
+    #[doc = "Max score."] pub max_score: i32,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Persistence timeout."] pub persistence_timeout: Duration,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for ReputationConfig {
     fn default() -> Self {
@@ -66,23 +66,23 @@ impl ReputationConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput,
-    Address,
-    Persistence,
-    Capacity,
-    Conflict,
-    ShuttingDown,
-    Poisoned,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput,
+    #[doc = "Address."] Address,
+    #[doc = "Persistence."] Persistence,
+    #[doc = "Capacity."] Capacity,
+    #[doc = "Conflict."] Conflict,
+    #[doc = "Shutting Down."] ShuttingDown,
+    #[doc = "Poisoned."] Poisoned,
 }
 #[derive(Clone, Debug)]
-pub struct ReputationError {
-    pub kind: ErrorKind,
-    pub message: String,
-    pub retryable: bool,
+#[doc = "Reputation Error."] pub struct ReputationError {
+    #[doc = "Kind."] pub kind: ErrorKind,
+    #[doc = "Message."] pub message: String,
+    #[doc = "Retryable."] pub retryable: bool,
 }
 impl ReputationError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -99,44 +99,44 @@ impl fmt::Display for ReputationError {
 impl Error for ReputationError {}
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub struct WalletAddress(String);
-impl WalletAddress { pub fn as_str(&self) -> &str { &self.0 } }
+#[doc = "Wallet Address."] pub struct WalletAddress(String);
+impl WalletAddress { #[doc = "As str."] pub fn as_str(&self) -> &str { &self.0 } }
 
-pub trait AddressNormalizer: Send + Sync + 'static {
-    fn normalize(&self, address: &str) -> Result<WalletAddress, ReputationError>;
-    fn native_symbol(&self) -> Result<String, ReputationError>;
+#[doc = "Contract for address normalizer."] pub trait AddressNormalizer: Send + Sync + 'static {
+    #[doc = "Normalize."] fn normalize(&self, address: &str) -> Result<WalletAddress, ReputationError>;
+    #[doc = "Native symbol."] fn native_symbol(&self) -> Result<String, ReputationError>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Classification { SmartMoney, Neutral, Threat }
+#[doc = "Classification."] pub enum Classification { #[doc = "Smart Money."] SmartMoney, #[doc = "Neutral."] Neutral, #[doc = "Threat."] Threat }
 #[derive(Clone, Debug)]
-pub struct ReputationRecord {
-    pub address: WalletAddress,
-    pub score_micros: i32,
-    pub activity: u64,
-    pub last_seen_wall_ms: u64,
-    pub classification: Classification,
+#[doc = "Reputation Record."] pub struct ReputationRecord {
+    #[doc = "Address."] pub address: WalletAddress,
+    #[doc = "Score micros."] pub score_micros: i32,
+    #[doc = "Activity."] pub activity: u64,
+    #[doc = "Last seen wall ms."] pub last_seen_wall_ms: u64,
+    #[doc = "Classification."] pub classification: Classification,
 }
 #[derive(Clone, Debug)]
-pub struct StoredRecord {
-    pub address: String,
-    pub score_micros: i32,
-    pub activity: u64,
-    pub last_seen_wall_ms: u64,
-    pub lru_sequence: u64,
+#[doc = "Stored Record."] pub struct StoredRecord {
+    #[doc = "Address."] pub address: String,
+    #[doc = "Score micros."] pub score_micros: i32,
+    #[doc = "Activity."] pub activity: u64,
+    #[doc = "Last seen wall ms."] pub last_seen_wall_ms: u64,
+    #[doc = "Lru sequence."] pub lru_sequence: u64,
 }
 #[derive(Clone, Debug)]
-pub struct ReputationSnapshot {
-    pub version: &'static str,
-    pub native_symbol: String,
-    pub records: Vec<StoredRecord>,
-    pub total_recorded: u64,
-    pub total_evicted: u64,
-    pub next_lru_sequence: u64,
-    pub saved_wall_ms: u64,
+#[doc = "Reputation Snapshot."] pub struct ReputationSnapshot {
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Native symbol."] pub native_symbol: String,
+    #[doc = "Records."] pub records: Vec<StoredRecord>,
+    #[doc = "Total recorded."] pub total_recorded: u64,
+    #[doc = "Total evicted."] pub total_evicted: u64,
+    #[doc = "Next lru sequence."] pub next_lru_sequence: u64,
+    #[doc = "Saved wall ms."] pub saved_wall_ms: u64,
 }
-pub trait StateStore: Send + Sync + 'static {
-    fn load_primary_or_backup(&self, timeout: Duration)
+#[doc = "Contract for state store."] pub trait StateStore: Send + Sync + 'static {
+    #[doc = "Load primary or backup."] fn load_primary_or_backup(&self, timeout: Duration)
         -> Result<Option<ReputationSnapshot>, ReputationError>;
     /// Must atomically persist the complete snapshot before returning success.
     fn save_atomic(&self, snapshot: &ReputationSnapshot, timeout: Duration)
@@ -144,62 +144,62 @@ pub trait StateStore: Send + Sync + 'static {
 }
 
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    Initialized { native_symbol: String, tracked_wallets: usize, wall_ms: u64 },
-    ScoreUpdated {
-        address: String,
-        previous_score_micros: i32,
-        delta_micros: i32,
-        new_score_micros: i32,
-        reason: String,
-        correlation_id: String,
-        wall_ms: u64,
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Initialized."] Initialized { #[doc = "Native symbol."] native_symbol: String, #[doc = "Tracked wallets."] tracked_wallets: usize, #[doc = "Wall ms."] wall_ms: u64 },
+    #[doc = "Score Updated."] ScoreUpdated {
+        #[doc = "Address."] address: String,
+        #[doc = "Previous score micros."] previous_score_micros: i32,
+        #[doc = "Delta micros."] delta_micros: i32,
+        #[doc = "New score micros."] new_score_micros: i32,
+        #[doc = "Reason."] reason: String,
+        #[doc = "Correlation id."] correlation_id: String,
+        #[doc = "Wall ms."] wall_ms: u64,
     },
-    Flushed {
-        tracked_wallets: usize,
-        total_recorded: u64,
-        total_evicted: u64,
-        uptime_ms: u64,
-        wall_ms: u64,
+    #[doc = "Flushed."] Flushed {
+        #[doc = "Tracked wallets."] tracked_wallets: usize,
+        #[doc = "Total recorded."] total_recorded: u64,
+        #[doc = "Total evicted."] total_evicted: u64,
+        #[doc = "Uptime ms."] uptime_ms: u64,
+        #[doc = "Wall ms."] wall_ms: u64,
     },
 }
-pub trait Journal: Send + Sync + 'static {
-    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), ReputationError>;
-    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), ReputationError>;
+    #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
         -> Result<(), ReputationError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct RecordActivity {
-    pub address: String,
-    pub delta_micros: i32,
-    pub reason: String,
-    pub idempotency_key: Option<String>,
-    pub correlation_id: Option<String>,
+#[doc = "Record Activity."] pub struct RecordActivity {
+    #[doc = "Address."] pub address: String,
+    #[doc = "Delta micros."] pub delta_micros: i32,
+    #[doc = "Reason."] pub reason: String,
+    #[doc = "Idempotency key."] pub idempotency_key: Option<String>,
+    #[doc = "Correlation id."] pub correlation_id: Option<String>,
 }
 #[derive(Clone, Debug)]
-pub enum RecordOutcome {
-    Applied(ReputationRecord),
-    Duplicate,
+#[doc = "Record Outcome."] pub enum RecordOutcome {
+    #[doc = "Applied."] Applied(ReputationRecord),
+    #[doc = "Duplicate."] Duplicate,
 }
 #[derive(Clone, Debug)]
-pub struct ReputationStats {
-    pub tracked_wallets: usize,
-    pub max_tracked_wallets: usize,
-    pub total_recorded: u64,
-    pub total_evicted: u64,
-    pub native_symbol: String,
+#[doc = "Reputation Stats."] pub struct ReputationStats {
+    #[doc = "Tracked wallets."] pub tracked_wallets: usize,
+    #[doc = "Max tracked wallets."] pub max_tracked_wallets: usize,
+    #[doc = "Total recorded."] pub total_recorded: u64,
+    #[doc = "Total evicted."] pub total_evicted: u64,
+    #[doc = "Native symbol."] pub native_symbol: String,
 }
 #[derive(Clone, Debug)]
-pub struct ReputationStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub shutting_down: bool,
-    pub tracked_wallets: usize,
-    pub emergency_depth: usize,
-    pub uptime_ms: u64,
-    pub wall_ms: u64,
+#[doc = "Reputation Status."] pub struct ReputationStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Tracked wallets."] pub tracked_wallets: usize,
+    #[doc = "Emergency depth."] pub emergency_depth: usize,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 
 #[derive(Clone)]
@@ -225,7 +225,7 @@ struct State {
     flushed: bool,
 }
 
-pub struct ReputationEngine<N, S, J>
+#[doc = "Reputation Engine."] pub struct ReputationEngine<N, S, J>
 where N: AddressNormalizer, S: StateStore, J: Journal
 {
     normalizer: Arc<N>,
@@ -240,7 +240,7 @@ where N: AddressNormalizer, S: StateStore, J: Journal
 impl<N, S, J> ReputationEngine<N, S, J>
 where N: AddressNormalizer, S: StateStore, J: Journal
 {
-    pub fn new(normalizer: Arc<N>, store: Arc<S>, journal: Arc<J>,
+    #[doc = "New."] pub fn new(normalizer: Arc<N>, store: Arc<S>, journal: Arc<J>,
         config: ReputationConfig) -> Result<Self, ReputationError>
     {
         let config = config.validate()?;
@@ -272,7 +272,7 @@ where N: AddressNormalizer, S: StateStore, J: Journal
         Ok(engine)
     }
 
-    pub fn record_activity(&self, request: RecordActivity)
+    #[doc = "Record activity."] pub fn record_activity(&self, request: RecordActivity)
         -> Result<RecordOutcome, ReputationError>
     {
         self.ensure_running()?;
@@ -333,13 +333,13 @@ where N: AddressNormalizer, S: StateStore, J: Journal
         Ok(RecordOutcome::Applied(record))
     }
 
-    pub fn get_score_micros(&self, address: &str) -> Result<i32, ReputationError> {
+    #[doc = "Get score micros."] pub fn get_score_micros(&self, address: &str) -> Result<i32, ReputationError> {
         let key = self.normalizer.normalize(address)?;
         Ok(self.state.lock().map_err(poison)?.scores.get(&key)
             .map(|entry| entry.score_micros).unwrap_or(0))
     }
 
-    pub fn get_record(&self, address: &str)
+    #[doc = "Get record."] pub fn get_record(&self, address: &str)
         -> Result<Option<ReputationRecord>, ReputationError>
     {
         let key = self.normalizer.normalize(address)?;
@@ -347,7 +347,7 @@ where N: AddressNormalizer, S: StateStore, J: Journal
         Ok(state.scores.get(&key).map(|entry| build_record(&key, entry, &self.config)))
     }
 
-    pub fn stats(&self) -> ReputationStats {
+    #[doc = "Stats."] pub fn stats(&self) -> ReputationStats {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         ReputationStats { tracked_wallets: state.scores.len(),
             max_tracked_wallets: self.config.max_wallets,
@@ -356,7 +356,7 @@ where N: AddressNormalizer, S: StateStore, J: Journal
             native_symbol: state.native_symbol.clone() }
     }
 
-    pub fn status(&self) -> ReputationStatus {
+    #[doc = "Status."] pub fn status(&self) -> ReputationStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         ReputationStatus { component: "ReputationEngine", version: SCHEMA_VERSION,
             healthy: state.healthy && !state.shutting_down,
@@ -365,7 +365,7 @@ where N: AddressNormalizer, S: StateStore, J: Journal
             uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
     }
 
-    pub fn flush(&self) -> Result<(), ReputationError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), ReputationError> {
         let mut state = self.state.lock().map_err(poison)?;
         if state.flushed { return Ok(()); }
         while state.flush_in_progress { state = self.flush_cv.wait(state).map_err(poison)?; }

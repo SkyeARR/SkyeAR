@@ -1,3 +1,4 @@
+//! Positions, evaluations, and nonces held by the desk. Mutations are journaled and fail closed on overflow or capacity.
 #![forbid(unsafe_code)]
 
 pub mod runtime_state;

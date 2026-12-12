@@ -12,31 +12,31 @@
 //! mutation and persistence are serialized; dependency timeouts are explicit; and
 //! shutdown is terminal with one shared result.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::error::Error;
 use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "2.8-rust";
-pub const MONEY_SCALE: u128 = 1_000_000;
-pub const RATIO_SCALE: u64 = 1_000_000;
+#[doc = "VERSION."] pub const VERSION: &str = "2.8-rust";
+#[doc = "MONEY SCALE."] pub const MONEY_SCALE: u128 = 1_000_000;
+#[doc = "RATIO SCALE."] pub const RATIO_SCALE: u64 = 1_000_000;
 
 #[derive(Clone, Debug)]
-pub struct YieldArbConfig {
-    pub minimum_confidence_ppm: u32,
-    pub fallback_capital_microusd: u128,
-    pub deploy_fraction_ppm: u32,
-    pub max_paths: usize,
-    pub max_active_hops: usize,
-    pub completed_history: usize,
-    pub max_hops_per_path: usize,
-    pub idempotency_capacity: usize,
-    pub emergency_capacity: usize,
-    pub dependency_timeout: Duration,
-    pub persistence_timeout: Duration,
-    pub journal_timeout: Duration,
-    pub max_identifier_len: usize,
+#[doc = "Yield Arb Config."] pub struct YieldArbConfig {
+    #[doc = "Minimum confidence ppm."] pub minimum_confidence_ppm: u32,
+    #[doc = "Fallback capital microusd."] pub fallback_capital_microusd: u128,
+    #[doc = "Deploy fraction ppm."] pub deploy_fraction_ppm: u32,
+    #[doc = "Max paths."] pub max_paths: usize,
+    #[doc = "Max active hops."] pub max_active_hops: usize,
+    #[doc = "Completed history."] pub completed_history: usize,
+    #[doc = "Max hops per path."] pub max_hops_per_path: usize,
+    #[doc = "Idempotency capacity."] pub idempotency_capacity: usize,
+    #[doc = "Emergency capacity."] pub emergency_capacity: usize,
+    #[doc = "Dependency timeout."] pub dependency_timeout: Duration,
+    #[doc = "Persistence timeout."] pub persistence_timeout: Duration,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for YieldArbConfig {
     fn default() -> Self {
@@ -75,14 +75,14 @@ impl YieldArbConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput, GateRejected, LowConfidence, MissingAdapter, HopFailed,
-    Persistence, Capacity, Timeout, Conflict, ShuttingDown, Poisoned,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput, #[doc = "Gate Rejected."] GateRejected, #[doc = "Low Confidence."] LowConfidence, #[doc = "Missing Adapter."] MissingAdapter, #[doc = "Hop Failed."] HopFailed,
+    #[doc = "Persistence."] Persistence, #[doc = "Capacity."] Capacity, #[doc = "Timeout."] Timeout, #[doc = "Conflict."] Conflict, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned,
 }
 #[derive(Clone, Debug)]
-pub struct YieldArbError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+#[doc = "Yield Arb Error."] pub struct YieldArbError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
 impl YieldArbError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -99,7 +99,7 @@ impl fmt::Display for YieldArbError {
 impl Error for YieldArbError {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Regime { BullYield, Bull, Hot, Neutral, Cold, Bear }
+#[doc = "Regime."] pub enum Regime { #[doc = "Bull Yield."] BullYield, #[doc = "Bull."] Bull, #[doc = "Hot."] Hot, #[doc = "Neutral."] Neutral, #[doc = "Cold."] Cold, #[doc = "Bear."] Bear }
 impl Regime {
     fn size_multiplier_ppm(self) -> u64 {
         match self {
@@ -111,40 +111,40 @@ impl Regime {
     }
 }
 #[derive(Clone, Debug)]
-pub struct ChainProfile {
-    pub chain: String,
-    pub native_symbol: String,
-    pub native_decimals: u8,
+#[doc = "Chain Profile."] pub struct ChainProfile {
+    #[doc = "Chain."] pub chain: String,
+    #[doc = "Native symbol."] pub native_symbol: String,
+    #[doc = "Native decimals."] pub native_decimals: u8,
 }
 #[derive(Clone, Debug)]
-pub struct Signal {
-    pub correlation_id: Option<String>,
-    pub packet_id: Option<String>,
-    pub chain: Option<String>,
-    pub source_id: Option<String>,
-    pub slot: Option<u64>,
-    pub reconstructed_signatures: Option<u32>,
-    pub early_shred_alpha: bool,
+#[doc = "Signal."] pub struct Signal {
+    #[doc = "Correlation id."] pub correlation_id: Option<String>,
+    #[doc = "Packet id."] pub packet_id: Option<String>,
+    #[doc = "Chain."] pub chain: Option<String>,
+    #[doc = "Source id."] pub source_id: Option<String>,
+    #[doc = "Slot."] pub slot: Option<u64>,
+    #[doc = "Reconstructed signatures."] pub reconstructed_signatures: Option<u32>,
+    #[doc = "Early shred alpha."] pub early_shred_alpha: bool,
 }
 #[derive(Clone, Debug)]
-pub struct ConsciousnessVerdict { pub confidence_ppm: u32 }
+#[doc = "Consciousness Verdict."] pub struct ConsciousnessVerdict { #[doc = "Confidence ppm."] pub confidence_ppm: u32 }
 #[derive(Clone, Debug)]
-pub struct GateResult { pub approved: bool, pub reason: Option<String> }
+#[doc = "Gate Result."] pub struct GateResult { #[doc = "Approved."] pub approved: bool, #[doc = "Reason."] pub reason: Option<String> }
 
-pub trait Gate: Send + Sync + 'static {
-    fn evaluate_signal(&self, signal: &Signal, timeout: Duration) -> Result<GateResult, YieldArbError>;
-    fn evaluate_hop(&self, hop: &Hop, timeout: Duration) -> Result<GateResult, YieldArbError>;
+#[doc = "Contract for gate."] pub trait Gate: Send + Sync + 'static {
+    #[doc = "Evaluate signal."] fn evaluate_signal(&self, signal: &Signal, timeout: Duration) -> Result<GateResult, YieldArbError>;
+    #[doc = "Evaluate hop."] fn evaluate_hop(&self, hop: &Hop, timeout: Duration) -> Result<GateResult, YieldArbError>;
 }
-pub trait Consciousness: Send + Sync + 'static {
-    fn assess(&self, signal: &Signal, timeout: Duration) -> Result<ConsciousnessVerdict, YieldArbError>;
+#[doc = "Contract for consciousness."] pub trait Consciousness: Send + Sync + 'static {
+    #[doc = "Assess."] fn assess(&self, signal: &Signal, timeout: Duration) -> Result<ConsciousnessVerdict, YieldArbError>;
 }
-pub trait RegimeEngine: Send + Sync + 'static { fn regime(&self) -> Result<Regime, YieldArbError>; }
-pub trait CapitalManager: Send + Sync + 'static {
-    fn available_capital_microusd(&self) -> Result<u128, YieldArbError>;
+#[doc = "Contract for regime engine."] pub trait RegimeEngine: Send + Sync + 'static { #[doc = "Regime Engine."] fn regime(&self) -> Result<Regime, YieldArbError>; }
+#[doc = "Contract for capital manager."] pub trait CapitalManager: Send + Sync + 'static {
+    #[doc = "Available capital microusd."] fn available_capital_microusd(&self) -> Result<u128, YieldArbError>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum HopAction { ExploreYield, Stabilise, Compound, ReturnNative }
+#[doc = "Hop Action."] pub enum HopAction { #[doc = "Explore Yield."] ExploreYield, #[doc = "Stabilise."] Stabilise, #[doc = "Compound."] Compound, #[doc = "Return Native."] ReturnNative }
 impl HopAction {
     fn as_str(self) -> &'static str {
         match self { Self::ExploreYield => "explore_yield", Self::Stabilise => "stabilise",
@@ -152,98 +152,98 @@ impl HopAction {
     }
 }
 #[derive(Clone, Debug)]
-pub struct Hop { pub step: u8, pub action: HopAction, pub chain: String, pub strategy: Option<String> }
+#[doc = "Hop."] pub struct Hop { #[doc = "Step."] pub step: u8, #[doc = "Action."] pub action: HopAction, #[doc = "Chain."] pub chain: String, #[doc = "Strategy."] pub strategy: Option<String> }
 #[derive(Clone, Debug)]
-pub struct SourceShred {
-    pub slot: Option<u64>, pub reconstructed_signatures: u32, pub correlation_id: String,
+#[doc = "Source Shred."] pub struct SourceShred {
+    #[doc = "Slot."] pub slot: Option<u64>, #[doc = "Reconstructed signatures."] pub reconstructed_signatures: u32, #[doc = "Correlation id."] pub correlation_id: String,
 }
 #[derive(Clone, Debug)]
-pub struct ArbitragePath {
-    pub path_id: String,
-    pub hops: Vec<Hop>,
-    pub expected_microusd: u128,
-    pub expected_edge_ppm: u32,
-    pub regime: Regime,
-    pub confidence_ppm: u32,
-    pub staking_yield_ppm: u32,
-    pub yield_boost_ppm: u32,
-    pub source_shred: Option<SourceShred>,
-    pub correlation_id: String,
+#[doc = "Arbitrage Path."] pub struct ArbitragePath {
+    #[doc = "Path id."] pub path_id: String,
+    #[doc = "Hops."] pub hops: Vec<Hop>,
+    #[doc = "Expected microusd."] pub expected_microusd: u128,
+    #[doc = "Expected edge ppm."] pub expected_edge_ppm: u32,
+    #[doc = "Regime."] pub regime: Regime,
+    #[doc = "Confidence ppm."] pub confidence_ppm: u32,
+    #[doc = "Staking yield ppm."] pub staking_yield_ppm: u32,
+    #[doc = "Yield boost ppm."] pub yield_boost_ppm: u32,
+    #[doc = "Source shred."] pub source_shred: Option<SourceShred>,
+    #[doc = "Correlation id."] pub correlation_id: String,
 }
 #[derive(Clone, Debug)]
-pub struct HopContext {
-    pub path_id: String, pub correlation_id: String, pub source_shred: Option<SourceShred>,
+#[doc = "Hop Context."] pub struct HopContext {
+    #[doc = "Path id."] pub path_id: String, #[doc = "Correlation id."] pub correlation_id: String, #[doc = "Source shred."] pub source_shred: Option<SourceShred>,
 }
 #[derive(Clone, Debug)]
-pub struct HopResult { pub status: HopStatus, pub receipt: String }
+#[doc = "Hop Result."] pub struct HopResult { #[doc = "Status."] pub status: HopStatus, #[doc = "Receipt."] pub receipt: String }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum HopStatus { Completed, Failed, Deferred }
-pub trait ChainAdapter: Send + Sync + 'static {
-    fn execute_hop(&self, hop: &Hop, context: &HopContext, timeout: Duration)
+#[doc = "Hop Status."] pub enum HopStatus { #[doc = "Completed."] Completed, #[doc = "Failed."] Failed, #[doc = "Deferred."] Deferred }
+#[doc = "Contract for chain adapter."] pub trait ChainAdapter: Send + Sync + 'static {
+    #[doc = "Execute hop."] fn execute_hop(&self, hop: &Hop, context: &HopContext, timeout: Duration)
         -> Result<HopResult, YieldArbError>;
 }
-pub trait AdapterRegistry: Send + Sync + 'static {
-    fn adapter(&self, chain: &str) -> Option<Arc<dyn ChainAdapter>>;
+#[doc = "Contract for adapter registry."] pub trait AdapterRegistry: Send + Sync + 'static {
+    #[doc = "Adapter."] fn adapter(&self, chain: &str) -> Option<Arc<dyn ChainAdapter>>;
 }
-pub trait CryptographicHasher: Send + Sync + 'static {
-    fn digest_hex(&self, payload: &[u8]) -> Result<String, YieldArbError>;
-}
-
-#[derive(Clone, Debug)]
-pub struct CompletedHop {
-    pub hop: Hop, pub path_id: String, pub result: HopResult,
-    pub hop_ms: u64, pub wall_ms: u64, pub correlation_id: String,
-    pub source_shred: Option<SourceShred>, pub provenance_leaf: Option<String>,
-}
-#[derive(Clone, Debug)]
-pub struct StoredState {
-    pub version: &'static str,
-    pub chain: String,
-    pub current_paths: Vec<ArbitragePath>,
-    pub active_hops: Vec<(String, Hop)>,
-    pub completed_hops: Vec<CompletedHop>,
-    pub allocated_capital_microusd: u128,
-    pub provenance_root: String,
-    pub next_path_sequence: u64,
-    pub saved_wall_ms: u64,
-}
-pub trait StateStore: Send + Sync + 'static {
-    fn load_primary_or_backup(&self, timeout: Duration) -> Result<Option<StoredState>, YieldArbError>;
-    fn save_atomic(&self, state: &StoredState, timeout: Duration) -> Result<(), YieldArbError>;
+#[doc = "Contract for cryptographic hasher."] pub trait CryptographicHasher: Send + Sync + 'static {
+    #[doc = "Digest hex."] fn digest_hex(&self, payload: &[u8]) -> Result<String, YieldArbError>;
 }
 
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    Initialized { chain: String, symbol: String, wall_ms: u64, mono_ms: u64 },
-    Opportunity { path_id: String, chain: String, hops: usize, notional_microusd: u128,
-        confidence_ppm: u32, early_shred: bool, correlation_id: String, wall_ms: u64 },
-    HopIntent { path_id: String, step: u8, action: String, chain: String, wall_ms: u64 },
-    HopCompleted { path_id: String, step: u8, action: String, hop_ms: u64,
-        provenance_leaf: Option<String>, wall_ms: u64 },
-    PathCompleted { path_id: String, completed: usize, total: usize,
-        effective_return_ppm: u32, path_ms: u64, wall_ms: u64 },
-    Flushed { chain: String, active_paths: usize, allocated_microusd: u128,
-        completed_hops: usize, wall_ms: u64 },
+#[doc = "Completed Hop."] pub struct CompletedHop {
+    #[doc = "Hop."] pub hop: Hop, #[doc = "Path id."] pub path_id: String, #[doc = "Result."] pub result: HopResult,
+    #[doc = "Hop ms."] pub hop_ms: u64, #[doc = "Wall ms."] pub wall_ms: u64, #[doc = "Correlation id."] pub correlation_id: String,
+    #[doc = "Source shred."] pub source_shred: Option<SourceShred>, #[doc = "Provenance leaf."] pub provenance_leaf: Option<String>,
 }
-pub trait Journal: Send + Sync + 'static {
-    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), YieldArbError>;
-    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
+#[derive(Clone, Debug)]
+#[doc = "Stored State."] pub struct StoredState {
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Chain."] pub chain: String,
+    #[doc = "Current paths."] pub current_paths: Vec<ArbitragePath>,
+    #[doc = "Active hops."] pub active_hops: Vec<(String, Hop)>,
+    #[doc = "Completed hops."] pub completed_hops: Vec<CompletedHop>,
+    #[doc = "Allocated capital microusd."] pub allocated_capital_microusd: u128,
+    #[doc = "Provenance root."] pub provenance_root: String,
+    #[doc = "Next path sequence."] pub next_path_sequence: u64,
+    #[doc = "Saved wall ms."] pub saved_wall_ms: u64,
+}
+#[doc = "Contract for state store."] pub trait StateStore: Send + Sync + 'static {
+    #[doc = "Load primary or backup."] fn load_primary_or_backup(&self, timeout: Duration) -> Result<Option<StoredState>, YieldArbError>;
+    #[doc = "Save atomic."] fn save_atomic(&self, state: &StoredState, timeout: Duration) -> Result<(), YieldArbError>;
+}
+
+#[derive(Clone, Debug)]
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Initialized."] Initialized { #[doc = "Chain."] chain: String, #[doc = "Symbol."] symbol: String, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Opportunity."] Opportunity { #[doc = "Path id."] path_id: String, #[doc = "Chain."] chain: String, #[doc = "Hops."] hops: usize, #[doc = "Notional microusd."] notional_microusd: u128,
+        #[doc = "Confidence ppm."] confidence_ppm: u32, #[doc = "Early shred."] early_shred: bool, #[doc = "Correlation id."] correlation_id: String, #[doc = "Wall ms."] wall_ms: u64 },
+    #[doc = "Hop Intent."] HopIntent { #[doc = "Path id."] path_id: String, #[doc = "Step."] step: u8, #[doc = "Action."] action: String, #[doc = "Chain."] chain: String, #[doc = "Wall ms."] wall_ms: u64 },
+    #[doc = "Hop Completed."] HopCompleted { #[doc = "Path id."] path_id: String, #[doc = "Step."] step: u8, #[doc = "Action."] action: String, #[doc = "Hop ms."] hop_ms: u64,
+        #[doc = "Provenance leaf."] provenance_leaf: Option<String>, #[doc = "Wall ms."] wall_ms: u64 },
+    #[doc = "Path Completed."] PathCompleted { #[doc = "Path id."] path_id: String, #[doc = "Path Completed."] completed: usize, #[doc = "Total."] total: usize,
+        #[doc = "Effective return ppm."] effective_return_ppm: u32, #[doc = "Path ms."] path_ms: u64, #[doc = "Wall ms."] wall_ms: u64 },
+    #[doc = "Flushed."] Flushed { #[doc = "Chain."] chain: String, #[doc = "Active paths."] active_paths: usize, #[doc = "Allocated microusd."] allocated_microusd: u128,
+        #[doc = "Completed hops."] completed_hops: usize, #[doc = "Wall ms."] wall_ms: u64 },
+}
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), YieldArbError>;
+    #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
         -> Result<(), YieldArbError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct DetectionResult { pub opportunity: Option<ArbitragePath>, pub reason: Option<String> }
+#[doc = "Detection Result."] pub struct DetectionResult { #[doc = "Opportunity."] pub opportunity: Option<ArbitragePath>, #[doc = "Reason."] pub reason: Option<String> }
 #[derive(Clone, Debug)]
-pub struct PathResult {
-    pub path_id: String, pub results: Vec<HopResult>, pub effective_return_ppm: u32,
+#[doc = "Path Result."] pub struct PathResult {
+    #[doc = "Path id."] pub path_id: String, #[doc = "Results."] pub results: Vec<HopResult>, #[doc = "Effective return ppm."] pub effective_return_ppm: u32,
 }
 #[derive(Clone, Debug)]
-pub struct ControllerStatus {
-    pub component: &'static str, pub version: &'static str, pub healthy: bool,
-    pub shutting_down: bool, pub chain: String, pub native_symbol: String,
-    pub active_paths: usize, pub active_hops: usize, pub completed_hops: usize,
-    pub allocated_capital_microusd: u128, pub provenance_root: String,
-    pub uptime_ms: u64, pub wall_ms: u64,
+#[doc = "Controller Status."] pub struct ControllerStatus {
+    #[doc = "Component."] pub component: &'static str, #[doc = "Version."] pub version: &'static str, #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool, #[doc = "Chain."] pub chain: String, #[doc = "Native symbol."] pub native_symbol: String,
+    #[doc = "Active paths."] pub active_paths: usize, #[doc = "Active hops."] pub active_hops: usize, #[doc = "Completed hops."] pub completed_hops: usize,
+    #[doc = "Allocated capital microusd."] pub allocated_capital_microusd: u128, #[doc = "Provenance root."] pub provenance_root: String,
+    #[doc = "Uptime ms."] pub uptime_ms: u64, #[doc = "Wall ms."] pub wall_ms: u64,
 }
 
 struct State {
@@ -262,7 +262,7 @@ struct State {
     flushed: bool,
 }
 
-pub struct YieldArbitrageController<G, C, R, M, A, H, S, J>
+#[doc = "Yield Arbitrage Controller."] pub struct YieldArbitrageController<G, C, R, M, A, H, S, J>
 where G: Gate, C: Consciousness, R: RegimeEngine, M: CapitalManager,
       A: AdapterRegistry, H: CryptographicHasher, S: StateStore, J: Journal
 {
@@ -276,7 +276,7 @@ impl<G, C, R, M, A, H, S, J> YieldArbitrageController<G, C, R, M, A, H, S, J>
 where G: Gate, C: Consciousness, R: RegimeEngine, M: CapitalManager,
       A: AdapterRegistry, H: CryptographicHasher, S: StateStore, J: Journal
 {
-    pub fn new(gate: Arc<G>, consciousness: Arc<C>, regimes: Arc<R>, capital: Arc<M>,
+    #[doc = "New."] pub fn new(gate: Arc<G>, consciousness: Arc<C>, regimes: Arc<R>, capital: Arc<M>,
         adapters: Arc<A>, hasher: Arc<H>, store: Arc<S>, journal: Arc<J>,
         profile: ChainProfile, config: YieldArbConfig) -> Result<Self, YieldArbError>
     {
@@ -300,7 +300,7 @@ where G: Gate, C: Consciousness, R: RegimeEngine, M: CapitalManager,
         Ok(controller)
     }
 
-    pub fn detect_opportunity(&self, signal: Signal) -> Result<DetectionResult, YieldArbError> {
+    #[doc = "Detect opportunity."] pub fn detect_opportunity(&self, signal: Signal) -> Result<DetectionResult, YieldArbError> {
         self.ensure_running()?;
         let gate = self.gate.evaluate_signal(&signal, self.config.dependency_timeout)?;
         if !gate.approved { return Ok(DetectionResult { opportunity: None,
@@ -355,7 +355,7 @@ where G: Gate, C: Consciousness, R: RegimeEngine, M: CapitalManager,
         Ok(DetectionResult { opportunity: Some(path), reason: None })
     }
 
-    pub fn execute_hop(&self, hop: Hop, context: HopContext) -> Result<HopResult, YieldArbError> {
+    #[doc = "Execute hop."] pub fn execute_hop(&self, hop: Hop, context: HopContext) -> Result<HopResult, YieldArbError> {
         self.ensure_running()?;
         validate_hop(&hop, &self.profile.chain, self.config.max_identifier_len)?;
         let gate = self.gate.evaluate_hop(&hop, self.config.dependency_timeout)?;
@@ -417,7 +417,7 @@ where G: Gate, C: Consciousness, R: RegimeEngine, M: CapitalManager,
         Ok(result)
     }
 
-    pub fn execute_full_path(&self, path: ArbitragePath) -> Result<PathResult, YieldArbError> {
+    #[doc = "Execute full path."] pub fn execute_full_path(&self, path: ArbitragePath) -> Result<PathResult, YieldArbError> {
         self.ensure_running()?;
         let started = Instant::now();
         let mut results = Vec::with_capacity(path.hops.len());
@@ -443,7 +443,7 @@ where G: Gate, C: Consciousness, R: RegimeEngine, M: CapitalManager,
         Ok(PathResult { path_id: path.path_id, results, effective_return_ppm: effective })
     }
 
-    pub fn status(&self) -> ControllerStatus {
+    #[doc = "Status."] pub fn status(&self) -> ControllerStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         ControllerStatus { component: "YieldArbitrageController", version: VERSION,
             healthy: state.healthy && !state.shutting_down && self.profile.chain != "unknown",
@@ -455,7 +455,7 @@ where G: Gate, C: Consciousness, R: RegimeEngine, M: CapitalManager,
             wall_ms: unix_ms() }
     }
 
-    pub fn flush(&self) -> Result<(), YieldArbError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), YieldArbError> {
         let mut state = self.state.lock().map_err(poison)?;
         if state.flushed { return Ok(()); }
         while state.flush_in_progress { state = self.flush_cv.wait(state).map_err(poison)?; }

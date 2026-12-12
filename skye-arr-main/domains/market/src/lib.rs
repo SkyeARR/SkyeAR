@@ -1,3 +1,4 @@
+//! Regime and short-trend observations. This crate does not submit an order.
 #![forbid(unsafe_code)]
 
 pub mod regime_detector;

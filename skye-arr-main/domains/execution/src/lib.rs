@@ -1,3 +1,4 @@
+//! Entry, exit, fees, sequencing, and reservation. Execution does not mint an AuthorizedPlan.
 #![forbid(unsafe_code)]
 
 pub mod transm;

@@ -1,3 +1,4 @@
+//! Bot surface the desk can query. Methods that are not implemented return not_implemented.
 #![forbid(unsafe_code)]
 
 pub mod bot_port;

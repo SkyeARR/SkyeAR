@@ -32,20 +32,20 @@ use std::sync::{mpsc, Arc, Condvar, Mutex, RwLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: &str = "2.7-rust";
+#[doc = "SCHEMA VERSION."] pub const SCHEMA_VERSION: &str = "2.7-rust";
 
 #[derive(Clone, Debug)]
-pub struct AuditorConfig {
-    pub audit_timeout: Duration,
-    pub adapter_close_timeout: Duration,
-    pub stale_data_threshold: Duration,
-    pub max_findings_per_run: usize,
-    pub max_adapters: usize,
-    pub max_emergency_records: usize,
-    pub journal_retry_attempts: u8,
-    pub journal_retry_base: Duration,
-    pub persistence_timeout: Duration,
-    pub max_identifier_len: usize,
+#[doc = "Auditor Config."] pub struct AuditorConfig {
+    #[doc = "Audit timeout."] pub audit_timeout: Duration,
+    #[doc = "Adapter close timeout."] pub adapter_close_timeout: Duration,
+    #[doc = "Stale data threshold."] pub stale_data_threshold: Duration,
+    #[doc = "Max findings per run."] pub max_findings_per_run: usize,
+    #[doc = "Max adapters."] pub max_adapters: usize,
+    #[doc = "Max emergency records."] pub max_emergency_records: usize,
+    #[doc = "Journal retry attempts."] pub journal_retry_attempts: u8,
+    #[doc = "Journal retry base."] pub journal_retry_base: Duration,
+    #[doc = "Persistence timeout."] pub persistence_timeout: Duration,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for AuditorConfig {
     fn default() -> Self {
@@ -78,11 +78,11 @@ impl AuditorConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind { InvalidInput, Capacity, Timeout, Adapter, Persistence, ShuttingDown, Poisoned, Internal }
+#[doc = "Error Kind."] pub enum ErrorKind { #[doc = "Invalid Input."] InvalidInput, #[doc = "Capacity."] Capacity, #[doc = "Timeout."] Timeout, #[doc = "Adapter."] Adapter, #[doc = "Persistence."] Persistence, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned, #[doc = "Internal."] Internal }
 #[derive(Clone, Debug)]
-pub struct AuditorError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+#[doc = "Auditor Error."] pub struct AuditorError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
 impl AuditorError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(char_boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -95,27 +95,27 @@ impl fmt::Display for AuditorError {
 impl Error for AuditorError {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub enum Severity { Critical, High, Medium, Low, Ok }
+#[doc = "Severity."] pub enum Severity { #[doc = "Critical."] Critical, #[doc = "High."] High, #[doc = "Medium."] Medium, #[doc = "Low."] Low, #[doc = "Ok."] Ok }
 #[derive(Clone, Debug)]
-pub enum Remediation { AddFunds, ReviewStrategy, RestartProcess }
+#[doc = "Remediation."] pub enum Remediation { #[doc = "Add Funds."] AddFunds, #[doc = "Review Strategy."] ReviewStrategy, #[doc = "Restart Process."] RestartProcess }
 #[derive(Clone, Debug)]
-pub struct Finding {
-    pub adapter: String,
-    pub check: &'static str,
-    pub severity: Severity,
-    pub message: String,
-    pub remediation: Option<Remediation>,
-    pub auto_fixable: bool,
-    pub wall_clock_ms: u64,
+#[doc = "Finding."] pub struct Finding {
+    #[doc = "Adapter."] pub adapter: String,
+    #[doc = "Check."] pub check: &'static str,
+    #[doc = "Severity."] pub severity: Severity,
+    #[doc = "Message."] pub message: String,
+    #[doc = "Remediation."] pub remediation: Option<Remediation>,
+    #[doc = "Auto fixable."] pub auto_fixable: bool,
+    #[doc = "Wall clock ms."] pub wall_clock_ms: u64,
 }
 
 #[derive(Clone, Debug)]
-pub struct AdapterSnapshot {
-    pub timestamp_ms: u64,
-    pub native_balance_atomic: u128,
-    pub native_price_microusd: u128,
-    pub native_decimals: u8,
-    pub drawdown_bps: u32,
+#[doc = "Adapter Snapshot."] pub struct AdapterSnapshot {
+    #[doc = "Timestamp ms."] pub timestamp_ms: u64,
+    #[doc = "Native balance atomic."] pub native_balance_atomic: u128,
+    #[doc = "Native price microusd."] pub native_price_microusd: u128,
+    #[doc = "Native decimals."] pub native_decimals: u8,
+    #[doc = "Drawdown bps."] pub drawdown_bps: u32,
 }
 impl AdapterSnapshot {
     fn notional_microusd(&self) -> Result<u128, AuditorError> {
@@ -130,79 +130,79 @@ impl AdapterSnapshot {
     }
 }
 
-pub trait AuditAdapter: Send + Sync + 'static {
-    fn snapshot(&self) -> Result<AdapterSnapshot, AuditorError>;
-    fn is_running(&self) -> Result<bool, AuditorError>;
-    fn perform_action(&self, _action: &Remediation) -> Result<(), AuditorError> {
+#[doc = "Contract for audit adapter."] pub trait AuditAdapter: Send + Sync + 'static {
+    #[doc = "Snapshot."] fn snapshot(&self) -> Result<AdapterSnapshot, AuditorError>;
+    #[doc = "Is running."] fn is_running(&self) -> Result<bool, AuditorError>;
+    #[doc = "Perform action."] fn perform_action(&self, _action: &Remediation) -> Result<(), AuditorError> {
         Err(AuditorError::new(ErrorKind::Adapter, "remediation unsupported", false))
     }
-    fn close(&self) -> Result<(), AuditorError> { Ok(()) }
+    #[doc = "Close."] fn close(&self) -> Result<(), AuditorError> { Ok(()) }
 }
 
 #[derive(Clone, Debug)]
-pub struct ChainProfile {
-    pub min_capital_microusd: u128,
-    pub max_drawdown_bps: u32,
+#[doc = "Chain Profile."] pub struct ChainProfile {
+    #[doc = "Min capital microusd."] pub min_capital_microusd: u128,
+    #[doc = "Max drawdown bps."] pub max_drawdown_bps: u32,
 }
 impl Default for ChainProfile {
     fn default() -> Self { Self { min_capital_microusd: 100_000_000, max_drawdown_bps: 2_000 } }
 }
-pub trait ChainProfileProvider: Send + Sync + 'static {
-    fn active_chain(&self) -> Result<String, AuditorError>;
-    fn profile(&self, chain: &str) -> Result<ChainProfile, AuditorError>;
+#[doc = "Contract for chain profile provider."] pub trait ChainProfileProvider: Send + Sync + 'static {
+    #[doc = "Active chain."] fn active_chain(&self) -> Result<String, AuditorError>;
+    #[doc = "Profile."] fn profile(&self, chain: &str) -> Result<ChainProfile, AuditorError>;
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct AuditSummary {
-    pub total: usize,
-    pub issues: usize,
-    pub by_severity: BTreeMap<Severity, usize>,
+#[doc = "Audit Summary."] pub struct AuditSummary {
+    #[doc = "Total."] pub total: usize,
+    #[doc = "Issues."] pub issues: usize,
+    #[doc = "By severity."] pub by_severity: BTreeMap<Severity, usize>,
 }
 #[derive(Clone, Debug)]
-pub struct AuditResult {
-    pub findings: Vec<Finding>,
-    pub summary: AuditSummary,
-    pub latency_ms: u64,
-    pub auto_fix: bool,
-    pub audit_id: u64,
-    pub domain_timestamp_ms: u64,
+#[doc = "Audit Result."] pub struct AuditResult {
+    #[doc = "Findings."] pub findings: Vec<Finding>,
+    #[doc = "Summary."] pub summary: AuditSummary,
+    #[doc = "Latency ms."] pub latency_ms: u64,
+    #[doc = "Auto fix."] pub auto_fix: bool,
+    #[doc = "Audit id."] pub audit_id: u64,
+    #[doc = "Domain timestamp ms."] pub domain_timestamp_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    Init { version: &'static str, chain: String, adapters: usize, wall_ms: u64 },
-    AuditCompleted {
-        version: &'static str, audit_id: u64, total_findings: usize,
-        issues: usize, critical_count: usize, critical_fingerprint: Option<u64>,
-        audit_ms: u64, wall_ms: u64,
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Init."] Init { #[doc = "Version."] version: &'static str, #[doc = "Chain."] chain: String, #[doc = "Adapters."] adapters: usize, #[doc = "Wall ms."] wall_ms: u64 },
+    #[doc = "Audit Completed."] AuditCompleted {
+        #[doc = "Version."] version: &'static str, #[doc = "Audit id."] audit_id: u64, #[doc = "Total findings."] total_findings: usize,
+        #[doc = "Issues."] issues: usize, #[doc = "Critical count."] critical_count: usize, #[doc = "Critical fingerprint."] critical_fingerprint: Option<u64>,
+        #[doc = "Audit ms."] audit_ms: u64, #[doc = "Wall ms."] wall_ms: u64,
     },
-    Flush { version: &'static str, total_audits: u64, wall_ms: u64 },
+    #[doc = "Flush."] Flush { #[doc = "Version."] version: &'static str, #[doc = "Total audits."] total_audits: u64, #[doc = "Wall ms."] wall_ms: u64 },
 }
 #[derive(Clone, Debug)]
-pub struct EmergencyRecord { pub sequence: u64, pub event: JournalEvent, pub critical_findings: Vec<Finding> }
+#[doc = "Emergency Record."] pub struct EmergencyRecord { #[doc = "Sequence."] pub sequence: u64, #[doc = "Event."] pub event: JournalEvent, #[doc = "Critical findings."] pub critical_findings: Vec<Finding> }
 
-pub trait Journal: Send + Sync + 'static {
-    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), AuditorError>;
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), AuditorError>;
 }
-pub trait EmergencyStore: Send + Sync + 'static {
-    fn append_atomic(&self, records: &[EmergencyRecord], timeout: Duration) -> Result<(), AuditorError>;
+#[doc = "Contract for emergency store."] pub trait EmergencyStore: Send + Sync + 'static {
+    #[doc = "Append atomic."] fn append_atomic(&self, records: &[EmergencyRecord], timeout: Duration) -> Result<(), AuditorError>;
 }
-pub trait DomainClock: Send + Sync + 'static { fn now_ms(&self) -> u64; }
+#[doc = "Contract for domain clock."] pub trait DomainClock: Send + Sync + 'static { #[doc = "Now ms."] fn now_ms(&self) -> u64; }
 
 #[derive(Clone, Debug)]
-pub struct AuditorStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub shutting_down: bool,
-    pub last_critical_count: usize,
-    pub active_chain: String,
-    pub registered_adapters: usize,
-    pub total_audits: u64,
-    pub avg_audit_ms: f64,
-    pub emergency_buffer_depth: usize,
-    pub dropped_emergency_records: u64,
-    pub uptime_ms: u64,
-    pub wall_clock_ms: u64,
+#[doc = "Auditor Status."] pub struct AuditorStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Last critical count."] pub last_critical_count: usize,
+    #[doc = "Active chain."] pub active_chain: String,
+    #[doc = "Registered adapters."] pub registered_adapters: usize,
+    #[doc = "Total audits."] pub total_audits: u64,
+    #[doc = "Avg audit ms."] pub avg_audit_ms: f64,
+    #[doc = "Emergency buffer depth."] pub emergency_buffer_depth: usize,
+    #[doc = "Dropped emergency records."] pub dropped_emergency_records: u64,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall clock ms."] pub wall_clock_ms: u64,
 }
 
 #[derive(Default)]
@@ -230,7 +230,7 @@ struct State {
     dropped_emergency_records: u64,
 }
 
-pub struct Auditor<J: Journal, E: EmergencyStore, C: DomainClock, P: ChainProfileProvider> {
+#[doc = "Auditor."] pub struct Auditor<J: Journal, E: EmergencyStore, C: DomainClock, P: ChainProfileProvider> {
     journal: Arc<J>, emergency_store: Arc<E>, clock: Arc<C>, profiles: Arc<P>,
     config: AuditorConfig, active_chain: String,
     adapters: RwLock<HashMap<String, Arc<dyn AuditAdapter>>>,
@@ -238,7 +238,7 @@ pub struct Auditor<J: Journal, E: EmergencyStore, C: DomainClock, P: ChainProfil
 }
 
 impl<J: Journal, E: EmergencyStore, C: DomainClock, P: ChainProfileProvider> Auditor<J, E, C, P> {
-    pub fn new(journal: Arc<J>, emergency_store: Arc<E>, clock: Arc<C>, profiles: Arc<P>, config: AuditorConfig)
+    #[doc = "New."] pub fn new(journal: Arc<J>, emergency_store: Arc<E>, clock: Arc<C>, profiles: Arc<P>, config: AuditorConfig)
         -> Result<Self, AuditorError>
     {
         let config = config.validate()?;
@@ -258,7 +258,7 @@ impl<J: Journal, E: EmergencyStore, C: DomainClock, P: ChainProfileProvider> Aud
         Ok(auditor)
     }
 
-    pub fn register_adapter(&self, name: &str, adapter: Arc<dyn AuditAdapter>) -> Result<(), AuditorError> {
+    #[doc = "Register adapter."] pub fn register_adapter(&self, name: &str, adapter: Arc<dyn AuditAdapter>) -> Result<(), AuditorError> {
         let name = validate_identifier(name, self.config.max_identifier_len)?.to_ascii_lowercase();
         let state = self.state.lock().map_err(poison)?;
         if state.shutting_down { return Err(AuditorError::new(ErrorKind::ShuttingDown, "auditor is shut down", false)); }
@@ -273,7 +273,7 @@ impl<J: Journal, E: EmergencyStore, C: DomainClock, P: ChainProfileProvider> Aud
         Ok(())
     }
 
-    pub fn run_all(&self, auto_fix: bool, timeout: Option<Duration>) -> Result<AuditResult, AuditorError> {
+    #[doc = "Run all."] pub fn run_all(&self, auto_fix: bool, timeout: Option<Duration>) -> Result<AuditResult, AuditorError> {
         { let state = self.state.lock().map_err(poison)?; if state.shutting_down {
             return Err(AuditorError::new(ErrorKind::ShuttingDown, "auditor is shut down", false));
         }}
@@ -324,7 +324,7 @@ impl<J: Journal, E: EmergencyStore, C: DomainClock, P: ChainProfileProvider> Aud
         Ok(AuditResult { findings, summary, latency_ms, auto_fix, audit_id, domain_timestamp_ms: domain_ts })
     }
 
-    pub fn persist_emergency(&self) -> Result<usize, AuditorError> {
+    #[doc = "Persist emergency."] pub fn persist_emergency(&self) -> Result<usize, AuditorError> {
         let batch: Vec<_> = self.state.lock().map_err(poison)?.emergency.iter().cloned().collect();
         if batch.is_empty() { return Ok(0); }
         self.emergency_store.append_atomic(&batch, self.config.persistence_timeout)?;
@@ -334,7 +334,7 @@ impl<J: Journal, E: EmergencyStore, C: DomainClock, P: ChainProfileProvider> Aud
         Ok(batch.len())
     }
 
-    pub fn status(&self) -> AuditorStatus {
+    #[doc = "Status."] pub fn status(&self) -> AuditorStatus {
         let state = match self.state.lock() { Ok(v) => v, Err(e) => e.into_inner() };
         AuditorStatus { component: "Auditor", version: SCHEMA_VERSION,
             healthy: state.healthy && !state.shutting_down, shutting_down: state.shutting_down,
@@ -346,7 +346,7 @@ impl<J: Journal, E: EmergencyStore, C: DomainClock, P: ChainProfileProvider> Aud
             uptime_ms: millis(self.started.elapsed()), wall_clock_ms: self.clock.now_ms() }
     }
 
-    pub fn flush(&self) -> Result<(), AuditorError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), AuditorError> {
         {
             let mut state = self.state.lock().map_err(poison)?;
             while state.flush_in_progress && !state.flushed { state = self.flush_cv.wait(state).map_err(poison)?; }

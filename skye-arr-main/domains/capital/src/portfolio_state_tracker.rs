@@ -11,17 +11,17 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "2.0-rust";
-pub const PPM_SCALE: i64 = 1_000_000;
+#[doc = "VERSION."] pub const VERSION: &str = "2.0-rust";
+#[doc = "PPM SCALE."] pub const PPM_SCALE: i64 = 1_000_000;
 
 #[derive(Clone, Debug)]
-pub struct PortfolioPolicy {
-    pub holding_capacity: usize,
-    pub event_history_capacity: usize,
-    pub emergency_capacity: usize,
-    pub journal_timeout: Duration,
-    pub persistence_timeout: Duration,
-    pub max_identifier_len: usize,
+#[doc = "Portfolio Policy."] pub struct PortfolioPolicy {
+    #[doc = "Holding capacity."] pub holding_capacity: usize,
+    #[doc = "Event history capacity."] pub event_history_capacity: usize,
+    #[doc = "Emergency capacity."] pub emergency_capacity: usize,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Persistence timeout."] pub persistence_timeout: Duration,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for PortfolioPolicy {
     fn default() -> Self {
@@ -44,14 +44,14 @@ impl PortfolioPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput, Scan, Pricing, Capacity, Arithmetic, Persistence,
-    Subscription, ShuttingDown, Poisoned,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput, #[doc = "Scan."] Scan, #[doc = "Pricing."] Pricing, #[doc = "Capacity."] Capacity, #[doc = "Arithmetic."] Arithmetic, #[doc = "Persistence."] Persistence,
+    #[doc = "Subscription."] Subscription, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned,
 }
 #[derive(Clone, Debug)]
-pub struct PortfolioError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+#[doc = "Portfolio Error."] pub struct PortfolioError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
 impl PortfolioError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         Self { kind, message: bounded(message.into(), 512), retryable }
     }
     fn invalid(message: impl Into<String>) -> Self {
@@ -66,139 +66,139 @@ impl fmt::Display for PortfolioError {
 impl Error for PortfolioError {}
 
 #[derive(Clone, Debug)]
-pub struct ScannedAccount {
-    pub account_id: String,
-    pub asset_id: String,
-    pub balance_atomic: u128,
-    pub decimals: u8,
+#[doc = "Scanned Account."] pub struct ScannedAccount {
+    #[doc = "Account id."] pub account_id: String,
+    #[doc = "Asset id."] pub asset_id: String,
+    #[doc = "Balance atomic."] pub balance_atomic: u128,
+    #[doc = "Decimals."] pub decimals: u8,
 }
-pub trait PortfolioScanner: Send + Sync + 'static {
-    fn scan(&self, owner_id: &str, limit: usize)
+#[doc = "Contract for portfolio scanner."] pub trait PortfolioScanner: Send + Sync + 'static {
+    #[doc = "Scan."] fn scan(&self, owner_id: &str, limit: usize)
         -> Result<Vec<ScannedAccount>, PortfolioError>;
 }
 #[derive(Clone, Debug)]
-pub struct PriceQuote {
-    pub asset_id: String,
-    pub quote_atomic_per_whole_asset: u128,
-    pub sequence: u64,
-    pub observed_wall_ms: u64,
+#[doc = "Price Quote."] pub struct PriceQuote {
+    #[doc = "Asset id."] pub asset_id: String,
+    #[doc = "Quote atomic per whole asset."] pub quote_atomic_per_whole_asset: u128,
+    #[doc = "Sequence."] pub sequence: u64,
+    #[doc = "Observed wall ms."] pub observed_wall_ms: u64,
 }
-pub trait PriceSource: Send + Sync + 'static {
-    fn current(&self, asset_id: &str) -> Result<Option<PriceQuote>, PortfolioError>;
-    fn refresh(&self, asset_id: &str) -> Result<Option<PriceQuote>, PortfolioError>;
-    fn watch(&self, asset_ids: &[String]) -> Result<(), PortfolioError>;
-    fn unwatch(&self, asset_id: &str) -> Result<(), PortfolioError>;
-    fn set_active_positions(&self, active: bool) -> Result<(), PortfolioError>;
-}
-
-#[derive(Clone, Debug)]
-pub struct AccountChange {
-    pub asset_id: String,
-    pub balance_atomic: u128,
-    pub decimals: u8,
-    pub sequence: u64,
-    pub observed_wall_ms: u64,
-}
-#[derive(Clone, Debug)]
-pub struct PriceChange {
-    pub asset_id: String,
-    pub old_price_atomic: u128,
-    pub new_price_atomic: u128,
-    pub change_ppm: i64,
-    pub sequence: u64,
-    pub observed_wall_ms: u64,
-}
-pub trait AccountSubscription: Send + Sync + 'static {
-    fn subscribe(&self, asset_ids: &[String]) -> Result<(), PortfolioError>;
-    fn unsubscribe_all(&self) -> Result<(), PortfolioError>;
+#[doc = "Contract for price source."] pub trait PriceSource: Send + Sync + 'static {
+    #[doc = "Current."] fn current(&self, asset_id: &str) -> Result<Option<PriceQuote>, PortfolioError>;
+    #[doc = "Refresh."] fn refresh(&self, asset_id: &str) -> Result<Option<PriceQuote>, PortfolioError>;
+    #[doc = "Watch."] fn watch(&self, asset_ids: &[String]) -> Result<(), PortfolioError>;
+    #[doc = "Unwatch."] fn unwatch(&self, asset_id: &str) -> Result<(), PortfolioError>;
+    #[doc = "Set active positions."] fn set_active_positions(&self, active: bool) -> Result<(), PortfolioError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct SwingAssessment {
-    pub qualifies: bool,
-    pub change_ppm: i64,
-    pub threshold_ppm: i64,
-    pub action: String,
+#[doc = "Account Change."] pub struct AccountChange {
+    #[doc = "Asset id."] pub asset_id: String,
+    #[doc = "Balance atomic."] pub balance_atomic: u128,
+    #[doc = "Decimals."] pub decimals: u8,
+    #[doc = "Sequence."] pub sequence: u64,
+    #[doc = "Observed wall ms."] pub observed_wall_ms: u64,
 }
-pub trait VolatilityAnalyzer: Send + Sync + 'static {
-    fn calibrate(&self, asset_id: &str, price_atomic: u128, value_atomic: u128)
+#[derive(Clone, Debug)]
+#[doc = "Price Change."] pub struct PriceChange {
+    #[doc = "Asset id."] pub asset_id: String,
+    #[doc = "Old price atomic."] pub old_price_atomic: u128,
+    #[doc = "New price atomic."] pub new_price_atomic: u128,
+    #[doc = "Change ppm."] pub change_ppm: i64,
+    #[doc = "Sequence."] pub sequence: u64,
+    #[doc = "Observed wall ms."] pub observed_wall_ms: u64,
+}
+#[doc = "Contract for account subscription."] pub trait AccountSubscription: Send + Sync + 'static {
+    #[doc = "Subscribe."] fn subscribe(&self, asset_ids: &[String]) -> Result<(), PortfolioError>;
+    #[doc = "Unsubscribe all."] fn unsubscribe_all(&self) -> Result<(), PortfolioError>;
+}
+
+#[derive(Clone, Debug)]
+#[doc = "Swing Assessment."] pub struct SwingAssessment {
+    #[doc = "Qualifies."] pub qualifies: bool,
+    #[doc = "Change ppm."] pub change_ppm: i64,
+    #[doc = "Threshold ppm."] pub threshold_ppm: i64,
+    #[doc = "Action."] pub action: String,
+}
+#[doc = "Contract for volatility analyzer."] pub trait VolatilityAnalyzer: Send + Sync + 'static {
+    #[doc = "Calibrate."] fn calibrate(&self, asset_id: &str, price_atomic: u128, value_atomic: u128)
         -> Result<(), PortfolioError>;
-    fn assess_swing(&self, asset_id: &str, old_price_atomic: u128,
+    #[doc = "Assess swing."] fn assess_swing(&self, asset_id: &str, old_price_atomic: u128,
         new_price_atomic: u128) -> Result<SwingAssessment, PortfolioError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct Holding {
-    pub asset_id: String,
-    pub balance_atomic: u128,
-    pub decimals: u8,
-    pub price_atomic_per_whole_asset: u128,
-    pub value_atomic: u128,
-    pub entry_price_atomic_per_whole_asset: u128,
-    pub unrealized_pnl_atomic: i128,
-    pub last_sequence: u64,
-    pub last_update_wall_ms: u64,
+#[doc = "Holding."] pub struct Holding {
+    #[doc = "Asset id."] pub asset_id: String,
+    #[doc = "Balance atomic."] pub balance_atomic: u128,
+    #[doc = "Decimals."] pub decimals: u8,
+    #[doc = "Price atomic per whole asset."] pub price_atomic_per_whole_asset: u128,
+    #[doc = "Value atomic."] pub value_atomic: u128,
+    #[doc = "Entry price atomic per whole asset."] pub entry_price_atomic_per_whole_asset: u128,
+    #[doc = "Unrealized pnl atomic."] pub unrealized_pnl_atomic: i128,
+    #[doc = "Last sequence."] pub last_sequence: u64,
+    #[doc = "Last update wall ms."] pub last_update_wall_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub enum PortfolioEvent {
-    BalanceChanged { holding: Holding },
-    HoldingRemoved { asset_id: String, sequence: u64, wall_ms: u64 },
-    PriceChanged { holding: Holding, change_ppm: i64 },
-    PriceSpike { holding: Holding, change_ppm: i64 },
-    ScalpableSwing { holding: Holding, assessment: SwingAssessment },
+#[doc = "Portfolio Event."] pub enum PortfolioEvent {
+    #[doc = "Balance Changed."] BalanceChanged { #[doc = "Holding."] holding: Holding },
+    #[doc = "Holding Removed."] HoldingRemoved { #[doc = "Asset id."] asset_id: String, #[doc = "Sequence."] sequence: u64, #[doc = "Wall ms."] wall_ms: u64 },
+    #[doc = "Price Changed."] PriceChanged { #[doc = "Holding."] holding: Holding, #[doc = "Change ppm."] change_ppm: i64 },
+    #[doc = "Price Spike."] PriceSpike { #[doc = "Holding."] holding: Holding, #[doc = "Change ppm."] change_ppm: i64 },
+    #[doc = "Scalpable Swing."] ScalpableSwing { #[doc = "Holding."] holding: Holding, #[doc = "Assessment."] assessment: SwingAssessment },
 }
-pub trait PortfolioEventSink: Send + Sync + 'static {
-    fn publish(&self, event: &PortfolioEvent) -> Result<(), PortfolioError>;
+#[doc = "Contract for portfolio event sink."] pub trait PortfolioEventSink: Send + Sync + 'static {
+    #[doc = "Publish."] fn publish(&self, event: &PortfolioEvent) -> Result<(), PortfolioError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct StoredPortfolioState {
-    pub version: &'static str,
-    pub holdings: Vec<Holding>,
-    pub saved_wall_ms: u64,
+#[doc = "Stored Portfolio State."] pub struct StoredPortfolioState {
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Holdings."] pub holdings: Vec<Holding>,
+    #[doc = "Saved wall ms."] pub saved_wall_ms: u64,
 }
-pub trait PortfolioStore: Send + Sync + 'static {
-    fn load(&self, timeout: Duration) -> Result<Option<StoredPortfolioState>, PortfolioError>;
-    fn save_atomic(&self, state: &StoredPortfolioState, timeout: Duration)
+#[doc = "Contract for portfolio store."] pub trait PortfolioStore: Send + Sync + 'static {
+    #[doc = "Load."] fn load(&self, timeout: Duration) -> Result<Option<StoredPortfolioState>, PortfolioError>;
+    #[doc = "Save atomic."] fn save_atomic(&self, state: &StoredPortfolioState, timeout: Duration)
         -> Result<(), PortfolioError>;
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct PortfolioStats {
-    pub total_scans: u64,
-    pub account_changes: u64,
-    pub price_changes: u64,
-    pub holdings: usize,
-    pub total_value_atomic: u128,
-    pub cumulative_unrealized_pnl_atomic: i128,
+#[doc = "Portfolio Stats."] pub struct PortfolioStats {
+    #[doc = "Total scans."] pub total_scans: u64,
+    #[doc = "Account changes."] pub account_changes: u64,
+    #[doc = "Price changes."] pub price_changes: u64,
+    #[doc = "Holdings."] pub holdings: usize,
+    #[doc = "Total value atomic."] pub total_value_atomic: u128,
+    #[doc = "Cumulative unrealized pnl atomic."] pub cumulative_unrealized_pnl_atomic: i128,
 }
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    Initialized { owner_id: String, restored_holdings: usize,
-        wall_ms: u64, mono_ms: u64 },
-    ScanCompleted { scanned_accounts: usize, holdings: usize,
-        total_value_atomic: u128, wall_ms: u64, mono_ms: u64 },
-    StateChanged { event: PortfolioEvent, wall_ms: u64, mono_ms: u64 },
-    Flushed { stats: PortfolioStats, wall_ms: u64, mono_ms: u64 },
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Initialized."] Initialized { #[doc = "Owner id."] owner_id: String, #[doc = "Restored holdings."] restored_holdings: usize,
+        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Scan Completed."] ScanCompleted { #[doc = "Scanned accounts."] scanned_accounts: usize, #[doc = "Holdings."] holdings: usize,
+        #[doc = "Total value atomic."] total_value_atomic: u128, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "State Changed."] StateChanged { #[doc = "Event."] event: PortfolioEvent, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Flushed."] Flushed { #[doc = "Stats."] stats: PortfolioStats, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
 }
-pub trait Journal: Send + Sync + 'static {
-    fn append(&self, event: &JournalEvent, timeout: Duration)
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Append."] fn append(&self, event: &JournalEvent, timeout: Duration)
         -> Result<(), PortfolioError>;
-    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
+    #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
         -> Result<(), PortfolioError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct PortfolioStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub shutting_down: bool,
-    pub started: bool,
-    pub stats: PortfolioStats,
-    pub emergency_depth: usize,
-    pub uptime_ms: u64,
-    pub wall_ms: u64,
+#[doc = "Portfolio Status."] pub struct PortfolioStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Started."] pub started: bool,
+    #[doc = "Stats."] pub stats: PortfolioStats,
+    #[doc = "Emergency depth."] pub emergency_depth: usize,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 
 struct State {
@@ -214,7 +214,7 @@ struct State {
     flush_result: Option<Result<(), PortfolioError>>,
 }
 
-pub struct PortfolioStateTracker {
+#[doc = "Portfolio State Tracker."] pub struct PortfolioStateTracker {
     owner_id: String,
     scanner: Arc<dyn PortfolioScanner>,
     prices: Arc<dyn PriceSource>,
@@ -231,7 +231,7 @@ pub struct PortfolioStateTracker {
 }
 impl PortfolioStateTracker {
     #[allow(clippy::too_many_arguments)]
-    pub fn new(owner_id: impl Into<String>, scanner: Arc<dyn PortfolioScanner>,
+    #[doc = "New."] pub fn new(owner_id: impl Into<String>, scanner: Arc<dyn PortfolioScanner>,
         prices: Arc<dyn PriceSource>, subscription: Arc<dyn AccountSubscription>,
         volatility: Arc<dyn VolatilityAnalyzer>, events: Arc<dyn PortfolioEventSink>,
         store: Arc<dyn PortfolioStore>, journal: Arc<dyn Journal>,
@@ -261,7 +261,7 @@ impl PortfolioStateTracker {
         Ok(tracker)
     }
 
-    pub fn start(&self) -> Result<PortfolioStats, PortfolioError> {
+    #[doc = "Start."] pub fn start(&self) -> Result<PortfolioStats, PortfolioError> {
         self.ensure_running()?;
         let stats = self.scan_once()?;
         let assets: Vec<String> = self.state.lock().map_err(poison)?
@@ -275,7 +275,7 @@ impl PortfolioStateTracker {
         Ok(stats)
     }
 
-    pub fn scan_once(&self) -> Result<PortfolioStats, PortfolioError> {
+    #[doc = "Scan once."] pub fn scan_once(&self) -> Result<PortfolioStats, PortfolioError> {
         self.ensure_running()?;
         let _guard = self.begin_mutation()?;
         let accounts = self.scanner.scan(&self.owner_id, self.policy.holding_capacity)?;
@@ -330,7 +330,7 @@ impl PortfolioStateTracker {
         Ok(self.status().stats)
     }
 
-    pub fn apply_account_change(&self, change: AccountChange)
+    #[doc = "Apply account change."] pub fn apply_account_change(&self, change: AccountChange)
         -> Result<(), PortfolioError> {
         self.ensure_running()?;
         validate_change(&change, &self.policy)?;
@@ -359,7 +359,7 @@ impl PortfolioStateTracker {
         self.commit_event(event)
     }
 
-    pub fn apply_price_change(&self, change: PriceChange)
+    #[doc = "Apply price change."] pub fn apply_price_change(&self, change: PriceChange)
         -> Result<(), PortfolioError> {
         self.ensure_running()?;
         validate_price_change(&change, &self.policy)?;
@@ -425,13 +425,13 @@ impl PortfolioStateTracker {
         Ok(())
     }
 
-    pub fn holdings(&self) -> Vec<Holding> {
+    #[doc = "Holdings."] pub fn holdings(&self) -> Vec<Holding> {
         let Ok(state) = self.state.lock() else { return Vec::new(); };
         let mut holdings: Vec<_> = state.holdings.values().cloned().collect();
         holdings.sort_by(|left, right| left.asset_id.cmp(&right.asset_id));
         holdings
     }
-    pub fn status(&self) -> PortfolioStatus {
+    #[doc = "Status."] pub fn status(&self) -> PortfolioStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         PortfolioStatus { component: "PortfolioStateTracker", version: VERSION,
             healthy: state.healthy && !state.shutting_down,
@@ -440,7 +440,7 @@ impl PortfolioStateTracker {
             uptime_ms: millis(self.started_at.elapsed()), wall_ms: unix_ms() }
     }
 
-    pub fn flush(&self) -> Result<(), PortfolioError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), PortfolioError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {

@@ -15,7 +15,7 @@ use domain_safety::safety_pipeline::{
 
 use crate::app::{self, AdapterFactory, AdapterSet, AppError, ChainAdapter, JournalEvent, RpcProvider};
 
-pub struct BootJournal;
+pub(crate) struct BootJournal;
 
 impl app::Journal for BootJournal {
     fn append(&self, _event: &JournalEvent, _timeout: Duration) -> Result<(), AppError> {
@@ -38,7 +38,7 @@ impl RpcProvider for MemoryRpc {
     }
 
     fn send_transaction(&self, _bytes: &[u8]) -> Result<String, AppError> {
-        Err(refused("memory rpc does not broadcast"))
+        Err(refused(&format!("memory rpc does not broadcast for {}", self.chain)))
     }
 
     fn confirm_transaction(&self, _id: &str) -> Result<bool, AppError> {
@@ -85,7 +85,7 @@ impl AdapterFactory for MemoryFactory {
     }
 }
 
-pub fn factories() -> HashMap<String, Arc<dyn AdapterFactory>> {
+pub(crate) fn factories() -> HashMap<String, Arc<dyn AdapterFactory>> {
     ["solana", "bitcoin", "ethereum"]
         .into_iter()
         .map(|chain| (chain.to_owned(), Arc::new(MemoryFactory) as Arc<dyn AdapterFactory>))
@@ -150,7 +150,7 @@ impl ChainExecutor for MemoryExecutor {
 }
 
 /// Boots the three in-memory chain factories and runs one authorized pipeline pass.
-pub fn boot() -> Result<(), String> {
+pub(crate) fn boot() -> Result<(), String> {
     let app = app::App::new(Arc::new(BootJournal), factories()).map_err(|error| error.message)?;
     let loaded = app.create_all_adapters().map_err(|error| error.message)?;
     if loaded.len() != 3 {
@@ -178,6 +178,38 @@ pub fn boot() -> Result<(), String> {
     };
     if seen != ["memory-plan"] {
         return Err("pipeline did not hand the journaled plan to the chain".into());
+    }
+    boot_desk()
+}
+
+fn boot_desk() -> Result<(), String> {
+    let mut desk = adapter_model::Desk::bind(1_700_000_000_000);
+    if adapter_model::Desk::charters().len() != 5 || adapter_model::Desk::tools().len() != 3 {
+        return Err("desk is missing a role or a tool".into());
+    }
+    let report = desk
+        .handle(adapter_model::DeskEvent::Quality {
+            vintage: adapter_model::Vintage {
+                available_at_ms: 1_700_000_000_000,
+                decision_ms: 1_700_000_000_000,
+                block_height: Some(1),
+                source: adapter_model::Source::Chain,
+            },
+            snapshot_id: "boot-snapshot".into(),
+            payload: "memory chains loaded".into(),
+            hypothesis: false,
+        })
+        .map_err(|error| error.message)?;
+    if !report.stored || report.sends || report.producer != adapter_model::OperatingRole::Assess {
+        return Err("boot quality report is not a stored assess artifact".into());
+    }
+    if desk
+        .handle(adapter_model::DeskEvent::LiveCapital {
+            producer: adapter_model::OperatingRole::Custom,
+        })
+        .is_ok()
+    {
+        return Err("a role must not move live capital".into());
     }
     Ok(())
 }

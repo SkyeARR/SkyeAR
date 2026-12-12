@@ -10,25 +10,25 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "2.0-rust";
-pub const PPM_SCALE: i64 = 1_000_000;
+#[doc = "VERSION."] pub const VERSION: &str = "2.0-rust";
+#[doc = "PPM SCALE."] pub const PPM_SCALE: i64 = 1_000_000;
 
 #[derive(Clone, Debug)]
-pub struct FilterPolicy {
-    pub enabled: bool,
-    pub minimum_safety_score_ppm: i64,
-    pub creator_threat_score_ppm: i64,
-    pub creator_negative_score_ppm: i64,
-    pub creator_trusted_score_ppm: i64,
-    pub creator_minimum_activity: u64,
-    pub creator_large_holding_ppm: i64,
-    pub top_holder_concentration_ppm: i64,
-    pub minimum_asset_age: Duration,
-    pub recent_creator_window: Duration,
-    pub lifecycle_bonus_threshold_ppm: i64,
-    pub history_capacity: usize,
-    pub journal_timeout: Duration,
-    pub max_identifier_len: usize,
+#[doc = "Filter Policy."] pub struct FilterPolicy {
+    #[doc = "Enabled."] pub enabled: bool,
+    #[doc = "Minimum safety score ppm."] pub minimum_safety_score_ppm: i64,
+    #[doc = "Creator threat score ppm."] pub creator_threat_score_ppm: i64,
+    #[doc = "Creator negative score ppm."] pub creator_negative_score_ppm: i64,
+    #[doc = "Creator trusted score ppm."] pub creator_trusted_score_ppm: i64,
+    #[doc = "Creator minimum activity."] pub creator_minimum_activity: u64,
+    #[doc = "Creator large holding ppm."] pub creator_large_holding_ppm: i64,
+    #[doc = "Top holder concentration ppm."] pub top_holder_concentration_ppm: i64,
+    #[doc = "Minimum asset age."] pub minimum_asset_age: Duration,
+    #[doc = "Recent creator window."] pub recent_creator_window: Duration,
+    #[doc = "Lifecycle bonus threshold ppm."] pub lifecycle_bonus_threshold_ppm: i64,
+    #[doc = "History capacity."] pub history_capacity: usize,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for FilterPolicy {
     fn default() -> Self {
@@ -75,22 +75,22 @@ impl FilterPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput,
-    Metadata,
-    Reputation,
-    Persistence,
-    ShuttingDown,
-    Poisoned,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput,
+    #[doc = "Metadata."] Metadata,
+    #[doc = "Reputation."] Reputation,
+    #[doc = "Persistence."] Persistence,
+    #[doc = "Shutting Down."] ShuttingDown,
+    #[doc = "Poisoned."] Poisoned,
 }
 #[derive(Clone, Debug)]
-pub struct FilterError {
-    pub kind: ErrorKind,
-    pub message: String,
-    pub retryable: bool,
+#[doc = "Filter Error."] pub struct FilterError {
+    #[doc = "Kind."] pub kind: ErrorKind,
+    #[doc = "Message."] pub message: String,
+    #[doc = "Retryable."] pub retryable: bool,
 }
 impl FilterError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         Self { kind, message: bounded(message.into(), 512), retryable }
     }
     fn invalid(message: impl Into<String>) -> Self {
@@ -105,84 +105,84 @@ impl fmt::Display for FilterError {
 impl Error for FilterError {}
 
 #[derive(Clone, Debug)]
-pub struct AssetAnalysisRequest {
-    pub operation_id: String,
-    pub asset_id: String,
-    pub creator_id: Option<String>,
-    pub supplied_facts: Option<AssetFacts>,
+#[doc = "Asset Analysis Request."] pub struct AssetAnalysisRequest {
+    #[doc = "Operation id."] pub operation_id: String,
+    #[doc = "Asset id."] pub asset_id: String,
+    #[doc = "Creator id."] pub creator_id: Option<String>,
+    #[doc = "Supplied facts."] pub supplied_facts: Option<AssetFacts>,
 }
 #[derive(Clone, Debug, Default)]
-pub struct AssetFacts {
-    pub creator_holding_ppm: Option<i64>,
-    pub top_holder_concentration_ppm: Option<i64>,
-    pub created_wall_ms: Option<u64>,
-    pub lifecycle_progress_ppm: Option<i64>,
-    pub has_microblog: bool,
-    pub has_messaging: bool,
-    pub has_website: bool,
+#[doc = "Asset Facts."] pub struct AssetFacts {
+    #[doc = "Creator holding ppm."] pub creator_holding_ppm: Option<i64>,
+    #[doc = "Top holder concentration ppm."] pub top_holder_concentration_ppm: Option<i64>,
+    #[doc = "Created wall ms."] pub created_wall_ms: Option<u64>,
+    #[doc = "Lifecycle progress ppm."] pub lifecycle_progress_ppm: Option<i64>,
+    #[doc = "Has microblog."] pub has_microblog: bool,
+    #[doc = "Has messaging."] pub has_messaging: bool,
+    #[doc = "Has website."] pub has_website: bool,
 }
 #[derive(Clone, Debug)]
-pub struct AuthoritySnapshot {
-    pub asset_id: String,
-    pub supply_atomic: u128,
-    pub decimals: u8,
-    pub issuance_authority_active: bool,
-    pub freeze_authority_active: bool,
-    pub issuance_authority_id: Option<String>,
-    pub freeze_authority_id: Option<String>,
+#[doc = "Authority Snapshot."] pub struct AuthoritySnapshot {
+    #[doc = "Asset id."] pub asset_id: String,
+    #[doc = "Supply atomic."] pub supply_atomic: u128,
+    #[doc = "Decimals."] pub decimals: u8,
+    #[doc = "Issuance authority active."] pub issuance_authority_active: bool,
+    #[doc = "Freeze authority active."] pub freeze_authority_active: bool,
+    #[doc = "Issuance authority id."] pub issuance_authority_id: Option<String>,
+    #[doc = "Freeze authority id."] pub freeze_authority_id: Option<String>,
 }
-pub trait AssetMetadataSource: Send + Sync + 'static {
-    fn authority_snapshot(&self, asset_id: &str)
+#[doc = "Contract for asset metadata source."] pub trait AssetMetadataSource: Send + Sync + 'static {
+    #[doc = "Authority snapshot."] fn authority_snapshot(&self, asset_id: &str)
         -> Result<Option<AuthoritySnapshot>, FilterError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct ReputationSnapshot {
-    pub identity_id: String,
-    pub score_ppm: i64,
-    pub classification: String,
-    pub activity_count: u64,
-    pub last_seen_wall_ms: u64,
+#[doc = "Reputation Snapshot."] pub struct ReputationSnapshot {
+    #[doc = "Identity id."] pub identity_id: String,
+    #[doc = "Score ppm."] pub score_ppm: i64,
+    #[doc = "Classification."] pub classification: String,
+    #[doc = "Activity count."] pub activity_count: u64,
+    #[doc = "Last seen wall ms."] pub last_seen_wall_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub struct ReputationOutcome {
-    pub operation_id: String,
-    pub identity_id: String,
-    pub asset_id: String,
-    pub delta_ppm: i64,
-    pub success: bool,
-    pub pnl_atomic: Option<i128>,
-    pub reason: String,
+#[doc = "Reputation Outcome."] pub struct ReputationOutcome {
+    #[doc = "Operation id."] pub operation_id: String,
+    #[doc = "Identity id."] pub identity_id: String,
+    #[doc = "Asset id."] pub asset_id: String,
+    #[doc = "Delta ppm."] pub delta_ppm: i64,
+    #[doc = "Success."] pub success: bool,
+    #[doc = "Pnl atomic."] pub pnl_atomic: Option<i128>,
+    #[doc = "Reason."] pub reason: String,
 }
-pub trait ReputationPort: Send + Sync + 'static {
-    fn snapshot(&self, identity_id: &str) -> Result<ReputationSnapshot, FilterError>;
-    fn record_outcome(&self, outcome: &ReputationOutcome) -> Result<(), FilterError>;
+#[doc = "Contract for reputation port."] pub trait ReputationPort: Send + Sync + 'static {
+    #[doc = "Snapshot."] fn snapshot(&self, identity_id: &str) -> Result<ReputationSnapshot, FilterError>;
+    #[doc = "Record outcome."] fn record_outcome(&self, outcome: &ReputationOutcome) -> Result<(), FilterError>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RiskFlag {
-    FilterDisabled,
-    AssetNotFound,
-    IssuanceAuthorityActive,
-    FreezeAuthorityActive,
-    CreatorThreat,
-    CreatorNegativeReputation,
-    CreatorLowActivity,
-    CreatorLargeHolding,
-    HolderConcentration,
-    AssetTooNew,
-    NearLifecycleTransition,
-    NoSocialPresence,
-    CreatorNewOrUnknown,
-    AnalysisError,
+#[doc = "Risk Flag."] pub enum RiskFlag {
+    #[doc = "Filter Disabled."] FilterDisabled,
+    #[doc = "Asset Not Found."] AssetNotFound,
+    #[doc = "Issuance Authority Active."] IssuanceAuthorityActive,
+    #[doc = "Freeze Authority Active."] FreezeAuthorityActive,
+    #[doc = "Creator Threat."] CreatorThreat,
+    #[doc = "Creator Negative Reputation."] CreatorNegativeReputation,
+    #[doc = "Creator Low Activity."] CreatorLowActivity,
+    #[doc = "Creator Large Holding."] CreatorLargeHolding,
+    #[doc = "Holder Concentration."] HolderConcentration,
+    #[doc = "Asset Too New."] AssetTooNew,
+    #[doc = "Near Lifecycle Transition."] NearLifecycleTransition,
+    #[doc = "No Social Presence."] NoSocialPresence,
+    #[doc = "Creator New Or Unknown."] CreatorNewOrUnknown,
+    #[doc = "Analysis Error."] AnalysisError,
 }
 #[derive(Clone, Debug)]
-pub struct AssetQualityAssessment {
-    pub safe: bool,
-    pub score_ppm: i64,
-    pub flags: Vec<RiskFlag>,
-    pub details: BTreeMap<String, String>,
-    pub latency_ms: u64,
+#[doc = "Asset Quality Assessment."] pub struct AssetQualityAssessment {
+    #[doc = "Safe."] pub safe: bool,
+    #[doc = "Score ppm."] pub score_ppm: i64,
+    #[doc = "Flags."] pub flags: Vec<RiskFlag>,
+    #[doc = "Details."] pub details: BTreeMap<String, String>,
+    #[doc = "Latency ms."] pub latency_ms: u64,
 }
 impl AssetQualityAssessment {
     fn fail_closed(flag: RiskFlag, detail: impl Into<String>, latency: Duration) -> Self {
@@ -194,38 +194,38 @@ impl AssetQualityAssessment {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct FilterStats {
-    pub total_checks: u64,
-    pub safe: u64,
-    pub flagged: u64,
-    pub errors: u64,
-    pub outcomes_recorded: u64,
+#[doc = "Filter Stats."] pub struct FilterStats {
+    #[doc = "Total checks."] pub total_checks: u64,
+    #[doc = "Safe."] pub safe: u64,
+    #[doc = "Flagged."] pub flagged: u64,
+    #[doc = "Errors."] pub errors: u64,
+    #[doc = "Outcomes recorded."] pub outcomes_recorded: u64,
 }
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    Initialized { enabled: bool, wall_ms: u64, mono_ms: u64 },
-    AssetAnalyzed { operation_id: String, asset_id: String,
-        creator_id: Option<String>, assessment: AssetQualityAssessment,
-        wall_ms: u64, mono_ms: u64 },
-    OutcomeRecorded { outcome: ReputationOutcome, wall_ms: u64, mono_ms: u64 },
-    Flushed { stats: FilterStats, wall_ms: u64, mono_ms: u64 },
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Initialized."] Initialized { #[doc = "Enabled."] enabled: bool, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Asset Analyzed."] AssetAnalyzed { #[doc = "Operation id."] operation_id: String, #[doc = "Asset id."] asset_id: String,
+        #[doc = "Creator id."] creator_id: Option<String>, #[doc = "Assessment."] assessment: AssetQualityAssessment,
+        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Outcome Recorded."] OutcomeRecorded { #[doc = "Outcome Recorded."] outcome: ReputationOutcome, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Flushed."] Flushed { #[doc = "Stats."] stats: FilterStats, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
 }
-pub trait Journal: Send + Sync + 'static {
-    fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), FilterError>;
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Append."] fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), FilterError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct FilterStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub enabled: bool,
-    pub shutting_down: bool,
-    pub analyzing: bool,
-    pub stats: FilterStats,
-    pub history_len: usize,
-    pub uptime_ms: u64,
-    pub wall_ms: u64,
+#[doc = "Filter Status."] pub struct FilterStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Enabled."] pub enabled: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Analyzing."] pub analyzing: bool,
+    #[doc = "Stats."] pub stats: FilterStats,
+    #[doc = "History len."] pub history_len: usize,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 struct State {
     stats: FilterStats,
@@ -237,7 +237,7 @@ struct State {
     flush_result: Option<Result<(), FilterError>>,
 }
 
-pub struct AssetQualityFilter {
+#[doc = "Asset Quality Filter."] pub struct AssetQualityFilter {
     metadata: Arc<dyn AssetMetadataSource>,
     reputation: Arc<dyn ReputationPort>,
     journal: Arc<dyn Journal>,
@@ -248,7 +248,7 @@ pub struct AssetQualityFilter {
     started: Instant,
 }
 impl AssetQualityFilter {
-    pub fn new(metadata: Arc<dyn AssetMetadataSource>, reputation: Arc<dyn ReputationPort>,
+    #[doc = "New."] pub fn new(metadata: Arc<dyn AssetMetadataSource>, reputation: Arc<dyn ReputationPort>,
         journal: Arc<dyn Journal>, policy: FilterPolicy) -> Result<Self, FilterError> {
         let policy = policy.validate()?;
         let filter = Self { metadata, reputation, journal, policy: policy.clone(),
@@ -263,7 +263,7 @@ impl AssetQualityFilter {
         Ok(filter)
     }
 
-    pub fn analyze(&self, request: &AssetAnalysisRequest)
+    #[doc = "Analyze."] pub fn analyze(&self, request: &AssetAnalysisRequest)
         -> Result<AssetQualityAssessment, FilterError> {
         self.ensure_running()?;
         validate_request(request, &self.policy)?;
@@ -390,7 +390,7 @@ impl AssetQualityFilter {
         Ok(assessment)
     }
 
-    pub fn record_outcome(&self, operation_id: &str, creator_id: &str,
+    #[doc = "Record outcome."] pub fn record_outcome(&self, operation_id: &str, creator_id: &str,
         asset_id: &str, success: bool, pnl_atomic: Option<i128>) -> Result<(), FilterError> {
         self.ensure_running()?;
         let operation_id = validated(operation_id, self.policy.max_identifier_len)?;
@@ -410,7 +410,7 @@ impl AssetQualityFilter {
         Ok(())
     }
 
-    pub fn status(&self) -> FilterStatus {
+    #[doc = "Status."] pub fn status(&self) -> FilterStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         FilterStatus { component: "AssetQualityFilter", version: VERSION,
             healthy: state.healthy && self.policy.enabled && !state.shutting_down,
@@ -420,7 +420,7 @@ impl AssetQualityFilter {
             wall_ms: unix_ms() }
     }
 
-    pub fn flush(&self) -> Result<(), FilterError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), FilterError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {

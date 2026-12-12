@@ -1,3 +1,4 @@
+//! Drawdown, leverage, obligations, and the cash buffer. Risk constrains a proposal; it does not broadcast one.
 #![forbid(unsafe_code)]
 
 pub mod risk_conductor;

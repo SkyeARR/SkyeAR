@@ -26,7 +26,6 @@
 //! object keys explicitly, rejects non-finite numeric results, bounds decision time,
 //! uses terminal idempotent shutdown, and avoids direct process exit or signal hooks.
 
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::error::Error;
 use std::fmt;
@@ -35,22 +34,22 @@ use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: &str = "2.9-rust";
+#[doc = "SCHEMA VERSION."] pub const SCHEMA_VERSION: &str = "2.9-rust";
 
 #[derive(Clone, Debug)]
-pub struct ReplayConfig {
-    pub max_report_entries: usize,
-    pub default_limit: usize,
-    pub oracle_history_per_asset: usize,
-    pub max_assets: usize,
-    pub pre_roll: Duration,
-    pub fuzzy_max_depth: usize,
-    pub error_threshold: usize,
-    pub max_line_bytes: usize,
-    pub max_event_bytes: usize,
-    pub decision_timeout: Duration,
-    pub journal_timeout: Duration,
-    pub max_identifier_len: usize,
+#[doc = "Replay Config."] pub struct ReplayConfig {
+    #[doc = "Max report entries."] pub max_report_entries: usize,
+    #[doc = "Default limit."] pub default_limit: usize,
+    #[doc = "Oracle history per asset."] pub oracle_history_per_asset: usize,
+    #[doc = "Max assets."] pub max_assets: usize,
+    #[doc = "Pre roll."] pub pre_roll: Duration,
+    #[doc = "Fuzzy max depth."] pub fuzzy_max_depth: usize,
+    #[doc = "Error threshold."] pub error_threshold: usize,
+    #[doc = "Max line bytes."] pub max_line_bytes: usize,
+    #[doc = "Max event bytes."] pub max_event_bytes: usize,
+    #[doc = "Decision timeout."] pub decision_timeout: Duration,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for ReplayConfig {
     fn default() -> Self {
@@ -89,18 +88,18 @@ impl ReplayConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput, Source, Parse, Timeout, Decision, ErrorThreshold,
-    Persistence, Capacity, ShuttingDown, Poisoned,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput, #[doc = "Source."] Source, #[doc = "Parse."] Parse, #[doc = "Timeout."] Timeout, #[doc = "Decision."] Decision, #[doc = "Error Threshold."] ErrorThreshold,
+    #[doc = "Persistence."] Persistence, #[doc = "Capacity."] Capacity, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned,
 }
 #[derive(Clone, Debug)]
-pub struct ReplayError {
-    pub kind: ErrorKind,
-    pub message: String,
-    pub retryable: bool,
+#[doc = "Replay Error."] pub struct ReplayError {
+    #[doc = "Kind."] pub kind: ErrorKind,
+    #[doc = "Message."] pub message: String,
+    #[doc = "Retryable."] pub retryable: bool,
 }
 impl ReplayError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(char_boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -117,30 +116,30 @@ impl fmt::Display for ReplayError {
 impl Error for ReplayError {}
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Value {
-    Null,
-    Bool(bool),
-    Integer(i128),
-    Float(f64),
-    String(String),
-    Array(Vec<Value>),
-    Object(BTreeMap<String, Value>),
+#[doc = "Value."] pub enum Value {
+    #[doc = "Null."] Null,
+    #[doc = "Bool."] Bool(bool),
+    #[doc = "Integer."] Integer(i128),
+    #[doc = "Float."] Float(f64),
+    #[doc = "String."] String(String),
+    #[doc = "Array."] Array(Vec<Value>),
+    #[doc = "Object."] Object(BTreeMap<String, Value>),
 }
 impl Value {
-    pub fn object(&self) -> Option<&BTreeMap<String, Value>> {
+    #[doc = "Object."] pub fn object(&self) -> Option<&BTreeMap<String, Value>> {
         if let Self::Object(value) = self { Some(value) } else { None }
     }
-    pub fn get(&self, key: &str) -> Option<&Value> { self.object()?.get(key) }
-    pub fn as_str(&self) -> Option<&str> {
+    #[doc = "Get."] pub fn get(&self, key: &str) -> Option<&Value> { self.object()?.get(key) }
+    #[doc = "As str."] pub fn as_str(&self) -> Option<&str> {
         if let Self::String(value) = self { Some(value) } else { None }
     }
-    pub fn as_u64(&self) -> Option<u64> {
+    #[doc = "As u64."] pub fn as_u64(&self) -> Option<u64> {
         match self {
             Self::Integer(value) if *value >= 0 => u64::try_from(*value).ok(),
             _ => None,
         }
     }
-    pub fn as_f64(&self) -> Option<f64> {
+    #[doc = "As f64."] pub fn as_f64(&self) -> Option<f64> {
         match self {
             Self::Integer(value) => Some(*value as f64),
             Self::Float(value) if value.is_finite() => Some(*value),
@@ -149,20 +148,20 @@ impl Value {
     }
 }
 
-pub trait EventDecoder: Send + Sync + 'static {
-    fn decode(&self, line: &[u8]) -> Result<Value, ReplayError>;
+#[doc = "Contract for event decoder."] pub trait EventDecoder: Send + Sync + 'static {
+    #[doc = "Decode."] fn decode(&self, line: &[u8]) -> Result<Value, ReplayError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct JournalFileMeta {
-    pub id: String,
-    pub start_ts: u64,
-    pub end_ts: Option<u64>,
-    pub compressed: bool,
-    pub size_bytes: u64,
+#[doc = "Journal File Meta."] pub struct JournalFileMeta {
+    #[doc = "Id."] pub id: String,
+    #[doc = "Start ts."] pub start_ts: u64,
+    #[doc = "End ts."] pub end_ts: Option<u64>,
+    #[doc = "Compressed."] pub compressed: bool,
+    #[doc = "Size bytes."] pub size_bytes: u64,
 }
-pub trait JournalSource: Send + Sync + 'static {
-    fn list(&self) -> Result<Vec<JournalFileMeta>, ReplayError>;
+#[doc = "Contract for journal source."] pub trait JournalSource: Send + Sync + 'static {
+    #[doc = "List."] fn list(&self) -> Result<Vec<JournalFileMeta>, ReplayError>;
     /// Implementations must resolve `id` within a sandboxed journal root and reject
     /// traversal, symlinks escaping that root, unsupported compression, and files
     /// whose actual metadata does not match the listed entry.
@@ -170,15 +169,15 @@ pub trait JournalSource: Send + Sync + 'static {
 }
 
 #[derive(Clone, Debug)]
-pub struct ReplayOptions {
-    pub type_filter: Option<String>,
-    pub since: Option<u64>,
-    pub until: Option<u64>,
-    pub limit: Option<usize>,
-    pub epsilon: f64,
-    pub pre_roll: Option<Duration>,
-    pub risk_free_rate: f64,
-    pub trading_periods_per_year: u64,
+#[doc = "Replay Options."] pub struct ReplayOptions {
+    #[doc = "Filter."] pub type_filter: Option<String>,
+    #[doc = "Since."] pub since: Option<u64>,
+    #[doc = "Until."] pub until: Option<u64>,
+    #[doc = "Limit."] pub limit: Option<usize>,
+    #[doc = "Epsilon."] pub epsilon: f64,
+    #[doc = "Pre roll."] pub pre_roll: Option<Duration>,
+    #[doc = "Risk free rate."] pub risk_free_rate: f64,
+    #[doc = "Trading periods per year."] pub trading_periods_per_year: u64,
 }
 impl Default for ReplayOptions {
     fn default() -> Self {
@@ -189,79 +188,79 @@ impl Default for ReplayOptions {
 }
 
 #[derive(Clone, Debug)]
-pub struct ReplayEvent {
-    pub raw: Value,
-    pub timestamp_ms: u64,
-    pub event_type: Option<String>,
-    pub chain: String,
-    pub mint: Option<String>,
+#[doc = "Replay Event."] pub struct ReplayEvent {
+    #[doc = "Raw."] pub raw: Value,
+    #[doc = "Timestamp ms."] pub timestamp_ms: u64,
+    #[doc = "Event type."] pub event_type: Option<String>,
+    #[doc = "Chain."] pub chain: String,
+    #[doc = "Mint."] pub mint: Option<String>,
 }
 #[derive(Clone, Debug)]
-pub struct ReplayContext {
-    pub replay_timestamp_ms: u64,
-    pub is_replay: bool,
+#[doc = "Replay Context."] pub struct ReplayContext {
+    #[doc = "Replay timestamp ms."] pub replay_timestamp_ms: u64,
+    #[doc = "Is replay."] pub is_replay: bool,
     oracle: Arc<Mutex<VirtualPriceOracle>>,
     chain: String,
 }
 impl ReplayContext {
-    pub fn get_price_at(&self, mint: &str, include_current: bool) -> Option<f64> {
+    #[doc = "Get price at."] pub fn get_price_at(&self, mint: &str, include_current: bool) -> Option<f64> {
         self.oracle.lock().ok()?.get_price_at(&self.chain, mint, self.replay_timestamp_ms, include_current)
     }
 }
-pub trait DecisionFunction: Send + Sync + 'static {
-    fn decide(&self, event: ReplayEvent, context: ReplayContext) -> Result<Value, ReplayError>;
+#[doc = "Contract for decision function."] pub trait DecisionFunction: Send + Sync + 'static {
+    #[doc = "Decide."] fn decide(&self, event: ReplayEvent, context: ReplayContext) -> Result<Value, ReplayError>;
 }
 
 #[derive(Clone, Debug)]
-pub enum ReportStatus { Diff, Error }
+#[doc = "Report Status."] pub enum ReportStatus { #[doc = "Diff."] Diff, #[doc = "Error."] Error }
 #[derive(Clone, Debug)]
-pub struct ReportEntry {
-    pub timestamp_ms: u64,
-    pub event_type: Option<String>,
-    pub status: ReportStatus,
-    pub message: Option<String>,
-    pub recorded: Option<Value>,
-    pub replayed: Option<Value>,
-    pub drift: Option<f64>,
+#[doc = "Report Entry."] pub struct ReportEntry {
+    #[doc = "Timestamp ms."] pub timestamp_ms: u64,
+    #[doc = "Event type."] pub event_type: Option<String>,
+    #[doc = "Status."] pub status: ReportStatus,
+    #[doc = "Message."] pub message: Option<String>,
+    #[doc = "Recorded."] pub recorded: Option<Value>,
+    #[doc = "Replayed."] pub replayed: Option<Value>,
+    #[doc = "Drift."] pub drift: Option<f64>,
 }
 #[derive(Clone, Debug, Default)]
-pub struct ReplaySummary {
-    pub processed: usize,
-    pub passed: usize,
-    pub diffs: usize,
-    pub errors: usize,
-    pub pass_rate_bps: u16,
-    pub avg_drift_ms: f64,
-    pub drift_std_dev_ms: f64,
-    pub drift_count: u64,
-    pub sharpe_ratio: f64,
-    pub mean_return: f64,
-    pub return_count: u64,
-    pub files_scanned: usize,
-    pub files_skipped: usize,
-    pub duration_ms: u64,
+#[doc = "Replay Summary."] pub struct ReplaySummary {
+    #[doc = "Processed."] pub processed: usize,
+    #[doc = "Passed."] pub passed: usize,
+    #[doc = "Diffs."] pub diffs: usize,
+    #[doc = "Errors."] pub errors: usize,
+    #[doc = "Pass rate bps."] pub pass_rate_bps: u16,
+    #[doc = "Avg drift ms."] pub avg_drift_ms: f64,
+    #[doc = "Drift std dev ms."] pub drift_std_dev_ms: f64,
+    #[doc = "Drift count."] pub drift_count: u64,
+    #[doc = "Sharpe ratio."] pub sharpe_ratio: f64,
+    #[doc = "Mean return."] pub mean_return: f64,
+    #[doc = "Return count."] pub return_count: u64,
+    #[doc = "Files scanned."] pub files_scanned: usize,
+    #[doc = "Files skipped."] pub files_skipped: usize,
+    #[doc = "Duration ms."] pub duration_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub struct ReplayResult { pub summary: ReplaySummary, pub report: Vec<ReportEntry> }
+#[doc = "Replay Result."] pub struct ReplayResult { #[doc = "Summary."] pub summary: ReplaySummary, #[doc = "Report."] pub report: Vec<ReportEntry> }
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    ReplayCompleted { version: &'static str, summary: ReplaySummary, wall_ms: u64 },
-    Flush { version: &'static str, total_replays: u64, wall_ms: u64 },
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Replay Completed."] ReplayCompleted { #[doc = "Version."] version: &'static str, #[doc = "Summary."] summary: ReplaySummary, #[doc = "Wall ms."] wall_ms: u64 },
+    #[doc = "Flush."] Flush { #[doc = "Version."] version: &'static str, #[doc = "Total replays."] total_replays: u64, #[doc = "Wall ms."] wall_ms: u64 },
 }
-pub trait AuditJournal: Send + Sync + 'static {
-    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), ReplayError>;
-    fn flush(&self, timeout: Duration) -> Result<(), ReplayError>;
+#[doc = "Contract for audit journal."] pub trait AuditJournal: Send + Sync + 'static {
+    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), ReplayError>;
+    #[doc = "Flush."] fn flush(&self, timeout: Duration) -> Result<(), ReplayError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct ReplayStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub initialized: bool,
-    pub total_replays: u64,
-    pub uptime_ms: u64,
-    pub wall_clock_ms: u64,
+#[doc = "Replay Status."] pub struct ReplayStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Initialized."] pub initialized: bool,
+    #[doc = "Total replays."] pub total_replays: u64,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall clock ms."] pub wall_clock_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -335,12 +334,12 @@ struct State {
     active_replays: usize,
 }
 
-pub struct ReplayEngine<S: JournalSource, D: EventDecoder, J: AuditJournal> {
+#[doc = "Replay Engine."] pub struct ReplayEngine<S: JournalSource, D: EventDecoder, J: AuditJournal> {
     source: Arc<S>, decoder: Arc<D>, journal: Arc<J>, config: ReplayConfig,
     state: Mutex<State>, state_cv: Condvar, started: Instant,
 }
 impl<S: JournalSource, D: EventDecoder, J: AuditJournal> ReplayEngine<S, D, J> {
-    pub fn new(source: Arc<S>, decoder: Arc<D>, journal: Arc<J>, config: ReplayConfig)
+    #[doc = "New."] pub fn new(source: Arc<S>, decoder: Arc<D>, journal: Arc<J>, config: ReplayConfig)
         -> Result<Self, ReplayError>
     {
         let config = config.validate()?;
@@ -352,7 +351,7 @@ impl<S: JournalSource, D: EventDecoder, J: AuditJournal> ReplayEngine<S, D, J> {
             state_cv: Condvar::new(), started: Instant::now() })
     }
 
-    pub fn replay(&self, options: ReplayOptions, decision: Arc<dyn DecisionFunction>)
+    #[doc = "Replay."] pub fn replay(&self, options: ReplayOptions, decision: Arc<dyn DecisionFunction>)
         -> Result<ReplayResult, ReplayError>
     {
         let options = self.validate_options(options)?;
@@ -471,7 +470,7 @@ impl<S: JournalSource, D: EventDecoder, J: AuditJournal> ReplayEngine<S, D, J> {
         Ok(ReplayResult { summary, report })
     }
 
-    pub fn status(&self) -> ReplayStatus {
+    #[doc = "Status."] pub fn status(&self) -> ReplayStatus {
         let state = match self.state.lock() { Ok(v) => v, Err(e) => e.into_inner() };
         ReplayStatus { component: "ReplayEngine", version: SCHEMA_VERSION,
             healthy: state.initialized && !state.shutting_down,
@@ -479,7 +478,7 @@ impl<S: JournalSource, D: EventDecoder, J: AuditJournal> ReplayEngine<S, D, J> {
             uptime_ms: millis(self.started.elapsed()), wall_clock_ms: unix_ms() }
     }
 
-    pub fn flush(&self) -> Result<(), ReplayError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), ReplayError> {
         {
             let mut state = self.state.lock().map_err(poison)?;
             while state.flush_in_progress && !state.flushed {

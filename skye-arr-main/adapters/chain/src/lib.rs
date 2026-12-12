@@ -1,7 +1,11 @@
+//! Bitcoin, Ethereum, and shared chain adapters. Live broadcast stays closed until an executor is supplied.
 #![forbid(unsafe_code)]
 
+#[allow(non_snake_case)]
 pub mod Bitcoinchainadapter;
+#[allow(non_snake_case)]
 pub mod ChainExecutionAdapter;
+#[allow(non_snake_case)]
 pub mod EthChainAdapter;
 pub mod priority_lane_strategy_v2;
 

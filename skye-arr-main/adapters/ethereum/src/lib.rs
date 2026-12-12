@@ -1,5 +1,7 @@
+//! Ethereum identity and fee estimates. Execution methods refuse until an executor is supplied.
 #![forbid(unsafe_code)]
 
+#[allow(non_snake_case)]
 pub mod Etherumadapter;
 
 pub use Etherumadapter::SCHEMA_VERSION;

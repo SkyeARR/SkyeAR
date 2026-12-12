@@ -1,3 +1,4 @@
+//! Shared identity, buffers, and numeric helpers. This crate does not open a socket or sign a transaction.
 #![forbid(unsafe_code)]
 
 pub mod skyebase;

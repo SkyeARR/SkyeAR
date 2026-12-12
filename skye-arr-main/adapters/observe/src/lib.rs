@@ -1,3 +1,4 @@
+//! Observation and red-team MCP adapters. Red-team reads stay behind the simulation gate. core-pq is off.
 #![forbid(unsafe_code)]
 
 pub mod core_mcp_adapter;

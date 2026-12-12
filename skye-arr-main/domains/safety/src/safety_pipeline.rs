@@ -5,16 +5,16 @@ pub use port_chain::{seal_authorized, AuthorizedPlan, ChainExecutor};
 pub use port_driving::{PipelineError, Proposal};
 pub use port_journal::ExecutionJournal;
 
-pub trait ProposalSource {
-    fn propose(&self) -> Result<Proposal, PipelineError>;
+#[doc = "Contract for proposal source."] pub trait ProposalSource {
+    #[doc = "Propose."] fn propose(&self) -> Result<Proposal, PipelineError>;
 }
 
-pub trait RiskEvaluator {
-    fn evaluate(&self, proposal: &Proposal) -> Result<bool, PipelineError>;
+#[doc = "Contract for risk evaluator."] pub trait RiskEvaluator {
+    #[doc = "Evaluate."] fn evaluate(&self, proposal: &Proposal) -> Result<bool, PipelineError>;
 }
 
-pub trait SafetyAuthority {
-    fn authorize(&self, proposal: &Proposal) -> Result<bool, PipelineError>;
+#[doc = "Contract for safety authority."] pub trait SafetyAuthority {
+    #[doc = "Authorize."] fn authorize(&self, proposal: &Proposal) -> Result<bool, PipelineError>;
 }
 
 /// Proposes, checks risk, obtains safety authorization, durably records intent,

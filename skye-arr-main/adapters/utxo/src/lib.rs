@@ -1,3 +1,4 @@
+//! UTXO routing. Empty or refused transactions are not broadcast.
 #![forbid(unsafe_code)]
 
 pub mod utxo_rpc_adapter;

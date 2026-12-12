@@ -13,24 +13,24 @@ use std::error::Error;
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct WelfordSnapshot {
-    pub count: u64,
-    pub mean: f64,
-    pub m2: f64,
+#[doc = "Welford Snapshot."] pub struct WelfordSnapshot {
+    #[doc = "Count."] pub count: u64,
+    #[doc = "Mean."] pub mean: f64,
+    #[doc = "M2."] pub m2: f64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WelfordErrorKind {
-    NonFiniteSample,
-    CountOverflow,
-    InvalidSnapshot,
-    NumericOverflow,
+#[doc = "Welford Error Kind."] pub enum WelfordErrorKind {
+    #[doc = "Non Finite Sample."] NonFiniteSample,
+    #[doc = "Count Overflow."] CountOverflow,
+    #[doc = "Invalid Snapshot."] InvalidSnapshot,
+    #[doc = "Numeric Overflow."] NumericOverflow,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct WelfordError {
-    pub kind: WelfordErrorKind,
-    pub message: &'static str,
+#[doc = "Welford Error."] pub struct WelfordError {
+    #[doc = "Kind."] pub kind: WelfordErrorKind,
+    #[doc = "Message."] pub message: &'static str,
 }
 impl WelfordError {
     const fn new(kind: WelfordErrorKind, message: &'static str) -> Self {
@@ -45,18 +45,18 @@ impl fmt::Display for WelfordError {
 impl Error for WelfordError {}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct WelfordAccumulator {
+#[doc = "Welford Accumulator."] pub struct WelfordAccumulator {
     count: u64,
     mean: f64,
     m2: f64,
 }
 
 impl WelfordAccumulator {
-    pub const fn new() -> Self {
+    #[doc = "Fn."] pub const fn new() -> Self {
         Self { count: 0, mean: 0.0, m2: 0.0 }
     }
 
-    pub fn push(&mut self, sample: f64) -> Result<(), WelfordError> {
+    #[doc = "Push."] pub fn push(&mut self, sample: f64) -> Result<(), WelfordError> {
         if !sample.is_finite() {
             return Err(WelfordError::new(
                 WelfordErrorKind::NonFiniteSample,
@@ -84,7 +84,7 @@ impl WelfordAccumulator {
         Ok(())
     }
 
-    pub fn extend<I>(&mut self, samples: I) -> Result<(), WelfordError>
+    #[doc = "Extend."] pub fn extend<I>(&mut self, samples: I) -> Result<(), WelfordError>
     where
         I: IntoIterator<Item = f64>,
     {
@@ -94,15 +94,15 @@ impl WelfordAccumulator {
         Ok(())
     }
 
-    pub const fn count(&self) -> u64 {
+    #[doc = "Fn."] pub const fn count(&self) -> u64 {
         self.count
     }
 
-    pub fn mean(&self) -> f64 {
+    #[doc = "Mean."] pub fn mean(&self) -> f64 {
         if self.count == 0 { 0.0 } else { self.mean }
     }
 
-    pub fn variance(&self) -> f64 {
+    #[doc = "Variance."] pub fn variance(&self) -> f64 {
         if self.count > 1 {
             normalize_m2(self.m2) / (self.count - 1) as f64
         } else {
@@ -110,7 +110,7 @@ impl WelfordAccumulator {
         }
     }
 
-    pub fn population_variance(&self) -> f64 {
+    #[doc = "Population variance."] pub fn population_variance(&self) -> f64 {
         if self.count > 0 {
             normalize_m2(self.m2) / self.count as f64
         } else {
@@ -118,11 +118,11 @@ impl WelfordAccumulator {
         }
     }
 
-    pub fn std_dev(&self) -> f64 {
+    #[doc = "Std dev."] pub fn std_dev(&self) -> f64 {
         self.variance().max(0.0).sqrt()
     }
 
-    pub fn snapshot(&self) -> WelfordSnapshot {
+    #[doc = "Snapshot."] pub fn snapshot(&self) -> WelfordSnapshot {
         WelfordSnapshot {
             count: self.count,
             mean: self.mean(),
@@ -130,7 +130,7 @@ impl WelfordAccumulator {
         }
     }
 
-    pub fn from_snapshot(snapshot: WelfordSnapshot) -> Result<Self, WelfordError> {
+    #[doc = "From snapshot."] pub fn from_snapshot(snapshot: WelfordSnapshot) -> Result<Self, WelfordError> {
         validate_snapshot(snapshot)?;
         if snapshot.count == 0 {
             return Ok(Self::new());
@@ -142,7 +142,7 @@ impl WelfordAccumulator {
         })
     }
 
-    pub fn reset(&mut self) {
+    #[doc = "Reset."] pub fn reset(&mut self) {
         *self = Self::new();
     }
 }

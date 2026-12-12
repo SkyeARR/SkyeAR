@@ -1,3 +1,4 @@
+//! Stop rules for the desk. A plan is journaled here before it can be sealed, and only a sealed plan may be executed.
 #![forbid(unsafe_code)]
 
 pub mod integrity_verifier;

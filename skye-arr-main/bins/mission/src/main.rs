@@ -1,3 +1,4 @@
+//! Mission process. --dry-run verifies a dual-signed manifest, journals, and returns. Any other mode is a configuration error.
 #![forbid(unsafe_code)]
 
 mod dry_run;

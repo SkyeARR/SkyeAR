@@ -1,3 +1,4 @@
+//! Desk process. It boots in-memory Solana, Bitcoin, and Ethereum factories, runs one safety-pipeline pass, and refuses broadcast and execute on those adapters.
 mod adapter_registry;
 mod app;
 mod bootstrap;

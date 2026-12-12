@@ -14,27 +14,27 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "2.0-rust";
-pub const PPM_SCALE: i64 = 1_000_000;
+#[doc = "VERSION."] pub const VERSION: &str = "2.0-rust";
+#[doc = "PPM SCALE."] pub const PPM_SCALE: i64 = 1_000_000;
 
 #[derive(Clone, Debug)]
-pub struct HarnessPolicy {
-    pub initial_capital_atomic: u128,
-    pub target_profit_atomic: i128,
-    pub minimum_reserve_atomic: u128,
-    pub emergency_minimum_atomic: u128,
-    pub dead_man_timeout: Duration,
-    pub restart_cooldown: Duration,
-    pub restart_backoff_base: Duration,
-    pub restart_backoff_cap: Duration,
-    pub maximum_restarts: u32,
-    pub telemetry_interval: Duration,
-    pub balance_verification_interval: Duration,
-    pub shutdown_grace: Duration,
-    pub journal_timeout: Duration,
-    pub emergency_capacity: usize,
-    pub telemetry_history_capacity: usize,
-    pub max_identifier_len: usize,
+#[doc = "Harness Policy."] pub struct HarnessPolicy {
+    #[doc = "Initial capital atomic."] pub initial_capital_atomic: u128,
+    #[doc = "Target profit atomic."] pub target_profit_atomic: i128,
+    #[doc = "Minimum reserve atomic."] pub minimum_reserve_atomic: u128,
+    #[doc = "Emergency minimum atomic."] pub emergency_minimum_atomic: u128,
+    #[doc = "Dead man timeout."] pub dead_man_timeout: Duration,
+    #[doc = "Restart cooldown."] pub restart_cooldown: Duration,
+    #[doc = "Restart backoff base."] pub restart_backoff_base: Duration,
+    #[doc = "Restart backoff cap."] pub restart_backoff_cap: Duration,
+    #[doc = "Maximum restarts."] pub maximum_restarts: u32,
+    #[doc = "Telemetry interval."] pub telemetry_interval: Duration,
+    #[doc = "Balance verification interval."] pub balance_verification_interval: Duration,
+    #[doc = "Shutdown grace."] pub shutdown_grace: Duration,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Emergency capacity."] pub emergency_capacity: usize,
+    #[doc = "Telemetry history capacity."] pub telemetry_history_capacity: usize,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for HarnessPolicy {
     fn default() -> Self {
@@ -80,14 +80,14 @@ impl HarnessPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput, Preflight, Spawn, Supervision, CapitalBreach, DeadMan,
-    Dependency, Persistence, Capacity, ShuttingDown, Poisoned,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput, #[doc = "Preflight."] Preflight, #[doc = "Spawn."] Spawn, #[doc = "Supervision."] Supervision, #[doc = "Capital Breach."] CapitalBreach, #[doc = "Dead Man."] DeadMan,
+    #[doc = "Dependency."] Dependency, #[doc = "Persistence."] Persistence, #[doc = "Capacity."] Capacity, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned,
 }
 #[derive(Clone, Debug)]
-pub struct HarnessError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+#[doc = "Harness Error."] pub struct HarnessError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
 impl HarnessError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -104,149 +104,149 @@ impl fmt::Display for HarnessError {
 impl Error for HarnessError {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum HarnessPhase { Idle, Starting, Running, Backoff, Success, Breach, Stopping, Stopped }
+#[doc = "Harness Phase."] pub enum HarnessPhase { #[doc = "Idle."] Idle, #[doc = "Starting."] Starting, #[doc = "Running."] Running, #[doc = "Backoff."] Backoff, #[doc = "Success."] Success, #[doc = "Breach."] Breach, #[doc = "Stopping."] Stopping, #[doc = "Stopped."] Stopped }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StopMode { Graceful, Immediate }
+#[doc = "Stop Mode."] pub enum StopMode { #[doc = "Graceful."] Graceful, #[doc = "Immediate."] Immediate }
 #[derive(Clone, Debug)]
-pub struct ProcessSpec {
-    pub executable: String,
-    pub arguments: Vec<String>,
-    pub environment_profile: String,
-    pub cpu_affinity: Option<Vec<usize>>,
-    pub detached: bool,
+#[doc = "Process Spec."] pub struct ProcessSpec {
+    #[doc = "Executable."] pub executable: String,
+    #[doc = "Arguments."] pub arguments: Vec<String>,
+    #[doc = "Environment profile."] pub environment_profile: String,
+    #[doc = "Cpu affinity."] pub cpu_affinity: Option<Vec<usize>>,
+    #[doc = "Detached."] pub detached: bool,
 }
 #[derive(Clone, Debug)]
-pub struct ProcessReceipt { pub process_id: u64, pub started_wall_ms: u64 }
+#[doc = "Process Receipt."] pub struct ProcessReceipt { #[doc = "Process id."] pub process_id: u64, #[doc = "Started wall ms."] pub started_wall_ms: u64 }
 #[derive(Clone, Debug)]
-pub struct ProcessStatus {
-    pub process_id: Option<u64>,
-    pub alive: bool,
-    pub exit_code: Option<i32>,
-    pub last_heartbeat_wall_ms: Option<u64>,
+#[doc = "Process Status."] pub struct ProcessStatus {
+    #[doc = "Process id."] pub process_id: Option<u64>,
+    #[doc = "Alive."] pub alive: bool,
+    #[doc = "Exit code."] pub exit_code: Option<i32>,
+    #[doc = "Last heartbeat wall ms."] pub last_heartbeat_wall_ms: Option<u64>,
 }
-pub trait ProcessSupervisor: Send + Sync + 'static {
-    fn spawn(&self, spec: &ProcessSpec) -> Result<ProcessReceipt, HarnessError>;
-    fn status(&self) -> Result<ProcessStatus, HarnessError>;
-    fn stop(&self, mode: StopMode, grace: Duration) -> Result<(), HarnessError>;
-    fn compact_logs(&self) -> Result<(), HarnessError>;
+#[doc = "Contract for process supervisor."] pub trait ProcessSupervisor: Send + Sync + 'static {
+    #[doc = "Spawn."] fn spawn(&self, spec: &ProcessSpec) -> Result<ProcessReceipt, HarnessError>;
+    #[doc = "Status."] fn status(&self) -> Result<ProcessStatus, HarnessError>;
+    #[doc = "Stop."] fn stop(&self, mode: StopMode, grace: Duration) -> Result<(), HarnessError>;
+    #[doc = "Compact logs."] fn compact_logs(&self) -> Result<(), HarnessError>;
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct TelemetryFrame {
-    pub balance_atomic: u128,
-    pub cumulative_pnl_atomic: i128,
-    pub total_trades: u64,
-    pub win_rate_ppm: i64,
-    pub drawdown_atomic: u128,
-    pub rival_count: u64,
-    pub suggested_tip_atomic: u128,
-    pub toxicity_ppm: i64,
-    pub clock_drift_ms: i64,
-    pub consensus_score_ppm: Option<i64>,
-    pub sequence: u64,
-    pub observed_wall_ms: u64,
+#[doc = "Telemetry Frame."] pub struct TelemetryFrame {
+    #[doc = "Balance atomic."] pub balance_atomic: u128,
+    #[doc = "Cumulative pnl atomic."] pub cumulative_pnl_atomic: i128,
+    #[doc = "Total trades."] pub total_trades: u64,
+    #[doc = "Win rate ppm."] pub win_rate_ppm: i64,
+    #[doc = "Drawdown atomic."] pub drawdown_atomic: u128,
+    #[doc = "Rival count."] pub rival_count: u64,
+    #[doc = "Suggested tip atomic."] pub suggested_tip_atomic: u128,
+    #[doc = "Toxicity ppm."] pub toxicity_ppm: i64,
+    #[doc = "Clock drift ms."] pub clock_drift_ms: i64,
+    #[doc = "Consensus score ppm."] pub consensus_score_ppm: Option<i64>,
+    #[doc = "Sequence."] pub sequence: u64,
+    #[doc = "Observed wall ms."] pub observed_wall_ms: u64,
 }
-pub trait TelemetrySource: Send + Sync + 'static {
-    fn poll(&self) -> Result<Option<TelemetryFrame>, HarnessError>;
+#[doc = "Contract for telemetry source."] pub trait TelemetrySource: Send + Sync + 'static {
+    #[doc = "Poll."] fn poll(&self) -> Result<Option<TelemetryFrame>, HarnessError>;
 }
-pub trait BalanceVerifier: Send + Sync + 'static {
-    fn verified_balance(&self) -> Result<u128, HarnessError>;
+#[doc = "Contract for balance verifier."] pub trait BalanceVerifier: Send + Sync + 'static {
+    #[doc = "Verified balance."] fn verified_balance(&self) -> Result<u128, HarnessError>;
 }
-pub trait NativeAcceleration: Send + Sync + 'static {
-    fn active(&self) -> bool;
-    fn suggested_tip(&self, frame: &TelemetryFrame) -> Result<u128, HarnessError>;
-    fn toxicity_ppm(&self, frame: &TelemetryFrame) -> Result<i64, HarnessError>;
-    fn flush(&self) -> Result<(), HarnessError>;
-}
-
-#[derive(Clone, Debug)]
-pub enum ControlCommand {
-    Start,
-    Stop,
-    Restart,
-    Status,
-    InjectFault { scenario: String },
-    CompactLogs,
-}
-#[derive(Clone, Debug)]
-pub struct CommandResult { pub accepted: bool, pub message: String }
-pub trait ControlBridge: Send + Sync + 'static {
-    fn publish_status(&self, status: &HarnessStatus) -> Result<(), HarnessError>;
-    fn publish_telemetry(&self, frame: &HarnessTelemetry) -> Result<(), HarnessError>;
-}
-pub trait FaultInjector: Send + Sync + 'static {
-    fn inject(&self, scenario: &str) -> Result<(), HarnessError>;
+#[doc = "Contract for native acceleration."] pub trait NativeAcceleration: Send + Sync + 'static {
+    #[doc = "Active."] fn active(&self) -> bool;
+    #[doc = "Suggested tip."] fn suggested_tip(&self, frame: &TelemetryFrame) -> Result<u128, HarnessError>;
+    #[doc = "Toxicity ppm."] fn toxicity_ppm(&self, frame: &TelemetryFrame) -> Result<i64, HarnessError>;
+    #[doc = "Flush."] fn flush(&self) -> Result<(), HarnessError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct StoredHarnessState {
-    pub version: &'static str,
-    pub cumulative_pnl_atomic: i128,
-    pub total_trades: u64,
-    pub wins: u64,
-    pub losses: u64,
-    pub peak_pnl_atomic: i128,
-    pub maximum_drawdown_atomic: u128,
-    pub restart_count: u32,
-    pub saved_wall_ms: u64,
+#[doc = "Control Command."] pub enum ControlCommand {
+    #[doc = "Start."] Start,
+    #[doc = "Stop."] Stop,
+    #[doc = "Restart."] Restart,
+    #[doc = "Status."] Status,
+    #[doc = "Inject Fault."] InjectFault { #[doc = "Scenario."] scenario: String },
+    #[doc = "Compact Logs."] CompactLogs,
 }
-pub trait HarnessStateStore: Send + Sync + 'static {
-    fn load(&self, timeout: Duration) -> Result<Option<StoredHarnessState>, HarnessError>;
-    fn save_atomic(&self, state: &StoredHarnessState, timeout: Duration)
+#[derive(Clone, Debug)]
+#[doc = "Command Result."] pub struct CommandResult { #[doc = "Accepted."] pub accepted: bool, #[doc = "Message."] pub message: String }
+#[doc = "Contract for control bridge."] pub trait ControlBridge: Send + Sync + 'static {
+    #[doc = "Publish status."] fn publish_status(&self, status: &HarnessStatus) -> Result<(), HarnessError>;
+    #[doc = "Publish telemetry."] fn publish_telemetry(&self, frame: &HarnessTelemetry) -> Result<(), HarnessError>;
+}
+#[doc = "Contract for fault injector."] pub trait FaultInjector: Send + Sync + 'static {
+    #[doc = "Inject."] fn inject(&self, scenario: &str) -> Result<(), HarnessError>;
+}
+
+#[derive(Clone, Debug)]
+#[doc = "Stored Harness State."] pub struct StoredHarnessState {
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Cumulative pnl atomic."] pub cumulative_pnl_atomic: i128,
+    #[doc = "Total trades."] pub total_trades: u64,
+    #[doc = "Wins."] pub wins: u64,
+    #[doc = "Losses."] pub losses: u64,
+    #[doc = "Peak pnl atomic."] pub peak_pnl_atomic: i128,
+    #[doc = "Maximum drawdown atomic."] pub maximum_drawdown_atomic: u128,
+    #[doc = "Restart count."] pub restart_count: u32,
+    #[doc = "Saved wall ms."] pub saved_wall_ms: u64,
+}
+#[doc = "Contract for harness state store."] pub trait HarnessStateStore: Send + Sync + 'static {
+    #[doc = "Load."] fn load(&self, timeout: Duration) -> Result<Option<StoredHarnessState>, HarnessError>;
+    #[doc = "Save atomic."] fn save_atomic(&self, state: &StoredHarnessState, timeout: Duration)
         -> Result<(), HarnessError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct HarnessTelemetry {
-    pub frame: TelemetryFrame,
-    pub phase: HarnessPhase,
-    pub process_id: Option<u64>,
-    pub restart_count: u32,
-    pub dead_man_ok: bool,
-    pub acceleration_active: bool,
-    pub progress_ppm: i64,
-    pub uptime_ms: u64,
-    pub wall_ms: u64,
+#[doc = "Harness Telemetry."] pub struct HarnessTelemetry {
+    #[doc = "Frame."] pub frame: TelemetryFrame,
+    #[doc = "Phase."] pub phase: HarnessPhase,
+    #[doc = "Process id."] pub process_id: Option<u64>,
+    #[doc = "Restart count."] pub restart_count: u32,
+    #[doc = "Dead man ok."] pub dead_man_ok: bool,
+    #[doc = "Acceleration active."] pub acceleration_active: bool,
+    #[doc = "Progress ppm."] pub progress_ppm: i64,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    Initialized { phase: HarnessPhase, wall_ms: u64, mono_ms: u64 },
-    ProcessStarted { process_id: u64, restart_count: u32, wall_ms: u64, mono_ms: u64 },
-    ProcessStopped { mode: StopMode, wall_ms: u64, mono_ms: u64 },
-    RestartScheduled { attempt: u32, backoff_ms: u64, wall_ms: u64, mono_ms: u64 },
-    Telemetry { telemetry: HarnessTelemetry },
-    CapitalBreach { balance_atomic: u128, threshold_atomic: u128, wall_ms: u64, mono_ms: u64 },
-    TargetReached { pnl_atomic: i128, target_atomic: i128, wall_ms: u64, mono_ms: u64 },
-    DeadManTriggered { idle_ms: u64, wall_ms: u64, mono_ms: u64 },
-    CommandHandled { command: String, accepted: bool, wall_ms: u64, mono_ms: u64 },
-    Flushed { phase: HarnessPhase, restart_count: u32, wall_ms: u64, mono_ms: u64 },
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Initialized."] Initialized { #[doc = "Phase."] phase: HarnessPhase, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Process Started."] ProcessStarted { #[doc = "Process id."] process_id: u64, #[doc = "Restart count."] restart_count: u32, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Process Stopped."] ProcessStopped { #[doc = "Mode."] mode: StopMode, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Restart Scheduled."] RestartScheduled { #[doc = "Attempt."] attempt: u32, #[doc = "Backoff ms."] backoff_ms: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Telemetry."] Telemetry { #[doc = "Telemetry."] telemetry: HarnessTelemetry },
+    #[doc = "Capital Breach."] CapitalBreach { #[doc = "Balance atomic."] balance_atomic: u128, #[doc = "Threshold atomic."] threshold_atomic: u128, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Target Reached."] TargetReached { #[doc = "Pnl atomic."] pnl_atomic: i128, #[doc = "Target atomic."] target_atomic: i128, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Dead Man Triggered."] DeadManTriggered { #[doc = "Idle ms."] idle_ms: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Command Handled."] CommandHandled { #[doc = "Command Handled."] command: String, #[doc = "Accepted."] accepted: bool, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Flushed."] Flushed { #[doc = "Phase."] phase: HarnessPhase, #[doc = "Restart count."] restart_count: u32, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
 }
-pub trait Journal: Send + Sync + 'static {
-    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), HarnessError>;
-    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), HarnessError>;
+    #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
         -> Result<(), HarnessError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct HarnessStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub shutting_down: bool,
-    pub phase: HarnessPhase,
-    pub process_id: Option<u64>,
-    pub process_alive: bool,
-    pub balance_atomic: u128,
-    pub cumulative_pnl_atomic: i128,
-    pub target_profit_atomic: i128,
-    pub total_trades: u64,
-    pub win_rate_ppm: i64,
-    pub maximum_drawdown_atomic: u128,
-    pub restart_count: u32,
-    pub acceleration_active: bool,
-    pub emergency_depth: usize,
-    pub uptime_ms: u64,
-    pub wall_ms: u64,
+#[doc = "Harness Status."] pub struct HarnessStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Phase."] pub phase: HarnessPhase,
+    #[doc = "Process id."] pub process_id: Option<u64>,
+    #[doc = "Process alive."] pub process_alive: bool,
+    #[doc = "Balance atomic."] pub balance_atomic: u128,
+    #[doc = "Cumulative pnl atomic."] pub cumulative_pnl_atomic: i128,
+    #[doc = "Target profit atomic."] pub target_profit_atomic: i128,
+    #[doc = "Total trades."] pub total_trades: u64,
+    #[doc = "Win rate ppm."] pub win_rate_ppm: i64,
+    #[doc = "Maximum drawdown atomic."] pub maximum_drawdown_atomic: u128,
+    #[doc = "Restart count."] pub restart_count: u32,
+    #[doc = "Acceleration active."] pub acceleration_active: bool,
+    #[doc = "Emergency depth."] pub emergency_depth: usize,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 
 struct State {
@@ -275,7 +275,7 @@ struct State {
     flush_result: Option<Result<(), HarnessError>>,
 }
 
-pub struct OrchestrationHarness {
+#[doc = "Orchestration Harness."] pub struct OrchestrationHarness {
     spec: ProcessSpec,
     supervisor: Arc<dyn ProcessSupervisor>,
     telemetry_source: Arc<dyn TelemetrySource>,
@@ -293,7 +293,7 @@ pub struct OrchestrationHarness {
 }
 impl OrchestrationHarness {
     #[allow(clippy::too_many_arguments)]
-    pub fn new(spec: ProcessSpec, supervisor: Arc<dyn ProcessSupervisor>,
+    #[doc = "New."] pub fn new(spec: ProcessSpec, supervisor: Arc<dyn ProcessSupervisor>,
         telemetry_source: Arc<dyn TelemetrySource>,
         balance_verifier: Arc<dyn BalanceVerifier>,
         accelerator: Arc<dyn NativeAcceleration>, control: Arc<dyn ControlBridge>,
@@ -331,7 +331,7 @@ impl OrchestrationHarness {
         Ok(harness)
     }
 
-    pub fn start(&self) -> Result<(), HarnessError> {
+    #[doc = "Start."] pub fn start(&self) -> Result<(), HarnessError> {
         self.ensure_running()?;
         {
             let state = self.state.lock().map_err(poison)?;
@@ -351,7 +351,7 @@ impl OrchestrationHarness {
             wall_ms: unix_ms(), mono_ms: millis(self.started.elapsed()) })
     }
 
-    pub fn tick(&self) -> Result<HarnessStatus, HarnessError> {
+    #[doc = "Tick."] pub fn tick(&self) -> Result<HarnessStatus, HarnessError> {
         self.ensure_running()?;
         {
             let mut state = self.state.lock().map_err(poison)?;
@@ -372,7 +372,7 @@ impl OrchestrationHarness {
         Ok(self.status())
     }
 
-    pub fn handle_command(&self, command: ControlCommand)
+    #[doc = "Handle command."] pub fn handle_command(&self, command: ControlCommand)
         -> Result<CommandResult, HarnessError> {
         self.ensure_running()?;
         let (name, result) = match command {
@@ -510,7 +510,13 @@ impl OrchestrationHarness {
                 return Err(HarnessError::new(ErrorKind::Supervision,
                     "maximum restart count reached", false));
             }
+            if let Some(previous) = state.last_restart {
+                if previous.elapsed() < self.policy.restart_cooldown {
+                    return Ok(());
+                }
+            }
             state.restart_count = state.restart_count.saturating_add(1);
+            state.last_restart = Some(Instant::now());
             let backoff = restart_backoff(&self.policy, state.restart_count);
             state.next_restart = Some(Instant::now() + backoff.max(self.policy.restart_cooldown));
             state.phase = HarnessPhase::Backoff;
@@ -559,7 +565,7 @@ impl OrchestrationHarness {
         self.control.publish_status(&self.status())
     }
 
-    pub fn status(&self) -> HarnessStatus {
+    #[doc = "Status."] pub fn status(&self) -> HarnessStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         HarnessStatus { component: "OrchestrationHarness", version: VERSION,
             healthy: state.healthy && !state.shutting_down,
@@ -579,7 +585,7 @@ impl OrchestrationHarness {
             uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
     }
 
-    pub fn shutdown(&self) -> Result<(), HarnessError> {
+    #[doc = "Shutdown."] pub fn shutdown(&self) -> Result<(), HarnessError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {
