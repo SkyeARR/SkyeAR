@@ -420,7 +420,6 @@ The intended order of operations is fixed. A later step never runs if an earlier
 
 Data enters through ports, passes through four domain layers in order, and leaves only as a plan that safety has already authorized. A failure at any layer stops the chain of custody; nothing downstream runs on an upstream error.
 
-```sh
 <table>
   <thead>
     <tr><th>Stage</th><th>What it does</th><th>What it produces</th><th>If it fails</th></tr>
@@ -598,7 +597,7 @@ check and watch take the lock, load the public keys, and only then restrict the 
 ## Repository layout
 
 Commands below are run from `skye-arr-main/`.
-```rust
+
 <table>
   <thead>
     <tr><th>Path</th><th>What is there</th></tr>
@@ -635,7 +634,7 @@ Commands below are run from `skye-arr-main/`.
 ---
 
 ## Finding a piece
-```rust
+
 <table>
   <thead>
     <tr><th>If you want</th><th>Look in</th></tr>
@@ -672,7 +671,7 @@ Commands below are run from `skye-arr-main/`.
 ```
 ---
 
-Configuration
+## Configuration
 
 There is no config file in the repository. Do not commit secrets.
 
