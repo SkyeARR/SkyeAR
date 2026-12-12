@@ -304,13 +304,14 @@ pub fn verify_hybrid(pk: &PublicBundle, msg: &[u8], sig: &HybridSignature) -> Re
 
 /// Builds the exact bytes a baseline signature covers.
 ///
-/// `created` and `seq` are inside those bytes. A verifier still has to
-/// reject a baseline whose `seq` is not the stored high-water mark, or
-/// whose `created` time is outside the allowed window. The signature
-/// alone does not prove the baseline is the current one.
+/// `created`, `seq`, and `prev` are inside those bytes. `prev` is the
+/// digest of the previous chain record, or the genesis digest for the
+/// first record. A signature does not by itself prove this baseline is
+/// the tip of the chain.
 pub fn build_sign_message(
     created: &str,
     seq: u64,
+    prev: &str,
     algorithm: &str,
     key_id: &str,
     files_hash: &str,
@@ -319,6 +320,7 @@ pub fn build_sign_message(
         "codebase-watchdog/baseline/v2\n\
          created={created}\n\
          seq={seq}\n\
+         prev={prev}\n\
          algorithm={algorithm}\n\
          key_id={key_id}\n\
          files_sha3_512={files_hash}\n"
