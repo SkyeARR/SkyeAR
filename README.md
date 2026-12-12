@@ -176,6 +176,8 @@ where
 
 The chain trait does not accept a Proposal; it accepts an AuthorizedPlan, which can only come from seal_authorized.
 
+---
+
 AuthorizedPlan — the type is the gate
 
 ports/chain/src/lib.rs defines the plan with a private field and a crate-private constructor. The comment states the single-call-site rule explicitly: seal_authorized is called only from the safety pipeline, and CI rejects any other call site.
@@ -207,6 +209,8 @@ pub trait ChainExecutor {
 
 A chain adapter cannot be handed a raw proposal, because a raw proposal has no execute_authorized path.
 
+---
+
 Compound safety gate — evaluation failure is human review
 
 domains/safety/src/compound_safety_gate.rs defines Action as exactly three states: Hitl, Throttle, Continue. The evaluate function takes the ledger, health, and regime statuses; if any status call returns Err, it routes to failure, and failure returns Hitl.
@@ -235,6 +239,8 @@ pub fn evaluate(&self) -> Decision {
 ```
 
 evaluate_inner calls self.failure(e) on every status error, and failure returns Action::Hitl. There is no continue on an unavailable check.
+
+---
 
 Integrity verifier — constant-time compare and fail-closed manifest
 
@@ -269,6 +275,8 @@ pub fn verify(&self, resource: &str, expected: &str) -> Result<(), IntegrityErro
 
 An invalid expected digest is rejected before hashing. A mismatch increments mismatches and returns Err, not a warning.
 
+---
+
 System halt — journal the halt before cleanup
 
 domains/safety/src/system_halt.rs states the order in its crate doc: once triggered, the coordinator atomically blocks new work, journals the halt before cleanup, runs every registered cleanup handler, records failures, and returns a typed report.
@@ -296,6 +304,8 @@ impl Default for HaltPolicy {
 ```
 
 The HaltReport carries cleanup_failures, so a cleanup handler that fails is counted rather than hidden.
+
+---
 
 Architecture boundary enforcer — the dependency rule in code
 
@@ -355,6 +365,8 @@ impl Default for BoundaryPolicy {
 ```
 
 A domain file that imports from /adapters/ or names hsmSigner is a violation, and strict: true means the violation is a hard error.
+
+---
 
 Ethereum adapter — fee estimation is not exposure
 
@@ -469,6 +481,9 @@ Data enters through ports, passes through four domain layers in order, and leave
 **Dependency rule**, documented in [policy/dependency.md](skye-arr-main/policy/dependency.md): a domain crate does not depend on an adapter. Landlock is named only by `adapters/integrity`. `bins/mission` is the one binary that calls a domain crate, because it is the process that starts the mission. The repository has a Landlock lane proof workflow at [.github/workflows/landlock-lanes.yml](.github/workflows/landlock-lanes.yml).
 
 The workspace has 30 members, including `domains/*`, `ports/*`, `adapters/*`, `adapters/integrity/landlock-abi`, and `bins/{skye,integrity,mission}`. The manifest enforces `unsafe_code = "forbid"` workspace-wide.
+
+---
+
 ### What is not implemented as a running desk
 
 Five pieces of the safety model exist in code but are not reachable from the shipping binaries.
