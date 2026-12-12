@@ -375,36 +375,7 @@ The EthereumConfig default sets a 5-second RPC timeout, a 2-second journal timeo
 
 ---
 
-Architecture
 
-```text
-Market data / external signals          (ports; not bundled)
-        │
-        ▼
-┌──────────────────┐
-│ Market           │  regime, short trend
-└────────┬─────────┘
-         ▼
-┌──────────────────┐
-│ Advisory         │  signals, sentiment, two-model agent
-└────────┬─────────┘
-         ▼
-┌──────────────────┐
-│ Risk             │  drawdown, exposure, leverage, asset quality
-└────────┬─────────┘
-         ▼
-┌──────────────────┐
-│ Safety           │  signed tree, boundaries, halt, human gate
-└────────┬─────────┘
-         ▼
-   Authorized plan → chain adapter, or halt
-```
-
-Authority, from policy/authority.md: advisory modules propose, risk constrains, safety authorizes. That file does not order a journal write relative to a chain call; the sensory layer does. The journal append must succeed, then the dual-signed record, before an outcome may be offered onward. See policy/sensory.md.
-
-Dependency rule, documented in policy/dependency.md: a domain crate does not depend on an adapter. Landlock is named only by adapters/integrity. bins/mission is the one binary that calls a domain crate, because it is the process that starts the mission. The repository has a Landlock lane proof workflow at .github/workflows/landlock-lanes.yml.
-
-The workspace has 30 members, including domains/*, ports/*, adapters/*, adapters/integrity/landlock-abi, and bins/{skye,integrity,mission}. The manifest enforces unsafe_code = "forbid" workspace-wide.
 
 ---
 
@@ -436,7 +407,59 @@ Step 6 — Chain
 
 A chain adapter runs only a plan that safety has already accepted. The signer is the only place secrets for that path are supposed to live.
 
----
+## Architecture
+
+Data enters through ports, passes through four domain layers in order, and leaves only as a plan that safety has already authorized. A failure at any layer stops the chain of custody; nothing downstream runs on an upstream error.
+
+<table>
+  <thead>
+    <tr><th>Stage</th><th>What it does</th><th>What it produces</th><th>If it fails</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Ports</strong></td>
+      <td>Market data and external signals. Contracts only; no vendor is bundled.</td>
+      <td>Snapshots and proposals from outside the tree.</td>
+      <td>Nothing enters. The desk has no data to act on.</td>
+    </tr>
+    <tr>
+      <td><strong>Market</strong></td>
+      <td>Regime detection and the short trend beside it.</td>
+      <td>A regime and trend classification.</td>
+      <td>Advisory has no context to condition on.</td>
+    </tr>
+    <tr>
+      <td><strong>Advisory</strong></td>
+      <td>Signals, sentiment, and the two-model agent. One model proposes; the other checks it.</td>
+      <td>A proposal. Never an executable plan.</td>
+      <td>An observer reject discards the command.</td>
+    </tr>
+    <tr>
+      <td><strong>Risk</strong></td>
+      <td>Drawdown, exposure, leverage, asset quality, wallet reputation.</td>
+      <td>Allow, constrain, or refuse.</td>
+      <td>A refusal halts new work; the halt is journaled.</td>
+    </tr>
+    <tr>
+      <td><strong>Safety</strong></td>
+      <td>Signed-tree check, import boundaries, the halt, and the compound gate.</td>
+      <td><em>Continue</em>, <em>throttle</em>, or <em>human review</em>.</td>
+      <td>Evaluation failure maps to human review, not continue.</td>
+    </tr>
+    <tr>
+      <td><strong>Chain adapter</strong></td>
+      <td>Runs a plan. The signer is the only place a key is supposed to live.</td>
+      <td>A broadcast transaction.</td>
+      <td>Nothing is broadcast. A raw proposal has no path here.</td>
+    </tr>
+  </tbody>
+</table>
+
+**Authority**, from [policy/authority.md](skye-arr-main/policy/authority.md): *advisory modules propose, risk constrains, safety authorizes.* That file does not order a journal write relative to a chain call; the sensory layer does. The journal append must succeed, then the dual-signed record, before an outcome may be offered onward. See [policy/sensory.md](skye-arr-main/policy/sensory.md).
+
+**Dependency rule**, documented in [policy/dependency.md](skye-arr-main/policy/dependency.md): a domain crate does not depend on an adapter. Landlock is named only by `adapters/integrity`. `bins/mission` is the one binary that calls a domain crate, because it is the process that starts the mission. The repository has a Landlock lane proof workflow at [.github/workflows/landlock-lanes.yml](.github/workflows/landlock-lanes.yml).
+
+The workspace has 30 members, including `domains/*`, `ports/*`, `adapters/*`, `adapters/integrity/landlock-abi`, and `bins/{skye,integrity,mission}`. The manifest enforces `unsafe_code = "forbid"` workspace-wide.
 
 What is not implemented as a running desk
 
