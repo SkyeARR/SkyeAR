@@ -39,7 +39,7 @@ Two of the three binaries are deliberately incomplete. `skye` exits 2 until chai
 
 ---
 
-Status at a glance
+## Status at a glance
 
 Research prototype. Crates are publish = false. Three of the five rows are intentionally incomplete; the verdict column says which.
 
@@ -561,7 +561,7 @@ There is no paper-trading flag on skye and no config/local.toml. Replay of a rec
 
 ---
 
-Watching the tree
+## Watching the tree
 
 codebase-watchdog (bins/integrity) is the one binary that runs end to end. It walks a directory, signs what it finds, and reports a difference. The walk, the two signatures, the text scan, the decoys, the quarantine rename, and the Linux sandbox live in adapters/integrity. The decision to stop a proposal on a bad signature, a moved path, or a touched decoy lives in domains/safety.
 
