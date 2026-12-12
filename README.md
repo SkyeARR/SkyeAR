@@ -39,10 +39,12 @@ Three rules run through the tree. Advisory modules propose. Risk constrains. Saf
 Two of the three binaries are deliberately incomplete. `skye` exits 2 until chain transports are injected. `mission` exits 2 because no runner or manifest is wired. Only `codebase-watchdog` runs end to end today.
 
 ---
+
 Status at a glance
 
 Research prototype. Crates are publish = false. The verdict column is the part to read first.
 
+```rust
 <table>
   <thead>
     <tr><th>Component</th><th>Builds?</th><th>What it does today</th><th>Verdict</th></tr>
@@ -86,8 +88,11 @@ Research prototype. Crates are publish = false. The verdict column is the part t
     </tr>
   </tbody>
 </table>
+```
 
 A binary that builds is not the same as a binary that works. The two that don't are meant not to, for now.
+
+---
 
 ### The desk refuses to start without transports
 
@@ -571,16 +576,11 @@ There is no paper-trading flag on skye and no config/local.toml. Replay of a rec
 
 ---
 
-
----
-
-## Watching the tree
-
-```markdown
 ## Watching the tree
 
 `codebase-watchdog` (`bins/integrity`) is the one binary that runs end to end. It walks a directory, signs what it finds, and reports a difference. The walk, the two signatures, the text scan, the decoys, the quarantine rename, and the Linux sandbox live in `adapters/integrity`. The decision to stop a proposal on a bad signature, a moved path, or a touched decoy lives in `domains/safety`.
 
+```rust
 <table>
   <thead>
     <tr><th>Subcommand</th><th>What it does</th><th>Sandboxed</th><th>Exit codes</th></tr>
@@ -618,25 +618,27 @@ There is no paper-trading flag on skye and no config/local.toml. Replay of a rec
     </tr>
   </tbody>
 </table>
-
+```
 Two flags change what `check` and `watch` do. `--quarantine` moves a differing entry into `<dir>/.quarantine` and does not put a replacement where the file was. `--fast` compares size and whole-second mtime instead of hashing, and cannot be combined with `--quarantine`. Changed text files are scanned for a few dangerous patterns. The file is not run, and a symlink is not followed.
 
-From `skye-arr-main/`:
+---
 
+From `skye-arr-main/`:
 ```sh
 cargo run -p integrity --bin codebase-watchdog -- keygen --out-dir keys
 cargo run -p integrity --bin codebase-watchdog -- trap <dir>
 cargo run -p integrity --bin codebase-watchdog -- baseline <dir> --signing-key keys/default.key --public-key keys/default.pub
 cargo run -p integrity --bin codebase-watchdog -- check <dir> --public-key keys/default.pub
 cargo run -p integrity --bin codebase-watchdog -- watch <dir> --public-key keys/default.pub --interval 5
-
+```
 check and watch take the lock, load the public keys, and only then restrict the process. The binary does not call Landlock itself. SKYE_HEARTBEAT_PATH, when set, is the fifo the supervisor uses for liveness, because the sandboxed process is not allowed to signal outside its domain.
 
 ---
+
 ## Repository layout
 
 Commands below are run from `skye-arr-main/`.
-
+```rust
 <table>
   <thead>
     <tr><th>Path</th><th>What is there</th></tr>
@@ -669,11 +671,11 @@ Commands below are run from `skye-arr-main/`.
     <tr><td><code>policy/</code></td><td>authority, the watched tree, which crate may depend on which, Landlock, and the sensory pipeline</td></tr>
   </tbody>
 </table>
-
+```
 ---
 
 ## Finding a piece
-
+```rust
 <table>
   <thead>
     <tr><th>If you want</th><th>Look in</th></tr>
@@ -707,6 +709,7 @@ Commands below are run from `skye-arr-main/`.
     <tr><td>Sensory pipeline</td><td><code>domains/sensory</code>, <code>adapters/sensory</code>, <code>policy/sensory.md</code></td></tr>
   </tbody>
 </table>
+```
 ---
 
 Configuration
