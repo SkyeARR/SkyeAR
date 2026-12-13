@@ -41,7 +41,12 @@ it.
 - A fallback price is still possible when there is no principal and the hierarchy is not locked. That is the module contract. It cannot bypass a lock.
 - Clippy `-D warnings` is not clean. `unwrap` / `expect` / `panic` remain.
 - `FS_APPEND_FL` is still not required at check time. Owner rewind while the process is down is possible if the kernel refuses the flag.
-- `core-pq` stays off. Shred leader signatures were not added.
+- `core_pq_adapter` is compiled again. It no longer wraps a `core_pq` crate
+  that is not in the workspace, and it no longer imports the dashboard.
+  It verifies Ed25519 + ML-DSA-65 seals through `adapter-integrity`.
+  `skye` runs that verifier from the historical bootstrap, registry, and
+  integration manager. The boot check is a self-test, not an operator
+  baseline, and it still does not send. Shred leader signatures were not added.
 - Pattern filters do not catch a paraphrase that avoids the needles. That residual is recorded, not claimed solved. The model is still not the source of truth: Reflect must say `APPROVE` exactly, and a role cannot send.
 
 ## Prompt injection

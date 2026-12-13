@@ -129,5 +129,8 @@ Emits: `Incident`, `Sweep`, `Kill`.
 ## What is still not a role
 
 Holding a strategy (`StrategyHeld`) still does not broadcast. `skye` boots the
-charters, stores one quality report, proves live capital is refused, and exits.
-No vault, no user PII, and no instruction override is written into memory.
+historical bootstrap, adapter registry, and integration manager, runs one
+Ed25519 + ML-DSA-65 self-test through `CorePqVerifier`, stores one quality
+report, proves live capital is refused, and exits. The self-test is not an
+operator baseline. No vault, no user PII, and no instruction override is
+written into memory.

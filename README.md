@@ -474,7 +474,7 @@ The workspace has 30 members, including `domains/*`, `ports/*`, `adapters/*`, `a
       <td><strong>Post-quantum seal</strong></td>
       <td><code>adapters/integrity</code> and the mission dry run</td>
       <td>Ed25519 + ML-DSA-65 over <code>codebase-watchdog/baseline/v2</code>.</td>
-      <td><code>core-pq</code> on the observe adapter is off. The dashboard is not started by <code>skye</code>.</td>
+      <td><code>core_pq_adapter</code> verifies Ed25519 + ML-DSA-65 seals. <code>skye</code> runs that check as a self-test through the historical bootstrap and does not start the dashboard. A self-test is not an operator baseline.</td>
     </tr>
     <tr>
       <td><strong>Landlock + seccomp</strong></td>
@@ -645,7 +645,7 @@ Commands below are run from `skye-arr-main/`.
     <tr><td>Looking without changing anything</td><td><code>domains/observe/src/passive_auditor_engine.rs</code>, <code>auditor.rs</code></td></tr>
     <tr><td>Prices, replay, continuity</td><td><code>domains/observe/src/poracle.rs</code>, <code>replay.rs</code>, <code>continuity_store.rs</code></td></tr>
     <tr><td>The API</td><td><code>domains/gateway/src/skyear_api.rs</code></td></tr>
-    <tr><td>Post-quantum dashboard check</td><td><code>adapters/observe/src/core_pq_adapter.rs</code></td></tr>
+    <tr><td>Post-quantum check</td><td><code>adapters/observe/src/core_pq_adapter.rs</code> implements <code>port_safety::PqcVerifier</code> with Ed25519 + ML-DSA-65. The dashboard joins that port through <code>PortPqcVerifier</code> in <code>domains/observe/src/skye_ar_dashboard.rs</code>. <code>skye</code> runs a self-test from <code>bins/skye/src/main.rs</code> and does not start the dashboard.</td></tr>
     <tr><td>Sensory pipeline</td><td><code>domains/sensory</code>, <code>adapters/sensory</code>, <code>policy/sensory.md</code></td></tr>
   </tbody>
 </table>

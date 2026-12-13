@@ -1,143 +1,100 @@
-//! crates/core_pq_adapter.rs — `core_pq::SignedChain` → `PqcVerifier`.
+//! Historical `core_pq` bridge, kept in this file on purpose.
 //!
-//! Bridges the ML-DSA-backed provenance chain in `core_pq` into the dashboard's
-//! `PqcVerifier` trait, so the dashboard can consume the real cryptographic
-//! truth instead of a hand-rolled report.
+//! Lineage change, stated here and in `docs/posture-triage.md`: this module
+//! used to wrap `core_pq::SignedChain` and the domain dashboard's async
+//! verifier. That crate is not in the workspace, and an adapter may not
+//! import a domain. Both of those bindings are gone.
 //!
-//! Fail-closed contract (policies/post-quantum-mandate.md §3.1):
-//! any seal failure yields `failed >= 1`, which forces `PqcStatus::Failed`
-//! and `SystemStatus::Red` in the dashboard.
+//! What did not change is the contract from `policies/post-quantum-mandate`:
+//! an empty seal set is pending (`verified == 0`, `failed == 0`), a bad seal
+//! is `failed >= 1` with `Ok`, and only a verifier that cannot run is `Err`.
+//! The signatures are the existing Ed25519 + ML-DSA-65 pair from
+//! `adapter-integrity`. This is not a second algorithm and not an operator
+//! baseline. An operator baseline is still the watchdog's dual-signed tree.
 
-use std::sync::Arc;
+#![forbid(unsafe_code)]
 
-use async_trait::async_trait;
-use tokio::sync::Mutex;
+use adapter_integrity::{HybridPqcVerifier, HybridSeal, PublicBundle};
+use port_safety::{PqcReport, PqcVerifier};
 
-use crate::skye_ar_dashboard::{
-    DepError, PqcVerificationReport, PqcVerifier,
-};
-
-/// Wraps a `core_pq::SignedChain` behind the dashboard's `PqcVerifier` trait.
+/// Verifies a fixed set of hybrid seals.
 ///
-/// The chain is stored behind `tokio::sync::Mutex` because producers append
-/// to it concurrently with the dashboard's periodic verification. Both
-/// `append` (needs `&mut`) and `verify_all` (needs `&self`) therefore
-/// serialise cleanly.
+/// The historical name is `CorePqVerifier`. The implementation is
+/// [`HybridPqcVerifier`].
 pub struct CorePqVerifier {
-    chain: Arc<Mutex<core_pq::SignedChain>>,
+    inner: HybridPqcVerifier,
 }
 
 impl CorePqVerifier {
-    pub fn new(chain: Arc<Mutex<core_pq::SignedChain>>) -> Self {
-        Self { chain }
+    /// `seals` empty is pending, not a failure and not a verification.
+    pub fn new(public_key: PublicBundle, seals: Vec<HybridSeal>) -> Self {
+        Self { inner: HybridPqcVerifier::new(public_key, seals) }
     }
 
-    /// Expose the underlying chain so callers can append through the adapter.
-    pub fn chain(&self) -> &Arc<Mutex<core_pq::SignedChain>> {
-        &self.chain
+    /// Inherent check so a composition root can call this without importing the port trait.
+    pub fn check(&self) -> Result<PqcReport, &'static str> {
+        self.inner.verify_all()
     }
 }
 
-#[async_trait]
 impl PqcVerifier for CorePqVerifier {
-    async fn verify_all(&self) -> Result<PqcVerificationReport, DepError> {
-        let chain = self.chain.lock().await;
-        let total = chain.outputs().len() as u64;
-
-        match chain.verify_all() {
-            Ok(()) => Ok(PqcVerificationReport {
-                verified: total,
-                failed: 0,
-                total: Some(total),
-                // Dashboard fills in `last_verified_at` when it's `None`, matching
-                // the JS `res.lastVerifiedAt ?? Date.now()` default.
-                last_verified_at: None,
-            }),
-            Err(_e) => {
-                // `Seal::verify_root` short-circuits on the first failure, so we
-                // cannot report exactly *which* seal broke. Reporting "at least
-                // one failed" is honest and forces `PqcStatus::Failed` in the
-                // dashboard's `build_pqc_status`.
-                //
-                // The contract is `Err` (or timeout) for *errors*, and
-                // `Ok(report{ failed: >0 })` for *verification failures*. We use
-                // the latter so the dashboard can distinguish "the verifier
-                // crashed" from "the seals are cryptographically invalid".
-                Ok(PqcVerificationReport {
-                    verified: 0,
-                    failed: 1,
-                    total: Some(total),
-                    last_verified_at: None,
-                })
-            }
-        }
+    fn verify_all(&self) -> Result<PqcReport, &'static str> {
+        self.check()
     }
 }
-
-// ── Tests ────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use adapter_integrity::{gen_keypair, sign_hybrid, DOMAIN_CTX};
+    use port_safety::PqcVerifier;
 
-    use core_integrity::Sha256Hasher;
-    use core_pq::{SealedChainExt, SigningKeypair};
-
-    fn fresh_chain() -> Arc<Mutex<core_pq::SignedChain>> {
-        Arc::new(Mutex::new(core_pq::SignedChain::new(SigningKeypair::generate())))
+    fn key() -> (adapter_integrity::PublicBundle, adapter_integrity::PrivateBundle) {
+        match gen_keypair() {
+            Ok(pair) => pair,
+            Err(_) => unreachable!("test keygen must succeed"),
+        }
     }
 
-    #[tokio::test]
-    async fn empty_chain_reports_pending_shape() {
-        // `verified: 0, failed: 0, total: 0` ⇒ dashboard maps this to
-        // `PqcStatus::Pending`, matching the JS verifier's "no seals yet" case.
-        let verifier = CorePqVerifier::new(fresh_chain());
-        let report = verifier.verify_all().await.unwrap();
+    #[test]
+    fn empty_chain_is_pending_not_a_failure() {
+        let (public, _private) = key();
+        let verifier = CorePqVerifier::new(public, Vec::new());
+        let report = match verifier.verify_all() {
+            Ok(report) => report,
+            Err(_) => unreachable!("an empty set must return a report"),
+        };
         assert_eq!(report.verified, 0);
         assert_eq!(report.failed, 0);
-        assert_eq!(report.total, Some(0));
     }
 
-    #[tokio::test]
-    async fn signed_chain_verifies_cleanly() {
-        let chain = fresh_chain();
-        {
-            let mut guard = chain.lock().await;
-            guard
-                .append_signed(&Sha256Hasher, "test.domain", b"payload-1")
-                .unwrap();
-            guard
-                .append_signed(&Sha256Hasher, "test.domain", b"payload-2")
-                .unwrap();
-        }
+    #[test]
+    fn a_hybrid_seal_verifies_and_a_tampered_one_fails_closed() {
+        let (public, private) = key();
+        let mut message = DOMAIN_CTX.to_vec();
+        message.extend_from_slice(b"\ncore-pq-adapter/v1\n");
+        let signature = match sign_hybrid(&private, &message) {
+            Ok(signature) => signature,
+            Err(_) => unreachable!("test sign must succeed"),
+        };
+        let good = CorePqVerifier::new(
+            public.clone(),
+            vec![HybridSeal { message: message.clone(), signature: signature.clone() }],
+        );
+        let good_report = match good.verify_all() {
+            Ok(report) => report,
+            Err(_) => unreachable!("verifier must return a report"),
+        };
+        assert_eq!(good_report.verified, 1);
+        assert_eq!(good_report.failed, 0);
 
-        let verifier = CorePqVerifier::new(chain);
-        let report = verifier.verify_all().await.unwrap();
-        assert_eq!(report.verified, 2);
-        assert_eq!(report.failed, 0);
-        assert_eq!(report.total, Some(2));
-    }
-
-    #[tokio::test]
-    async fn tampered_signature_reports_failed() {
-        // Swap a signature byte in the underlying chain and assert the adapter
-        // surfaces it as `failed >= 1` (which the dashboard converts to RED).
-        let chain = fresh_chain();
-        {
-            let mut guard = chain.lock().await;
-            guard
-                .append_signed(&Sha256Hasher, "test.domain", b"payload")
-                .unwrap();
-            // NOTE: `outputs` is `&[SealedOutput]`; tamper via the mutable accessor
-            // if/when `SealedChain` exposes one. For now this test documents the
-            // expectation and can be enabled once a `tamper_for_test` hook exists.
-            let _ = guard.outputs();
-        }
-
-        // Once tampering is exposed, uncomment:
-        // let verifier = CorePqVerifier::new(chain);
-        // let report = verifier.verify_all().await.unwrap();
-        // assert!(report.failed >= 1);
-        // assert_eq!(report.verified, 0);
+        message.push(b'x');
+        let bad = CorePqVerifier::new(public, vec![HybridSeal { message, signature }]);
+        let bad_report = match bad.verify_all() {
+            Ok(report) => report,
+            Err(_) => unreachable!("a bad seal is a report, not a verifier crash"),
+        };
+        assert_eq!(bad_report.verified, 0);
+        assert!(bad_report.failed >= 1);
     }
 }

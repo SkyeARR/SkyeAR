@@ -105,6 +105,7 @@ pub use skye_ar_dashboard::IntegrityReport;
 pub use skye_ar_dashboard::Integrity;
 pub use skye_ar_dashboard::PqcVerificationReport;
 pub use skye_ar_dashboard::PqcVerifier;
+pub use skye_ar_dashboard::PortPqcVerifier;
 pub use skye_ar_dashboard::SymbioteStatus;
 pub use skye_ar_dashboard::Symbiote;
 pub use skye_ar_dashboard::Unavailable;

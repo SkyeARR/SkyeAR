@@ -401,6 +401,37 @@ pub trait PqcVerifier: Send + Sync {
     #[doc = "Verify all."] async fn verify_all(&self) -> Result<PqcVerificationReport, DepError>;
 }
 
+/// Dashboard side of the hybrid port.
+///
+/// Lineage: `adapters/observe/src/core_pq_adapter.rs` used to import this
+/// dashboard. That dependency is forbidden. The adapter now implements
+/// [`port_safety::PqcVerifier`]. This type is the only join, and it does not
+/// check a signature itself. `verified + failed == 0` stays pending.
+pub struct PortPqcVerifier {
+    inner: Arc<dyn port_safety::PqcVerifier>,
+}
+
+impl PortPqcVerifier {
+    #[doc = "New."] pub fn new(inner: Arc<dyn port_safety::PqcVerifier>) -> Self {
+        Self { inner }
+    }
+}
+
+#[async_trait]
+impl PqcVerifier for PortPqcVerifier {
+    async fn verify_all(&self) -> Result<PqcVerificationReport, DepError> {
+        match self.inner.verify_all() {
+            Ok(report) => Ok(PqcVerificationReport {
+                verified: report.verified,
+                failed: report.failed,
+                total: Some(report.verified.saturating_add(report.failed)),
+                last_verified_at: None,
+            }),
+            Err(message) => Err(DepError::new(message)),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 #[doc = "Symbiote Status."] pub struct SymbioteStatus {
     #[doc = "Healthy."] pub healthy: bool,
@@ -1975,6 +2006,26 @@ mod tests {
         let snap = dashboard.get_dashboard_snapshot(SnapshotOpts::default()).await;
         assert_eq!(snap.overall_health.status, SystemStatus::Red);
         assert!(snap.degraded);
+        assert!(!dashboard.get_execution_readiness().await.ready);
+    }
+
+    struct PortFail;
+    impl port_safety::PqcVerifier for PortFail {
+        fn verify_all(&self) -> Result<port_safety::PqcReport, &'static str> {
+            Ok(port_safety::PqcReport { verified: 0, failed: 1 })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_hybrid_port_join_fails_closed() {
+        let joined = PortPqcVerifier::new(Arc::new(PortFail));
+        let report = joined.verify_all().await.expect("report");
+        assert_eq!(report.failed, 1);
+        assert_eq!(report.total, Some(1));
+        let dashboard = SkyeArDashboard::builder()
+            .dual_filter(healthy_dual())
+            .pqc_verifier(Arc::new(joined))
+            .build();
         assert!(!dashboard.get_execution_readiness().await.ready);
     }
 
