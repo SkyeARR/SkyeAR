@@ -253,7 +253,7 @@ fn confusable(ch: char) -> char {
 
 fn decoded_needles(text: &str) -> bool {
     let mut token = String::new();
-    let mut check = |token: &str| -> bool {
+    let check = |token: &str| -> bool {
         let bare = token.trim_end_matches('=');
         if bare.len() < 24 || bare.len() % 4 == 1 {
             return false;

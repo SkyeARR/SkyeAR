@@ -15,6 +15,7 @@
 - [What is SkyeAR?](#what-is-skyear)
 - [Status at a glance](#status-at-a-glance)
 - [Closed in this pass](#closed-in-this-pass)
+- [What is not implemented as a running desk](#what-is-not-implemented-as-a-running-desk)
 - [Why SkyeAR?](#why-skyear)
 - [Key features](#key-features)
 - [Architecture](#architecture)
@@ -94,11 +95,11 @@ These checks are in the tree. They do not turn the closed pass into live order r
 
 **Reflector reasons are untrusted text.** [reflector.rs](skye-arr-main/domains/advisory/src/reflector.rs) normalizes a gate reason and keeps it only if it is `gas_fee_too_high` or `unknown`. Any other shape becomes `untrusted`. The proposal text never includes the raw reason.
 
-**An approved `EXECUTE:` section is not a shell.** [dual_persona_agent.rs](skye-arr-main/domains/advisory/src/dual_persona_agent.rs) records the refusal and continues the turn. Model output is not passed to a command.
+**An approved `EXECUTE:` section is not a shell.** [dual_persona_agent.rs](skye-arr-main/domains/advisory/src/dual_persona_agent.rs) journals `shell_refused` and returns an error. Model output is not passed to a command.
 
 **A sensory hybrid seal is a token, not a flag the caller sets.** [domains/sensory](skye-arr-main/domains/sensory/src/lib.rs) sets `dual_signed` only with `VerifiedHybrid`. The only constructor calls `verify`.
 
-**The watchdog chain is append-only, and the descriptors are opened first.** [watchdog.rs](skye-arr-main/adapters/integrity/src/watchdog.rs) requires `FS_APPEND_FL` on the chain log before confinement. `check_once` and every `watch` pass fail closed if that flag is gone.
+**The watchdog chain is append-only, and the descriptors are opened first.** [watchdog.rs](skye-arr-main/adapters/integrity/src/watchdog.rs) re-reads `FS_APPEND_FL` before it loads a tip, and `check_once` and every `watch` pass fail closed if that flag is gone. `<root>/.quarantine` and the root baseline files are not in the signed map.
 
 Poisoned mutexes on status and flush paths recover with `into_inner` instead of panicking. That recovers the lock. It does not claim the data is uncorrupted.
 
@@ -502,13 +503,34 @@ The workspace has 30 members, including `domains/*`, `ports/*`, `adapters/*`, `a
     <tr>
       <td><strong>Landlock + seccomp</strong></td>
       <td><code>adapters/integrity</code></td>
-      <td>Active for <code>check</code> and <code>watch</code>.</td>
-      <td><code>keygen</code>, <code>trap</code>, and <code>baseline</code> are not sandboxed. <code>check</code> does not require <code>FS_APPEND_FL</code>.</td>
+      <td>Active for <code>check</code> and <code>watch</code> only. <code>skye</code> is not confined.</td>
+      <td><code>keygen</code>, <code>trap</code>, and <code>baseline</code> are not sandboxed. <code>check</code> re-reads <code>FS_APPEND_FL</code> before it loads a tip.</td>
     </tr>
   </tbody>
 </table>
 
 There is no switch in this repository that turns broadcast on.
+
+---
+
+## What is not implemented as a running desk
+
+The link in the banner points here. These are gaps, not hidden modes. A fork that adds a transport is outside what this tree guarantees.
+
+| Gap | What the tree actually does |
+|---|---|
+| Live chain send | `skye` boots in-memory factories, runs one safety pass, and exits 0. `send_transaction` and `execute` on those factories return an error. `DeskEvent::LiveCapital` returns `broadcast_refused` even after two control votes store a `CapitalTicket`. |
+| Runner and transports | Prices, RPC, signing, and model calls are ports. In-tree adapters are contracts plus fail-closed stubs. They are not a production venue, a price vendor, or a model host. |
+| Signer | Ed25519 + ML-DSA-65 verify lives in `adapters/integrity`. The desk does not hold a private key. There is no HSM, no enclave, no rotation service, and no claim against a local process that can read memory. Do not put a live key in this repository. |
+| Sandbox of the desk | Landlock and seccomp run on `codebase-watchdog` `check` and `watch` only. `skye` is not sandboxed. Confining a binary that does not send is not a substitute for confining a future runner. |
+| Dependency audit | `Cargo.lock` is committed. This tree does not run `cargo audit` or `cargo deny` in GitHub Actions. An operator must run those before treating a dependency as reviewed. |
+| Clippy | Workspace lints deny `unwrap_used`, `expect_used`, and `panic`, and forbid `unsafe_code`, for crates that opt in. `cargo clippy --workspace --all-targets -- -D warnings` is still not claimed clean. |
+| Tests | Unit tests cover the desk gates, the API route table, the Bitcoin journal abort, and the watchdog. There is no fuzz suite and no live end-to-end test. A live end-to-end test would be a send, and send is refused. |
+| Input boundary | `port_model::untrusted_reason` folds homoglyphs and one layer of base64 of its needles. A paraphrase that avoids those needles is not matched. It is not a shell sanitizer. The shell path is the structural refusal in `dual_persona_agent`, not the needle list. |
+| Unsigned watcher paths | `<root>/.quarantine` and the root files `.watchdog_baseline.json`, `.watchdog_alerts.log`, and `.watchdog.lock` are not in the signed map. A local owner who can write them is outside the signature. The baseline mode is `0600`. |
+| Disclosure | See [SECURITY.md](SECURITY.md). There is no separate email. |
+
+Shipping a desk that moves capital requires a signer that is not this process, a confined runner, audited dependencies, and a second human on the capital ticket. None of those are in this tree. The ticket can be armed. It still does not send.
 
 ---
 
@@ -679,7 +701,7 @@ Commands below are run from `skye-arr-main/`.
 
 Values are loaded into Zeroizing and nothing is hardcoded. They are still visible to anything that can read the process environment (/proc/<pid>/environ). Prefer a sealed store before any real key lives here. The sensory adapter does not call a chain method; loading these variables does not start a trade.
 
-The API dispatch core (domains/gateway) takes its key and operator grant as ApiPolicy fields, not environment variables. Routes that need the operator grant on top of a normal API key: /gate/resume, /oracle/unlock, /api/agent/mission, /api/evolution/propose, /sensory/alert, /sensory/halt. A normal API key on those routes is rejected. Classification is exhaustive: `route_requires_operator` has an arm for every route, and an unknown path is 404.
+The API dispatch core (domains/gateway) takes its key and operator grant as ApiPolicy fields, not environment variables. A normal API key is not enough for `POST /assess`, `/oracle/lock`, `/oracle/unlock`, `/gate/halt`, `/gate/resume`, `/sensory/alert`, `/sensory/halt`, `/ssf/step`, `/api/backtest/run`, `/api/agent/mission`, `/api/agent/explore`, or `/api/evolution/propose`. Classification is exhaustive: `route_requires_operator` has an arm for every route, and an unknown path is 404. POST bodies are refused when `untrusted_reason` matches. That filter is not a shell boundary.
 
 Risk limits, venue allowlists, and model routing are types in the domain crates (RiskPolicy, RunnerPolicy, AgentPolicy, GatePolicy). They are not a documented operator file yet.
 
@@ -697,9 +719,9 @@ Useful places to work: safety-gate failure tests, venue adapters behind the exis
 
 > ## Security
 
-Assume the adversary can read this repository. Security must not depend on them not reading it.
+Read [SECURITY.md](SECURITY.md). Assume the adversary can read this repository. Security must not depend on them not reading it.
 
-Reporting a vulnerability: there is no private channel yet. Until one exists, do not open a public issue; the absence of a contact is a known gap, not an invitation to disclose.
+Private vulnerability reports go through GitHub Security Advisories on this repository. Do not open a public issue for a vulnerability. There is no separate email in this tree.
 
 Live trading is not enabled by the binaries in this tree. A fork that injects transports changes that, and is outside what this repository guarantees.
 

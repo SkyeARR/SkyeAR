@@ -9,4 +9,4 @@ cargo run -p integrity --bin codebase-watchdog -- --help
 ```
 
 
-Posture: Commands run from this directory. The desk behavior is the repository README, not this file. cargo test is the check. Clippy -D warnings is not claimed clean.
+Posture: Commands run from this directory. The desk behavior is the repository README and SECURITY.md, not this file. cargo test is the check. Clippy -D warnings is not claimed clean. Live send is refused.
