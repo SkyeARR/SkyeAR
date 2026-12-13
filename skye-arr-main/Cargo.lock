@@ -53,8 +53,8 @@ dependencies = [
 name = "adapter-observe"
 version = "0.1.0"
 dependencies = [
- "async-trait",
- "tokio",
+ "adapter-integrity",
+ "port-safety",
 ]
 
 [[package]]
@@ -596,6 +596,7 @@ dependencies = [
  "async-trait",
  "domain-foundation",
  "hex",
+ "port-safety",
  "serde",
  "serde_json",
  "sha2",
