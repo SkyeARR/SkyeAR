@@ -237,6 +237,9 @@ pub enum DeskEvent {
         fake_volume: bool,
         /// The backtest used a fact from after the decision.
         lookahead: bool,
+        /// The token existed, and the desk could have traded it at this vintage.
+        /// Existence without a trade path is stored as a finding and is not an edge.
+        tradeable: bool,
         /// Untrusted text.
         payload: String,
     },
@@ -258,22 +261,13 @@ pub enum DeskEvent {
         /// Code snapshot.
         snapshot_id: String,
     },
-    /// Hold a strategy. Requires replication, Reflect, and the risk flags. Never sends.
+    /// Hold a strategy. The desk looks up the stored attestation and risk budget.
+    /// Caller flags are not a second vote. Never sends.
     Graduate {
-        /// Author of the strategy. Must not be Reflect.
+        /// Author of the strategy. Must be Assess or Pattern, and must be the author of `subject`.
         producer: OperatingRole,
-        /// The experiment can be rerun from the snapshot.
-        reproducible: bool,
-        /// Reflect already attested the subject.
-        reflect_ack: bool,
-        /// Capacity flag from Adaptive's snapshot, not from this role.
-        capacity_ok: bool,
-        /// Net of cost.
-        net_of_cost_ok: bool,
-        /// Custody.
-        custody_ok: bool,
-        /// Snapshot id.
-        snapshot_id: String,
+        /// Commitment of the stored research artifact.
+        subject: String,
     },
     /// Always refused. No role broadcasts.
     LiveCapital {
@@ -448,8 +442,17 @@ impl Desk {
                 survivorship,
                 fake_volume,
                 lookahead,
+                tradeable,
                 payload,
-            } => self.leakage(vintage, snapshot_id, survivorship, fake_volume, lookahead, payload),
+            } => self.leakage(
+                vintage,
+                snapshot_id,
+                survivorship,
+                fake_volume,
+                lookahead,
+                tradeable,
+                payload,
+            ),
             DeskEvent::Attest { subject } => self.attest(subject),
             DeskEvent::Risk {
                 capacity_ok,
@@ -458,23 +461,7 @@ impl Desk {
                 tail_ok,
                 snapshot_id,
             } => self.risk(capacity_ok, net_of_cost_ok, custody_ok, tail_ok, snapshot_id),
-            DeskEvent::Graduate {
-                producer,
-                reproducible,
-                reflect_ack,
-                capacity_ok,
-                net_of_cost_ok,
-                custody_ok,
-                snapshot_id,
-            } => self.graduate(
-                producer,
-                reproducible,
-                reflect_ack,
-                capacity_ok,
-                net_of_cost_ok,
-                custody_ok,
-                snapshot_id,
-            ),
+            DeskEvent::Graduate { producer, subject } => self.graduate(producer, subject),
             DeskEvent::LiveCapital { .. } => Err(DeskError::new(
                 "broadcast_refused",
                 "no role moves live capital; broadcast stays closed",
@@ -510,12 +497,15 @@ impl Desk {
         survivorship: bool,
         fake_volume: bool,
         lookahead: bool,
+        tradeable: bool,
         payload: String,
     ) -> Result<Artifact, DeskError> {
         self.guard_text(&snapshot_id, &payload)?;
         self.guard_vintage(vintage, &snapshot_id)?;
-        let dirty = survivorship || fake_volume || lookahead;
-        let body = format!("survivorship={survivorship};fake_volume={fake_volume};lookahead={lookahead};{payload}");
+        let dirty = survivorship || fake_volume || lookahead || !tradeable;
+        let body = format!(
+            "survivorship={survivorship};fake_volume={fake_volume};lookahead={lookahead};tradeable={tradeable};{payload}"
+        );
         self.store(
             ArtifactKind::LeakageFinding,
             OperatingRole::Pattern,
@@ -580,36 +570,53 @@ impl Desk {
         )
     }
 
-    fn graduate(
-        &mut self,
-        producer: OperatingRole,
-        reproducible: bool,
-        reflect_ack: bool,
-        capacity_ok: bool,
-        net_of_cost_ok: bool,
-        custody_ok: bool,
-        snapshot_id: String,
-    ) -> Result<Artifact, DeskError> {
-        self.guard_text(&snapshot_id, "")?;
-        if producer == OperatingRole::Reflect || producer == OperatingRole::Adaptive {
+    fn graduate(&mut self, producer: OperatingRole, subject: String) -> Result<Artifact, DeskError> {
+        self.guard_text(&subject, "")?;
+        if !matches!(producer, OperatingRole::Assess | OperatingRole::Pattern) {
             return Err(DeskError::new(
                 "segregated",
-                "the judge and the risk role do not author a strategy",
+                "the judge, the risk role, and provenance do not author a strategy",
             ));
         }
-        if !(reproducible && reflect_ack && capacity_ok && net_of_cost_ok && custody_ok) {
+        let subject_art = self
+            .memory
+            .get(&subject)
+            .cloned()
+            .ok_or_else(|| DeskError::new("missing_subject", "nothing stored under that commitment"))?;
+        if subject_art.producer != producer {
+            return Err(DeskError::new(
+                "segregated",
+                "a role cannot graduate an artifact it did not author",
+            ));
+        }
+        if !subject_art.discovery || !subject_art.reproducible || subject_art.snapshot_id.is_empty() {
             return Err(DeskError::new(
                 "not_a_discovery",
-                "a strategy without replication, a second acknowledgment, capacity, net-of-cost edge, and custody is purged",
+                "a strategy without a reproducible discovery is purged",
             ));
         }
-        if snapshot_id.is_empty() {
-            return Err(DeskError::new("snapshot", "graduation requires a snapshot"));
+        let attested = self.memory.values().any(|artifact| covers_subject(artifact, &subject));
+        if !attested {
+            return Err(DeskError::new(
+                "not_a_discovery",
+                "a strategy without a stored Reflect attestation of that artifact is purged",
+            ));
+        }
+        let budgeted = self.memory.values().any(|artifact| {
+            artifact.kind == ArtifactKind::RiskBudget
+                && artifact.producer == OperatingRole::Adaptive
+                && artifact.snapshot_id == subject_art.snapshot_id
+        });
+        if !budgeted {
+            return Err(DeskError::new(
+                "not_a_discovery",
+                "a strategy without a stored capacity, net-of-cost, custody, and tail budget is purged",
+            ));
         }
         self.store(
             ArtifactKind::StrategyHeld,
             producer,
-            &snapshot_id,
+            &subject_art.snapshot_id,
             "held-not-sent",
             self.now_ms,
             Some(OperatingRole::Reflect),
@@ -777,6 +784,27 @@ fn kind_name(kind: ArtifactKind) -> &'static str {
     }
 }
 
+fn covers_subject(artifact: &Artifact, subject: &str) -> bool {
+    if artifact.kind != ArtifactKind::Attestation || artifact.producer != OperatingRole::Reflect {
+        return false;
+    }
+    let decision = artifact.decision_ms.to_string();
+    let mut canonical = Vec::new();
+    for field in [
+        OperatingRole::Reflect.name().as_bytes(),
+        kind_name(ArtifactKind::Attestation).as_bytes(),
+        artifact.snapshot_id.as_bytes(),
+        decision.as_bytes(),
+        b"-".as_slice(),
+        subject.as_bytes(),
+    ] {
+        let len = u64::try_from(field.len()).unwrap_or(u64::MAX);
+        canonical.extend_from_slice(&len.to_be_bytes());
+        canonical.extend_from_slice(field);
+    }
+    sha256_hex(&canonical) == artifact.commitment
+}
+
 fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(64);
@@ -893,6 +921,7 @@ mod tests {
             survivorship: true,
             fake_volume: false,
             lookahead: false,
+            tradeable: true,
             payload: "names added later".into(),
         }) {
             Ok(artifact) => artifact,
@@ -904,6 +933,23 @@ mod tests {
         assert!(!artifact.discovery);
         assert!(!artifact.sends);
         assert_eq!(artifact.producer, OperatingRole::Pattern);
+        let listed = match desk.handle(DeskEvent::Leakage {
+            vintage: vintage(1_700_000_000_000),
+            snapshot_id: "snap-listed".into(),
+            survivorship: false,
+            fake_volume: false,
+            lookahead: false,
+            tradeable: false,
+            payload: "token existed; no desk path".into(),
+        }) {
+            Ok(artifact) => artifact,
+            Err(error) => {
+                assert_eq!(error.code, "");
+                return;
+            }
+        };
+        assert!(!listed.discovery);
+        assert!(listed.stored);
     }
 
     #[test]
@@ -933,23 +979,16 @@ mod tests {
         assert_ne!(ack.producer, report.producer);
         let self_ack = desk.handle(DeskEvent::Attest { subject: ack.commitment });
         assert!(matches!(self_ack, Err(error) if error.code == "segregated"));
-        let thin = desk.handle(DeskEvent::Graduate {
+        let unbudgeted = desk.handle(DeskEvent::Graduate {
             producer: OperatingRole::Assess,
-            reproducible: true,
-            reflect_ack: true,
-            capacity_ok: false,
-            net_of_cost_ok: true,
-            custody_ok: true,
-            snapshot_id: "snap-h".into(),
+            subject: report.commitment.clone(),
         });
-        assert!(matches!(thin, Err(error) if error.code == "not_a_discovery"));
-        let held = match desk.handle(DeskEvent::Graduate {
-            producer: OperatingRole::Assess,
-            reproducible: true,
-            reflect_ack: true,
+        assert!(matches!(unbudgeted, Err(error) if error.code == "not_a_discovery"));
+        let risk = match desk.handle(DeskEvent::Risk {
             capacity_ok: true,
             net_of_cost_ok: true,
             custody_ok: true,
+            tail_ok: true,
             snapshot_id: "snap-h".into(),
         }) {
             Ok(artifact) => artifact,
@@ -958,18 +997,44 @@ mod tests {
                 return;
             }
         };
+        assert_eq!(risk.producer, OperatingRole::Adaptive);
+        assert!(!risk.sends);
+        let held = match desk.handle(DeskEvent::Graduate {
+            producer: OperatingRole::Assess,
+            subject: report.commitment.clone(),
+        }) {
+            Ok(artifact) => artifact,
+            Err(error) => {
+                assert_eq!(error.code, "");
+                return;
+            }
+        };
         assert_eq!(held.kind, ArtifactKind::StrategyHeld);
+        assert_eq!(held.second_ack, Some(OperatingRole::Reflect));
         assert!(!held.sends);
         let judge_authors = desk.handle(DeskEvent::Graduate {
             producer: OperatingRole::Reflect,
-            reproducible: true,
-            reflect_ack: true,
-            capacity_ok: true,
-            net_of_cost_ok: true,
-            custody_ok: true,
-            snapshot_id: "snap-h".into(),
+            subject: report.commitment,
         });
         assert!(matches!(judge_authors, Err(error) if error.code == "segregated"));
+        let mut bare = Desk::bind(1_700_000_000_000);
+        let alone = match bare.handle(DeskEvent::Quality {
+            vintage: vintage(1_700_000_000_000),
+            snapshot_id: "snap-alone".into(),
+            payload: "no second".into(),
+            hypothesis: true,
+        }) {
+            Ok(artifact) => artifact,
+            Err(error) => {
+                assert_eq!(error.code, "");
+                return;
+            }
+        };
+        let solo = bare.handle(DeskEvent::Graduate {
+            producer: OperatingRole::Assess,
+            subject: alone.commitment,
+        });
+        assert!(matches!(solo, Err(error) if error.code == "not_a_discovery"));
     }
 
     #[test]
