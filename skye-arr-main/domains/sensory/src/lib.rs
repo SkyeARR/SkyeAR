@@ -12,8 +12,6 @@
 //! method. A fully journaled and dual-signed outcome may be handed to the
 //! composition root as a [`port_driving::ProposalSource`]; sealing happens
 //! only inside `domain_safety::safety_pipeline`.
-//!
-//! Posture: Regime and risk run before the policy threshold. The decision is journaled before it is visible. This domain does not call a chain method. skye does not evaluate it.
 
 #![forbid(unsafe_code)]
 
@@ -81,19 +79,19 @@ pub fn authorize_promotion(
 /// append and the dual-signed record succeed.
 #[derive(Debug, Clone)]
 pub struct SensoryDecision {
-    #[doc = "Symbol."] pub symbol: String,
-    #[doc = "Action."] pub action: SensoryAction,
-    #[doc = "Score ppm."] pub score_ppm: u32,
-    #[doc = "Reason."] pub reason: String,
+    pub symbol: String,
+    pub action: SensoryAction,
+    pub score_ppm: u32,
+    pub reason: String,
 }
 
 /// Result of the existing regime and risk modules for one snapshot. Computed
 /// before [`SensoryPolicy::evaluate`] runs; thresholds are conditioned on it.
 #[derive(Debug, Clone, Copy)]
 pub struct Conditioning {
-    #[doc = "Regime."] pub regime: Regime,
-    #[doc = "Regime unstable."] pub regime_unstable: bool,
-    #[doc = "Risk halted."] pub risk_halted: bool,
+    pub regime: Regime,
+    pub regime_unstable: bool,
+    pub risk_halted: bool,
 }
 
 /// Base thresholds adjusted by the regime class. Tightened in `Hot`/`Bear`,
@@ -112,7 +110,7 @@ pub fn conditioned_thresholds(base_vol_ppm: u32, base_spread_ppm: u32, regime: R
 
 /// A sensory policy. Evaluated only; never trained inside the desk.
 pub trait SensoryPolicy: Send + Sync + 'static {
-    #[doc = "Evaluate."] fn evaluate(
+    fn evaluate(
         &self,
         snapshot: &OrderBookSnapshot,
         conditioning: &Conditioning,
@@ -141,8 +139,8 @@ pub fn spread_ppm(snapshot: &OrderBookSnapshot) -> u32 {
 /// behind the `learned-policy` feature; this remains the only implementation
 /// when the feature is off.
 pub struct DeterministicSensoryPolicy {
-    #[doc = "Vol threshold ppm."] pub vol_threshold_ppm: u32,
-    #[doc = "Spread threshold ppm."] pub spread_threshold_ppm: u32,
+    pub vol_threshold_ppm: u32,
+    pub spread_threshold_ppm: u32,
 }
 
 impl Default for DeterministicSensoryPolicy {
@@ -203,7 +201,7 @@ pub struct RegimeRiskGate<S: StateStore, J: RegimeJournal> {
 }
 
 impl<S: StateStore, J: RegimeJournal> RegimeRiskGate<S, J> {
-    #[doc = "New."] pub fn new(regime: std::sync::Arc<RegimeDetector<S, J>>, risk: std::sync::Arc<RiskConductor>) -> Self {
+    pub fn new(regime: std::sync::Arc<RegimeDetector<S, J>>, risk: std::sync::Arc<RiskConductor>) -> Self {
         Self { regime, risk }
     }
 
@@ -228,8 +226,8 @@ impl<S: StateStore, J: RegimeJournal> RegimeRiskGate<S, J> {
 /// operator view displays.
 #[derive(Debug, Clone)]
 pub struct SensoryOutcome {
-    #[doc = "Decision."] pub decision: SensoryDecision,
-    #[doc = "Conditioning."] pub conditioning: Conditioning,
+    pub decision: SensoryDecision,
+    pub conditioning: Conditioning,
     /// The id journaled via `record_authorized` (empty when the append failed).
     journal_id: String,
     journal_ack: bool,
@@ -238,23 +236,23 @@ pub struct SensoryOutcome {
 }
 
 impl SensoryOutcome {
-    #[doc = "Journal id."] pub fn journal_id(&self) -> &str { &self.journal_id }
-    #[doc = "Journal ack."] pub fn journal_ack(&self) -> bool { self.journal_ack }
-    #[doc = "Dual signed."] pub fn dual_signed(&self) -> bool { self.dual_signed }
-    #[doc = "Sensory degraded."] pub fn sensory_degraded(&self) -> bool { self.sensory_degraded }
+    pub fn journal_id(&self) -> &str { &self.journal_id }
+    pub fn journal_ack(&self) -> bool { self.journal_ack }
+    pub fn dual_signed(&self) -> bool { self.dual_signed }
+    pub fn sensory_degraded(&self) -> bool { self.sensory_degraded }
 }
 
 /// Operator-view status of the desk.
 #[derive(Debug, Clone)]
 pub struct DeskStatus {
-    #[doc = "Last action."] pub last_action: Option<SensoryAction>,
-    #[doc = "Last symbol."] pub last_symbol: Option<String>,
-    #[doc = "Last score ppm."] pub last_score_ppm: Option<u32>,
-    #[doc = "Journal ack."] pub journal_ack: bool,
-    #[doc = "Dual signed."] pub dual_signed: bool,
-    #[doc = "Sensory degraded."] pub sensory_degraded: bool,
-    #[doc = "Records written."] pub records_written: u64,
-    #[doc = "Signer key id."] pub signer_key_id: String,
+    pub last_action: Option<SensoryAction>,
+    pub last_symbol: Option<String>,
+    pub last_score_ppm: Option<u32>,
+    pub journal_ack: bool,
+    pub dual_signed: bool,
+    pub sensory_degraded: bool,
+    pub records_written: u64,
+    pub signer_key_id: String,
 }
 
 #[derive(Debug, Default)]
@@ -345,7 +343,7 @@ where
     SIG: DualSigner,
     SINK: AppendOnlySink,
 {
-    #[doc = "New."] pub fn new(
+    pub fn new(
         gate: RegimeRiskGate<S, RJ>,
         policy: P,
         journal: JN,
@@ -456,7 +454,7 @@ where
         lock_state(&self.state).sensory_degraded = true;
     }
 
-    #[doc = "Status."] pub fn status(&self) -> DeskStatus {
+    pub fn status(&self) -> DeskStatus {
         let state = lock_state(&self.state);
         DeskStatus {
             last_action: state.accepted.as_ref().map(|d| d.action),
@@ -586,11 +584,11 @@ fn baseline_action(conditioning: &Conditioning) -> SensoryAction {
 /// decision. Always journaled and dual-signed by the desk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeltaReport {
-    #[doc = "Stream len."] pub stream_len: u64,
-    #[doc = "Baseline halts."] pub baseline_halts: u64,
-    #[doc = "Sensory halts."] pub sensory_halts: u64,
-    #[doc = "Unnecessary halts avoided."] pub unnecessary_halts_avoided: u64,
-    #[doc = "Tighter regime snapshots."] pub tighter_regime_snapshots: u64,
+    pub stream_len: u64,
+    pub baseline_halts: u64,
+    pub sensory_halts: u64,
+    pub unnecessary_halts_avoided: u64,
+    pub tighter_regime_snapshots: u64,
 }
 
 /// One-shot proposal source for the composition root. A sensory outcome may
@@ -603,7 +601,7 @@ pub struct SensoryProposalSource {
 }
 
 impl SensoryOutcome {
-    #[doc = "Into proposal source."] pub fn into_proposal_source(self) -> Option<SensoryProposalSource> {
+    pub fn into_proposal_source(self) -> Option<SensoryProposalSource> {
         if self.journal_ack && self.dual_signed && !self.sensory_degraded {
             Some(SensoryProposalSource {
                 proposal: Mutex::new(Some(Proposal { id: self.journal_id.clone() })),

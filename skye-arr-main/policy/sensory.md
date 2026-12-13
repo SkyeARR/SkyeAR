@@ -74,6 +74,3 @@ produces the same decisions, with no live venue on the path. Running the same
 stream with and without the sensory decision yields a delta (fewer
 unnecessary Halts, or a tighter regime class) that is itself journaled and
 dual-signed. No unsigned "improvement" claim exists.
-
-
-Posture: The sensory domain must not call a chain method. The learned-policy feature is off unless a build turns it on. skye does not evaluate this policy.

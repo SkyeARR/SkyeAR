@@ -3,8 +3,6 @@
 //! A domain may depend on this trait. An adapter may implement it. Neither
 //! side imports the other. A seal that does not verify is `failed >= 1` with
 //! `Ok`, not an error. An error means the verifier itself could not run.
-//!
-//! Posture: PqcVerifier is the port. The implementation is adapter-observe CorePqVerifier, which calls Ed25519 + ML-DSA-65. This file does not verify by itself and SHA-256 is not this port.
 
 /// Result of checking every seal the verifier holds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

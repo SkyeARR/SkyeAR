@@ -1,9 +1,5 @@
-//! Ethereum identity and fee estimates. Execution methods refuse until an executor is supplied.
-//!
-//! Posture: Identity and fee estimates. Execution methods refuse until an executor is supplied. skye does not supply one. The historical module name Etherumadapter stays.
 #![forbid(unsafe_code)]
 
-#[allow(non_snake_case)]
 pub mod Etherumadapter;
 
 pub use Etherumadapter::SCHEMA_VERSION;

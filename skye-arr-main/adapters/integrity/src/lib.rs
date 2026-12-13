@@ -1,8 +1,6 @@
 //! Integrity adapter: hybrid signatures, the signed baseline, decoys, and Landlock confinement.
 //!
 //! The binary in `bins/integrity` is the only caller of confinement. This crate does not open a network socket.
-//!
-//! Posture: Exports sign_hybrid, verify_hybrid, sign_sha256_hybrid, and verify_sha256_hybrid. SHA-256 is not an authenticity check by itself. Domains must not depend on this crate.
 
 #![forbid(unsafe_code)]
 
@@ -33,8 +31,6 @@ pub use crypto::gen_keypair;
 pub use crypto::compute_key_id;
 pub use crypto::sign_hybrid;
 pub use crypto::verify_hybrid;
-pub use crypto::sign_sha256_hybrid;
-pub use crypto::verify_sha256_hybrid;
 pub use crypto::build_sign_message;
 pub use crypto::encrypt_private;
 pub use crypto::decrypt_private;

@@ -3,8 +3,6 @@
 //! This implementation keeps the original async API, bounded history,
 //! serialized writes, timeout-protected journaling, SHA-256 evidence digests,
 //! and POSIX-style temp-file + sync + rename persistence.
-//!
-//! Posture: SHA-256 in this history detects a changed record. It is not Ed25519 + ML-DSA-65. skye does not call this adapter. A continuity row is not an order.
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -25,24 +23,24 @@ use tokio::{
     time::{timeout, Duration},
 };
 
-#[doc = "SCHEMA VERSION."] pub const SCHEMA_VERSION: &str = "1";
-#[doc = "JOURNAL TIMEOUT MS."] pub const JOURNAL_TIMEOUT_MS: u64 = 2_000;
-#[doc = "CRITIQUE DEDUP WINDOW MS."] pub const CRITIQUE_DEDUP_WINDOW_MS: i64 = 5_000;
-#[doc = "DEFAULT STATE PATH."] pub const DEFAULT_STATE_PATH: &str = "./continuity_state.json";
+pub const SCHEMA_VERSION: &str = "1";
+pub const JOURNAL_TIMEOUT_MS: u64 = 2_000;
+pub const CRITIQUE_DEDUP_WINDOW_MS: i64 = 5_000;
+pub const DEFAULT_STATE_PATH: &str = "./continuity_state.json";
 
 #[derive(Debug, Clone, Copy, Serialize)]
-#[doc = "Capacity."] pub struct Capacity {
+pub struct Capacity {
     #[serde(rename = "MAX_LESSONS")]
-    #[doc = "Max lessons."] pub max_lessons: usize,
+    pub max_lessons: usize,
     #[serde(rename = "MAX_UPGRADE_FLAGS")]
-    #[doc = "Max upgrade flags."] pub max_upgrade_flags: usize,
+    pub max_upgrade_flags: usize,
     #[serde(rename = "MAX_MILESTONES")]
-    #[doc = "Max milestones."] pub max_milestones: usize,
+    pub max_milestones: usize,
     #[serde(rename = "MAX_CRITIQUES")]
-    #[doc = "Max critiques."] pub max_critiques: usize,
+    pub max_critiques: usize,
 }
 
-#[doc = "CAPACITY."] pub const CAPACITY: Capacity = Capacity {
+pub const CAPACITY: Capacity = Capacity {
     max_lessons: 20,
     max_upgrade_flags: 10,
     max_milestones: 50,
@@ -50,10 +48,10 @@ use tokio::{
 };
 
 #[derive(Debug)]
-#[doc = "Skye Ar Continuity Error."] pub struct SkyeArContinuityError {
-    #[doc = "Message."] pub message: String,
-    #[doc = "Context."] pub context: Option<Value>,
-    #[doc = "Source."] pub source: Option<Box<dyn std::error::Error + Send + Sync>>,
+pub struct SkyeArContinuityError {
+    pub message: String,
+    pub context: Option<Value>,
+    pub source: Option<Box<dyn std::error::Error + Send + Sync>>,
 }
 
 impl SkyeArContinuityError {
@@ -85,60 +83,60 @@ impl std::error::Error for SkyeArContinuityError {
 type Result<T> = std::result::Result<T, SkyeArContinuityError>;
 
 #[async_trait]
-#[doc = "Contract for journal."] pub trait Journal: Send + Sync {
-    #[doc = "Log evidence."] async fn log_evidence(&self, event: &str, payload: Value) -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>>;
+pub trait Journal: Send + Sync {
+    async fn log_evidence(&self, event: &str, payload: Value) -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>>;
 }
 
-#[doc = "Contract for clock."] pub trait Clock: Send + Sync {
-    #[doc = "Now ms."] fn now_ms(&self) -> i64;
+pub trait Clock: Send + Sync {
+    fn now_ms(&self) -> i64;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[doc = "Knowledge Entry."] pub struct KnowledgeEntry {
-    #[doc = "Text."] pub text: String,
+pub struct KnowledgeEntry {
+    pub text: String,
     #[serde(default = "legacy")]
-    #[doc = "Provenance."] pub provenance: String,
+    pub provenance: String,
     #[serde(default = "unknown")]
-    #[doc = "El id."] pub model_id: String,
-    #[doc = "Ts."] pub ts: i64,
+    pub model_id: String,
+    pub ts: i64,
 }
 fn schema_version() -> String { SCHEMA_VERSION.into() }
 fn legacy() -> String { "legacy".into() }
 fn unknown() -> String { "unknown".into() }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[doc = "Milestone."] pub struct Milestone {
-    #[doc = "Ts."] pub ts: i64,
-    #[doc = "Summary."] pub summary: String,
+pub struct Milestone {
+    pub ts: i64,
+    pub summary: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[doc = "Critique."] pub struct Critique {
-    #[doc = "Ts."] pub ts: i64,
-    #[doc = "Directive."] pub directive: String,
+pub struct Critique {
+    pub ts: i64,
+    pub directive: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[doc = "Signature."] pub signature: Option<String>,
+    pub signature: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[doc = "Operator."] pub operator: Option<String>,
+    pub operator: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[doc = "Continuity State."] pub struct ContinuityState {
+pub struct ContinuityState {
     #[serde(default = "schema_version")]
-    #[doc = "Schema version."] pub schema_version: String,
-    #[doc = "Entity."] pub entity: String,
-    #[doc = "Bootstrap version."] pub bootstrap_version: Option<String>,
-    #[doc = "Boot seal."] pub boot_seal: Option<String>,
-    #[doc = "Last updated."] pub last_updated: Option<i64>,
+    pub schema_version: String,
+    pub entity: String,
+    pub bootstrap_version: Option<String>,
+    pub boot_seal: Option<String>,
+    pub last_updated: Option<i64>,
     #[serde(default)]
-    #[doc = "Systemic lessons."] pub systemic_lessons: VecDeque<KnowledgeEntry>,
+    pub systemic_lessons: VecDeque<KnowledgeEntry>,
     #[serde(default)]
-    #[doc = "Upgrade flags."] pub upgrade_flags: VecDeque<KnowledgeEntry>,
+    pub upgrade_flags: VecDeque<KnowledgeEntry>,
     #[serde(default)]
-    #[doc = "Milestone log."] pub milestone_log: VecDeque<Milestone>,
+    pub milestone_log: VecDeque<Milestone>,
     #[serde(default)]
-    #[doc = "Severe critiques."] pub severe_critiques: VecDeque<Critique>,
+    pub severe_critiques: VecDeque<Critique>,
 }
 
 impl Default for ContinuityState {
@@ -159,28 +157,28 @@ impl Default for ContinuityState {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-#[doc = "Skye Status."] pub struct SkyeStatus {
-    #[doc = "Component."] pub component: String,
-    #[doc = "Version."] pub version: String,
-    #[doc = "Healthy."] pub healthy: bool,
-    #[doc = "Loaded."] pub loaded: bool,
-    #[doc = "State path."] pub state_path: String,
-    #[doc = "Schema version."] pub schema_version: Option<String>,
-    #[doc = "Bootstrap version."] pub bootstrap_version: Option<String>,
-    #[doc = "Boot seal."] pub boot_seal: Option<String>,
-    #[doc = "Lessons."] pub lessons: usize,
-    #[doc = "Flags."] pub flags: usize,
-    #[doc = "Milestones."] pub milestones: usize,
-    #[doc = "Critiques."] pub critiques: usize,
-    #[doc = "Write count."] pub write_count: u64,
-    #[doc = "Write errors."] pub write_errors: u64,
-    #[doc = "Capacity."] pub capacity: Capacity,
-    #[doc = "Uptime ms."] pub uptime_ms: i64,
-    #[doc = "Timestamp."] pub timestamp: i64,
+pub struct SkyeStatus {
+    pub component: String,
+    pub version: String,
+    pub healthy: bool,
+    pub loaded: bool,
+    pub state_path: String,
+    pub schema_version: Option<String>,
+    pub bootstrap_version: Option<String>,
+    pub boot_seal: Option<String>,
+    pub lessons: usize,
+    pub flags: usize,
+    pub milestones: usize,
+    pub critiques: usize,
+    pub write_count: u64,
+    pub write_errors: u64,
+    pub capacity: Capacity,
+    pub uptime_ms: i64,
+    pub timestamp: i64,
     #[serde(rename = "_ts")]
-    #[doc = "Ts."] pub ts: i64,
+    pub ts: i64,
     #[serde(rename = "_mono")]
-    #[doc = "Mono."] pub mono: u128,
+    pub mono: u128,
 }
 
 struct Inner {
@@ -189,7 +187,7 @@ struct Inner {
     write_errors: u64,
 }
 
-#[doc = "Skye Ar Continuity."] pub struct SkyeArContinuity<J: Journal, C: Clock> {
+pub struct SkyeArContinuity<J: Journal, C: Clock> {
     journal: Arc<J>,
     clock: Arc<C>,
     state_path: PathBuf,
@@ -199,7 +197,7 @@ struct Inner {
 }
 
 impl<J: Journal, C: Clock> SkyeArContinuity<J, C> {
-    #[doc = "New."] pub fn new(journal: Arc<J>, clock: Arc<C>, state_path: Option<impl Into<PathBuf>>) -> Result<Self> {
+    pub fn new(journal: Arc<J>, clock: Arc<C>, state_path: Option<impl Into<PathBuf>>) -> Result<Self> {
         let path = state_path.map(Into::into).unwrap_or_else(|| PathBuf::from(DEFAULT_STATE_PATH));
         let state_path = if path.is_absolute() {
             path
@@ -224,7 +222,7 @@ impl<J: Journal, C: Clock> SkyeArContinuity<J, C> {
         ).await;
     }
 
-    #[doc = "Load state."] pub async fn load_state(&self) -> Arc<ContinuityState> {
+    pub async fn load_state(&self) -> Arc<ContinuityState> {
         let state = match fs::read_to_string(&self.state_path).await {
             Ok(raw) => match serde_json::from_str::<ContinuityState>(&raw) {
                 Ok(mut parsed) => {
@@ -262,22 +260,22 @@ impl<J: Journal, C: Clock> SkyeArContinuity<J, C> {
         snapshot
     }
 
-    #[doc = "Set boot seal."] pub async fn set_boot_seal(&self, seal: impl Into<String>) -> Result<()> {
+    pub async fn set_boot_seal(&self, seal: impl Into<String>) -> Result<()> {
         self.mutate_and_persist("skyear_continuity_boot_seal_set", |s, _| s.boot_seal = Some(seal.into())).await
     }
 
-    #[doc = "Set bootstrap version."] pub async fn set_bootstrap_version(&self, version: impl Into<String>) -> Result<()> {
+    pub async fn set_bootstrap_version(&self, version: impl Into<String>) -> Result<()> {
         self.mutate_and_persist("skyear_continuity_bootstrap_version_set", |s, _| s.bootstrap_version = Some(version.into())).await
     }
 
-    #[doc = "Record milestone."] pub async fn record_milestone(&self, summary: impl Into<String>) -> Result<()> {
+    pub async fn record_milestone(&self, summary: impl Into<String>) -> Result<()> {
         self.mutate_and_persist("skyear_continuity_milestone", |s, now| {
             s.milestone_log.push_back(Milestone { ts: now, summary: summary.into() });
             trim(&mut s.milestone_log, CAPACITY.max_milestones);
         }).await
     }
 
-    #[doc = "Record severe critique."] pub async fn record_severe_critique(&self, directive: impl Into<String>, timestamp: Option<i64>) -> Result<bool> {
+    pub async fn record_severe_critique(&self, directive: impl Into<String>, timestamp: Option<i64>) -> Result<bool> {
         let directive = directive.into();
         let mut added = false;
         self.mutate_and_maybe_persist("skyear_continuity_severe_critique", |s, now| {
@@ -291,7 +289,7 @@ impl<J: Journal, C: Clock> SkyeArContinuity<J, C> {
         Ok(added)
     }
 
-    #[doc = "Add systemic lesson."] pub async fn add_systemic_lesson(&self, entry: KnowledgeEntry) -> Result<bool> {
+    pub async fn add_systemic_lesson(&self, entry: KnowledgeEntry) -> Result<bool> {
         let mut added = false;
         self.mutate_and_maybe_persist("skyear_continuity_lesson_added", |s, _| {
             if s.systemic_lessons.iter().any(|x| x.text == entry.text && x.provenance == entry.provenance) { return false; }
@@ -303,7 +301,7 @@ impl<J: Journal, C: Clock> SkyeArContinuity<J, C> {
         Ok(added)
     }
 
-    #[doc = "Add upgrade flag."] pub async fn add_upgrade_flag(&self, entry: KnowledgeEntry) -> Result<bool> {
+    pub async fn add_upgrade_flag(&self, entry: KnowledgeEntry) -> Result<bool> {
         let mut added = false;
         self.mutate_and_maybe_persist("skyear_continuity_flag_added", |s, _| {
             if s.upgrade_flags.iter().any(|x| x.text == entry.text && x.provenance == entry.provenance) { return false; }
@@ -315,11 +313,11 @@ impl<J: Journal, C: Clock> SkyeArContinuity<J, C> {
         Ok(added)
     }
 
-    #[doc = "Clear upgrade flag."] pub async fn clear_upgrade_flag(&self, flag_text: &str) -> Result<()> {
+    pub async fn clear_upgrade_flag(&self, flag_text: &str) -> Result<()> {
         self.mutate_and_persist("skyear_continuity_flag_cleared", |s, _| s.upgrade_flags.retain(|f| f.text != flag_text)).await
     }
 
-    #[doc = "Append operator override."] pub async fn append_operator_override(&self, directive: &str, signature: String, operator: String) -> Result<()> {
+    pub async fn append_operator_override(&self, directive: &str, signature: String, operator: String) -> Result<()> {
         self.mutate_and_persist("skyear_continuity_operator_override", |s, now| {
             s.severe_critiques.push_back(Critique {
                 ts: now, directive: format!("OPERATOR_OVERRIDE: {directive}"),
@@ -329,12 +327,12 @@ impl<J: Journal, C: Clock> SkyeArContinuity<J, C> {
         }).await
     }
 
-    #[doc = "Get state."] pub async fn get_state(&self) -> Result<Arc<ContinuityState>> {
+    pub async fn get_state(&self) -> Result<Arc<ContinuityState>> {
         let inner = self.inner.lock().await;
         Ok(Arc::new(inner.state.clone().ok_or_else(not_loaded)?))
     }
 
-    #[doc = "Flush."] pub async fn flush(&self) -> Result<()> {
+    pub async fn flush(&self) -> Result<()> {
         let mut inner = self.inner.lock().await;
         if inner.state.is_none() { return Ok(()); }
         if let Err(err) = self.persist_locked(&mut inner, "skyear_continuity_flush").await {
@@ -344,13 +342,13 @@ impl<J: Journal, C: Clock> SkyeArContinuity<J, C> {
         Ok(())
     }
 
-    #[doc = "Destroy."] pub async fn destroy(&self) -> Result<()> {
+    pub async fn destroy(&self) -> Result<()> {
         self.flush().await?;
         self.inner.lock().await.state = None;
         Ok(())
     }
 
-    #[doc = "Get skye status."] pub async fn get_skye_status(&self) -> SkyeStatus {
+    pub async fn get_skye_status(&self) -> SkyeStatus {
         let now = self.clock.now_ms();
         let inner = self.inner.lock().await;
         let state = inner.state.as_ref();

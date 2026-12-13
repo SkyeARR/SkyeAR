@@ -18,8 +18,6 @@ adapter-rpc = { workspace = true }
 adapter-integrity = { workspace = true }
 adapter-model = { workspace = true }
 adapter-observe = { workspace = true }
-domain-foundation = { path = "../../domains/foundation" }
-domain-advisory = { path = "../../domains/advisory" }
 
 [lints]
 workspace = true

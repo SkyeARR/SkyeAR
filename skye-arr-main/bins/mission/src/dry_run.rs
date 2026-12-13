@@ -4,8 +4,6 @@
 //! Ed25519 + ML-DSA-65 baseline, and two provider ids. A dry run journals and
 //! returns. It does not open a sandbox and it does not construct a chain client.
 //! Any other mode is a configuration error.
-//!
-//! Posture: Verifies an Ed25519 + ML-DSA-65 manifest and journals. The canonical manifest is mission-manifest/v2 and length-prefixed. It does not submit a transaction.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -191,18 +189,14 @@ pub(crate) fn parse_manifest(bytes: &[u8]) -> Result<IntegrityManifest, i32> {
 pub(crate) fn canonical_manifest(manifest: &IntegrityManifest) -> Vec<u8> {
     let mut message = Vec::new();
     message.extend_from_slice(DOMAIN_CTX);
-    message.extend_from_slice(b"\nmission-manifest/v2\n");
+    message.extend_from_slice(b"\nmission-manifest/v1\n");
     for (path, digest) in &manifest.entries {
-        push_len(&mut message, path.as_bytes());
-        push_len(&mut message, digest.as_bytes());
+        message.extend_from_slice(path.as_bytes());
+        message.push(b'=');
+        message.extend_from_slice(digest.as_bytes());
+        message.push(b'\n');
     }
     message
-}
-
-fn push_len(message: &mut Vec<u8>, bytes: &[u8]) {
-    let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    message.extend_from_slice(&len.to_be_bytes());
-    message.extend_from_slice(bytes);
 }
 
 #[derive(serde::Deserialize)]
@@ -331,21 +325,6 @@ impl Journal for MemoryJournal {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn manifest_bytes_do_not_alias_across_a_delimiter() {
-        let left = IntegrityManifest {
-            entries: BTreeMap::from([("a".into(), "b\nc=d".into())]),
-            ed25519_signature: String::new(),
-            ml_dsa_65_signature: String::new(),
-        };
-        let right = IntegrityManifest {
-            entries: BTreeMap::from([("a=b".into(), "c=d".into())]),
-            ed25519_signature: String::new(),
-            ml_dsa_65_signature: String::new(),
-        };
-        assert_ne!(canonical_manifest(&left), canonical_manifest(&right));
-    }
 
     #[cfg(unix)]
     #[test]

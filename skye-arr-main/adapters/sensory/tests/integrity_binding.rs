@@ -2,8 +2,6 @@
 //! watchdog scheme and its existing keys. These tests sign with the existing
 //! `adapter-integrity` hybrid scheme and verify with `verify_hybrid` — the
 //! same function the codebase watchdog uses — including negative cases.
-//!
-//! Posture: Signs with sign_hybrid and verifies with verify_hybrid. A tampered artifact must fail. This test does not contact an exchange.
 
 #![forbid(unsafe_code)]
 

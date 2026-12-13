@@ -3,8 +3,6 @@
 //! Defines fail-closed safety contracts for priority-cost limits, adversarial-ordering
 //! threats, ledger lag, venue integrity, and capital reservations. Concrete checks
 //! belong in adapters or domain services; callers depend only on this port.
-//!
-//! Posture: Chain-neutral safety contract. A pass here is not AuthorizedPlan and is not a broadcast. skye does not call this file.
 
 use std::error::Error;
 use std::fmt;

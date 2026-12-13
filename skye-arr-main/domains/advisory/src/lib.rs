@@ -1,6 +1,3 @@
-//! Signals, the two-persona agent, and inference routing. Advisory modules propose; they do not authorize.
-//!
-//! Posture: Proposals only. They do not authorize and they do not broadcast. lineage calls EmotionEngine and SelfEvolutionLoop from the names re-exported here. The other modules are not called by skye.
 #![forbid(unsafe_code)]
 
 pub mod autonomous_signal_generator;

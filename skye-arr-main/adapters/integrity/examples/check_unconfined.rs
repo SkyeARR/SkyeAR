@@ -1,7 +1,5 @@
 //! Local verification aid: runs the same baseline verification and tree diff
 //! as `check` but without Landlock, for kernels where Landlock is disabled.
-//!
-//! Posture: Same baseline compare as check, without Landlock. For kernels where Landlock is disabled. It does not trade and it is not the confined path.
 
 use adapter_integrity::crypto;
 use adapter_integrity::watchdog::Watchdog;

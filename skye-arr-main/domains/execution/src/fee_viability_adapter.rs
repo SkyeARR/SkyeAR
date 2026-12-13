@@ -3,8 +3,6 @@
 //! Evaluates whether an operation's estimated native fee fits both a proportional
 //! value ceiling and an absolute quote-currency ceiling. Estimation and conversion
 //! are delegated to injected ports. Errors fail closed for viability decisions.
-//!
-//! Posture: Compares an estimated fee with ceilings the caller supplies. skye does not call it. A viable fee is not permission to send.
 
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;
@@ -12,25 +10,25 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[doc = "VERSION."] pub const VERSION: &str = "2.0-rust";
-#[doc = "PPM SCALE."] pub const PPM_SCALE: u128 = 1_000_000;
-#[doc = "BPS SCALE."] pub const BPS_SCALE: u128 = 10_000;
+pub const VERSION: &str = "2.0-rust";
+pub const PPM_SCALE: u128 = 1_000_000;
+pub const BPS_SCALE: u128 = 10_000;
 
 #[derive(Clone, Debug)]
-#[doc = "Fee Policy."] pub struct FeePolicy {
-    #[doc = "Maximum fee bps."] pub maximum_fee_bps: u16,
-    #[doc = "Absolute fee cap quote atomic."] pub absolute_fee_cap_quote_atomic: u128,
-    #[doc = "Multiplier sensitivity ppm."] pub multiplier_sensitivity_ppm: u128,
-    #[doc = "Damping threshold bps."] pub damping_threshold_bps: u16,
-    #[doc = "Minimum multiplier ppm."] pub minimum_multiplier_ppm: u128,
-    #[doc = "Cache fresh."] pub cache_fresh: Duration,
-    #[doc = "Cache stale."] pub cache_stale: Duration,
-    #[doc = "Cache capacity."] pub cache_capacity: usize,
-    #[doc = "Circuit failure threshold."] pub circuit_failure_threshold: u32,
-    #[doc = "Circuit reset."] pub circuit_reset: Duration,
-    #[doc = "Estimate timeout."] pub estimate_timeout: Duration,
-    #[doc = "Journal timeout."] pub journal_timeout: Duration,
-    #[doc = "Max identifier len."] pub max_identifier_len: usize,
+pub struct FeePolicy {
+    pub maximum_fee_bps: u16,
+    pub absolute_fee_cap_quote_atomic: u128,
+    pub multiplier_sensitivity_ppm: u128,
+    pub damping_threshold_bps: u16,
+    pub minimum_multiplier_ppm: u128,
+    pub cache_fresh: Duration,
+    pub cache_stale: Duration,
+    pub cache_capacity: usize,
+    pub circuit_failure_threshold: u32,
+    pub circuit_reset: Duration,
+    pub estimate_timeout: Duration,
+    pub journal_timeout: Duration,
+    pub max_identifier_len: usize,
 }
 impl Default for FeePolicy {
     fn default() -> Self {
@@ -71,14 +69,14 @@ impl FeePolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Error Kind."] pub enum ErrorKind {
-    #[doc = "Invalid Input."] InvalidInput, #[doc = "Estimate."] Estimate, #[doc = "Conversion."] Conversion, #[doc = "Circuit Open."] CircuitOpen, #[doc = "Arithmetic."] Arithmetic,
-    #[doc = "Persistence."] Persistence, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned,
+pub enum ErrorKind {
+    InvalidInput, Estimate, Conversion, CircuitOpen, Arithmetic,
+    Persistence, ShuttingDown, Poisoned,
 }
 #[derive(Clone, Debug)]
-#[doc = "Fee Error."] pub struct FeeError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
+pub struct FeeError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
 impl FeeError {
-    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         Self { kind, message: bounded(message.into(), 512), retryable }
     }
     fn invalid(message: impl Into<String>) -> Self {
@@ -93,87 +91,87 @@ impl fmt::Display for FeeError {
 impl Error for FeeError {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-#[doc = "Order Side."] pub enum OrderSide { #[doc = "Buy."] Buy, #[doc = "Sell."] Sell, #[doc = "Other."] Other }
+pub enum OrderSide { Buy, Sell, Other }
 #[derive(Clone, Debug)]
-#[doc = "Fee Check Request."] pub struct FeeCheckRequest {
-    #[doc = "Network id."] pub network_id: String,
-    #[doc = "Asset id."] pub asset_id: String,
-    #[doc = "Side."] pub side: OrderSide,
-    #[doc = "Amount atomic."] pub amount_atomic: u128,
-    #[doc = "Expected value quote atomic."] pub expected_value_quote_atomic: u128,
+pub struct FeeCheckRequest {
+    pub network_id: String,
+    pub asset_id: String,
+    pub side: OrderSide,
+    pub amount_atomic: u128,
+    pub expected_value_quote_atomic: u128,
 }
 #[derive(Clone, Debug)]
-#[doc = "Fee Estimate."] pub struct FeeEstimate {
-    #[doc = "Fee native atomic."] pub fee_native_atomic: u128,
-    #[doc = "Price impact ppm."] pub price_impact_ppm: i64,
-    #[doc = "Observed wall ms."] pub observed_wall_ms: u64,
+pub struct FeeEstimate {
+    pub fee_native_atomic: u128,
+    pub price_impact_ppm: i64,
+    pub observed_wall_ms: u64,
 }
-#[doc = "Contract for fee estimator."] pub trait FeeEstimator: Send + Sync + 'static {
-    #[doc = "Estimate."] fn estimate(&self, request: &FeeCheckRequest, timeout: Duration)
+pub trait FeeEstimator: Send + Sync + 'static {
+    fn estimate(&self, request: &FeeCheckRequest, timeout: Duration)
         -> Result<FeeEstimate, FeeError>;
 }
-#[doc = "Contract for native fee converter."] pub trait NativeFeeConverter: Send + Sync + 'static {
-    #[doc = "Native to quote atomic."] fn native_to_quote_atomic(&self, network_id: &str, native_atomic: u128)
+pub trait NativeFeeConverter: Send + Sync + 'static {
+    fn native_to_quote_atomic(&self, network_id: &str, native_atomic: u128)
         -> Result<u128, FeeError>;
 }
-#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
-    #[doc = "Append."] fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), FeeError>;
+pub trait Journal: Send + Sync + 'static {
+    fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), FeeError>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Viability Reason."] pub enum ViabilityReason {
-    #[doc = "Viable."] Viable,
-    #[doc = "Fee Ceiling Exceeded."] FeeCeilingExceeded,
-    #[doc = "Estimate Unavailable."] EstimateUnavailable,
-    #[doc = "Circuit Open."] CircuitOpen,
-    #[doc = "Invalid Input."] InvalidInput,
-    #[doc = "Shutting Down."] ShuttingDown,
+pub enum ViabilityReason {
+    Viable,
+    FeeCeilingExceeded,
+    EstimateUnavailable,
+    CircuitOpen,
+    InvalidInput,
+    ShuttingDown,
 }
 #[derive(Clone, Debug)]
-#[doc = "Viability Decision."] pub struct ViabilityDecision {
-    #[doc = "Viable."] pub viable: bool,
-    #[doc = "Reason."] pub reason: ViabilityReason,
-    #[doc = "Fee native atomic."] pub fee_native_atomic: u128,
-    #[doc = "Fee quote atomic."] pub fee_quote_atomic: u128,
-    #[doc = "Maximum fee quote atomic."] pub maximum_fee_quote_atomic: u128,
-    #[doc = "Price impact ppm."] pub price_impact_ppm: i64,
-    #[doc = "Cached."] pub cached: bool,
-    #[doc = "Stale."] pub stale: bool,
-    #[doc = "Latency micros."] pub latency_micros: u64,
+pub struct ViabilityDecision {
+    pub viable: bool,
+    pub reason: ViabilityReason,
+    pub fee_native_atomic: u128,
+    pub fee_quote_atomic: u128,
+    pub maximum_fee_quote_atomic: u128,
+    pub price_impact_ppm: i64,
+    pub cached: bool,
+    pub stale: bool,
+    pub latency_micros: u64,
 }
 #[derive(Clone, Debug)]
-#[doc = "Journal Event."] pub enum JournalEvent {
-    #[doc = "Initialized."] Initialized { #[doc = "Maximum fee bps."] maximum_fee_bps: u16, #[doc = "Absolute cap atomic."] absolute_cap_atomic: u128,
-        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Checked."] Checked { #[doc = "Network id."] network_id: String, #[doc = "Asset id."] asset_id: String, #[doc = "Side."] side: OrderSide,
-        #[doc = "Decision."] decision: ViabilityDecision, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Flushed."] Flushed { #[doc = "Metrics."] metrics: FeeMetrics, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+pub enum JournalEvent {
+    Initialized { maximum_fee_bps: u16, absolute_cap_atomic: u128,
+        wall_ms: u64, mono_ms: u64 },
+    Checked { network_id: String, asset_id: String, side: OrderSide,
+        decision: ViabilityDecision, wall_ms: u64, mono_ms: u64 },
+    Flushed { metrics: FeeMetrics, wall_ms: u64, mono_ms: u64 },
 }
 #[derive(Clone, Debug, Default)]
-#[doc = "Fee Metrics."] pub struct FeeMetrics {
-    #[doc = "Checks."] pub checks: u64,
-    #[doc = "Viable."] pub viable: u64,
-    #[doc = "Rejected."] pub rejected: u64,
-    #[doc = "Cache hits."] pub cache_hits: u64,
-    #[doc = "Cache misses."] pub cache_misses: u64,
-    #[doc = "Stale hits."] pub stale_hits: u64,
-    #[doc = "Errors."] pub errors: u64,
-    #[doc = "Last fee native atomic."] pub last_fee_native_atomic: u128,
-    #[doc = "Last check micros."] pub last_check_micros: u64,
+pub struct FeeMetrics {
+    pub checks: u64,
+    pub viable: u64,
+    pub rejected: u64,
+    pub cache_hits: u64,
+    pub cache_misses: u64,
+    pub stale_hits: u64,
+    pub errors: u64,
+    pub last_fee_native_atomic: u128,
+    pub last_check_micros: u64,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Circuit State."] pub enum CircuitState { #[doc = "Closed."] Closed, #[doc = "Open."] Open, #[doc = "Half Open."] HalfOpen }
+pub enum CircuitState { Closed, Open, HalfOpen }
 #[derive(Clone, Debug)]
-#[doc = "Fee Status."] pub struct FeeStatus {
-    #[doc = "Component."] pub component: &'static str,
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Healthy."] pub healthy: bool,
-    #[doc = "Shutting down."] pub shutting_down: bool,
-    #[doc = "Circuit state."] pub circuit_state: CircuitState,
-    #[doc = "Metrics."] pub metrics: FeeMetrics,
-    #[doc = "Cache entries."] pub cache_entries: usize,
-    #[doc = "Uptime ms."] pub uptime_ms: u64,
-    #[doc = "Wall ms."] pub wall_ms: u64,
+pub struct FeeStatus {
+    pub component: &'static str,
+    pub version: &'static str,
+    pub healthy: bool,
+    pub shutting_down: bool,
+    pub circuit_state: CircuitState,
+    pub metrics: FeeMetrics,
+    pub cache_entries: usize,
+    pub uptime_ms: u64,
+    pub wall_ms: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -212,7 +210,7 @@ struct State {
     flush_result: Option<Result<(), FeeError>>,
 }
 
-#[doc = "Fee Viability Adapter."] pub struct FeeViabilityAdapter {
+pub struct FeeViabilityAdapter {
     estimator: Arc<dyn FeeEstimator>,
     converter: Arc<dyn NativeFeeConverter>,
     journal: Arc<dyn Journal>,
@@ -221,7 +219,7 @@ struct State {
     started: Instant,
 }
 impl FeeViabilityAdapter {
-    #[doc = "New."] pub fn new(estimator: Arc<dyn FeeEstimator>, converter: Arc<dyn NativeFeeConverter>,
+    pub fn new(estimator: Arc<dyn FeeEstimator>, converter: Arc<dyn NativeFeeConverter>,
         journal: Arc<dyn Journal>, policy: FeePolicy) -> Result<Self, FeeError> {
         let policy = policy.validate()?;
         let adapter = Self { estimator, converter, journal, policy: policy.clone(),
@@ -250,7 +248,7 @@ impl FeeViabilityAdapter {
         } else { None }
     }
 
-    #[doc = "Evaluate."] pub fn evaluate(&self, request: &FeeCheckRequest) -> ViabilityDecision {
+    pub fn evaluate(&self, request: &FeeCheckRequest) -> ViabilityDecision {
         let started = Instant::now();
         if validate_request(request, &self.policy).is_err() {
             self.record_error();
@@ -300,7 +298,7 @@ impl FeeViabilityAdapter {
         }
     }
 
-    #[doc = "Multiplier ppm."] pub fn multiplier_ppm(&self, request: &FeeCheckRequest) -> u128 {
+    pub fn multiplier_ppm(&self, request: &FeeCheckRequest) -> u128 {
         let decision = self.evaluate(request);
         if decision.reason == ViabilityReason::EstimateUnavailable
             || decision.maximum_fee_quote_atomic == 0 {
@@ -377,7 +375,7 @@ impl FeeViabilityAdapter {
         }
     }
 
-    #[doc = "Status."] pub fn status(&self) -> FeeStatus {
+    pub fn status(&self) -> FeeStatus {
         let mut state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         prune_cache(&mut state, self.policy.cache_stale);
         FeeStatus { component: "FeeViabilityAdapter", version: VERSION,
@@ -387,7 +385,7 @@ impl FeeViabilityAdapter {
             uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
     }
 
-    #[doc = "Flush."] pub fn flush(&self) -> Result<(), FeeError> {
+    pub fn flush(&self) -> Result<(), FeeError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         state.shutting_down = true;

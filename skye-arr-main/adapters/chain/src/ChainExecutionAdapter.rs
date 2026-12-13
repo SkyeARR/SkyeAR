@@ -28,8 +28,6 @@
 //! substituting a non-cryptographic standard-library hash. Shutdown remains terminal,
 //! errors are typed, identifiers/configuration are bounded, journal failures are
 //! buffered within strict capacity, and concurrent flush calls share one result.
-//!
-//! Posture: The default broadcast_transaction returns not implemented. A concrete adapter that overrides it can send. The 32-byte digest requirement is collision resistance, not hybrid authenticity. skye only names this type.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::error::Error;
@@ -39,24 +37,24 @@ use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[doc = "SCHEMA VERSION."] pub const SCHEMA_VERSION: &str = "3.0-rust";
-#[doc = "DIGEST BYTES."] pub const DIGEST_BYTES: usize = 32;
+pub const SCHEMA_VERSION: &str = "3.0-rust";
+pub const DIGEST_BYTES: usize = 32;
 
 #[derive(Clone, Debug)]
-#[doc = "Adapter Config."] pub struct AdapterConfig {
-    #[doc = "Chain id."] pub chain_id: String,
-    #[doc = "Native symbol."] pub native_symbol: String,
-    #[doc = "Native decimals."] pub native_decimals: u8,
-    #[doc = "Latency budget."] pub latency_budget: Duration,
-    #[doc = "Flush timeout."] pub flush_timeout: Duration,
-    #[doc = "Journal timeout."] pub journal_timeout: Duration,
-    #[doc = "Checkpoint capacity."] pub checkpoint_capacity: usize,
-    #[doc = "Emergency capacity."] pub emergency_capacity: usize,
-    #[doc = "Max identifier len."] pub max_identifier_len: usize,
-    #[doc = "Attributes."] pub attributes: BTreeMap<String, String>,
+pub struct AdapterConfig {
+    pub chain_id: String,
+    pub native_symbol: String,
+    pub native_decimals: u8,
+    pub latency_budget: Duration,
+    pub flush_timeout: Duration,
+    pub journal_timeout: Duration,
+    pub checkpoint_capacity: usize,
+    pub emergency_capacity: usize,
+    pub max_identifier_len: usize,
+    pub attributes: BTreeMap<String, String>,
 }
 impl AdapterConfig {
-    #[doc = "Validate."] pub fn validate(mut self) -> Result<Self, AdapterError> {
+    pub fn validate(mut self) -> Result<Self, AdapterError> {
         self.chain_id = validate_identifier(&self.chain_id, self.max_identifier_len.max(8))?
             .to_ascii_lowercase();
         self.native_symbol = validate_identifier(&self.native_symbol, 32)?.to_ascii_uppercase();
@@ -83,44 +81,44 @@ impl AdapterConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Error Kind."] pub enum ErrorKind {
-    #[doc = "Invalid Input."] InvalidInput,
-    #[doc = "Not Implemented."] NotImplemented,
-    #[doc = "Timeout."] Timeout,
-    #[doc = "Cancelled."] Cancelled,
-    #[doc = "Persistence."] Persistence,
-    #[doc = "Capacity."] Capacity,
-    #[doc = "Ledger Drift."] LedgerDrift,
-    #[doc = "Shutting Down."] ShuttingDown,
-    #[doc = "Terminated."] Terminated,
-    #[doc = "Poisoned."] Poisoned,
-    #[doc = "Internal."] Internal,
+pub enum ErrorKind {
+    InvalidInput,
+    NotImplemented,
+    Timeout,
+    Cancelled,
+    Persistence,
+    Capacity,
+    LedgerDrift,
+    ShuttingDown,
+    Terminated,
+    Poisoned,
+    Internal,
 }
 #[derive(Clone, Debug)]
-#[doc = "Adapter Error."] pub struct AdapterError {
-    #[doc = "Kind."] pub kind: ErrorKind,
-    #[doc = "Operation."] pub operation: Option<String>,
-    #[doc = "Message."] pub message: String,
-    #[doc = "Retryable."] pub retryable: bool,
-    #[doc = "Budget ms."] pub budget_ms: Option<u64>,
-    #[doc = "Elapsed ms."] pub elapsed_ms: Option<u64>,
+pub struct AdapterError {
+    pub kind: ErrorKind,
+    pub operation: Option<String>,
+    pub message: String,
+    pub retryable: bool,
+    pub budget_ms: Option<u64>,
+    pub elapsed_ms: Option<u64>,
 }
 impl AdapterError {
-    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(char_boundary(&message, 512)); }
         Self { kind, operation: None, message, retryable, budget_ms: None, elapsed_ms: None }
     }
-    #[doc = "Invalid."] pub fn invalid(message: impl Into<String>) -> Self {
+    pub fn invalid(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::InvalidInput, message, false)
     }
-    #[doc = "Not implemented."] pub fn not_implemented(operation: &str) -> Self {
+    pub fn not_implemented(operation: &str) -> Self {
         let mut error = Self::new(ErrorKind::NotImplemented,
             format!("chain operation `{operation}` is not implemented"), false);
         error.operation = Some(operation.to_owned());
         error
     }
-    #[doc = "Timeout."] pub fn timeout(operation: &str, budget: Duration, elapsed: Duration) -> Self {
+    pub fn timeout(operation: &str, budget: Duration, elapsed: Duration) -> Self {
         let mut error = Self::new(ErrorKind::Timeout,
             format!("chain operation `{operation}` exceeded its latency budget"), true);
         error.operation = Some(operation.to_owned());
@@ -137,11 +135,11 @@ impl fmt::Display for AdapterError {
 impl Error for AdapterError {}
 
 #[derive(Clone, Debug, Default)]
-#[doc = "Cancellation Token."] pub struct CancellationToken(Arc<AtomicBool>);
+pub struct CancellationToken(Arc<AtomicBool>);
 impl CancellationToken {
-    #[doc = "Cancel."] pub fn cancel(&self) { self.0.store(true, Ordering::Release); }
-    #[doc = "Is cancelled."] pub fn is_cancelled(&self) -> bool { self.0.load(Ordering::Acquire) }
-    #[doc = "Check."] pub fn check(&self) -> Result<(), AdapterError> {
+    pub fn cancel(&self) { self.0.store(true, Ordering::Release); }
+    pub fn is_cancelled(&self) -> bool { self.0.load(Ordering::Acquire) }
+    pub fn check(&self) -> Result<(), AdapterError> {
         if self.is_cancelled() {
             Err(AdapterError::new(ErrorKind::Cancelled, "operation was cancelled", true))
         } else { Ok(()) }
@@ -149,12 +147,12 @@ impl CancellationToken {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[doc = "Digest."] pub struct Digest([u8; DIGEST_BYTES]);
+pub struct Digest([u8; DIGEST_BYTES]);
 impl Digest {
-    #[doc = "Zero."] pub fn zero() -> Self { Self([0; DIGEST_BYTES]) }
-    #[doc = "From bytes."] pub fn from_bytes(bytes: [u8; DIGEST_BYTES]) -> Self { Self(bytes) }
-    #[doc = "As bytes."] pub fn as_bytes(&self) -> &[u8; DIGEST_BYTES] { &self.0 }
-    #[doc = "To hex."] pub fn to_hex(&self) -> String {
+    pub fn zero() -> Self { Self([0; DIGEST_BYTES]) }
+    pub fn from_bytes(bytes: [u8; DIGEST_BYTES]) -> Self { Self(bytes) }
+    pub fn as_bytes(&self) -> &[u8; DIGEST_BYTES] { &self.0 }
+    pub fn to_hex(&self) -> String {
         const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut output = String::with_capacity(64);
         for byte in self.0 {
@@ -164,13 +162,13 @@ impl Digest {
         output
     }
 }
-#[doc = "Contract for cryptographic hasher."] pub trait CryptographicHasher: Send + Sync + 'static {
+pub trait CryptographicHasher: Send + Sync + 'static {
     /// Must provide a collision-resistant 32-byte digest, such as SHA-256.
     fn digest(&self, payload: &[u8]) -> Result<Digest, AdapterError>;
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Flush Payload."] pub struct FlushPayload {
+pub struct FlushPayload {
     /// Deterministic bytes produced by the concrete adapter. Do not include wall or
     /// monotonic timestamps, random values, memory addresses, or unstable map order.
     pub deterministic_state: Vec<u8>,
@@ -184,70 +182,70 @@ impl FlushPayload {
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Flush Checkpoint."] pub struct FlushCheckpoint {
-    #[doc = "Sequence."] pub sequence: u64,
-    #[doc = "Leaf hash."] pub leaf_hash: Digest,
-    #[doc = "Ledger root."] pub ledger_root: Digest,
-    #[doc = "Wall clock ms."] pub wall_clock_ms: u64,
-    #[doc = "Monotonic ms."] pub monotonic_ms: u64,
+pub struct FlushCheckpoint {
+    pub sequence: u64,
+    pub leaf_hash: Digest,
+    pub ledger_root: Digest,
+    pub wall_clock_ms: u64,
+    pub monotonic_ms: u64,
 }
 #[derive(Clone, Debug)]
-#[doc = "Checkpoint Verification."] pub enum CheckpointVerification {
-    #[doc = "Match."] Match,
-    #[doc = "Recoverable."] Recoverable { #[doc = "Mismatches."] mismatches: u32, #[doc = "Threshold."] threshold: u32 },
-    #[doc = "Drift."] Drift { #[doc = "Mismatches."] mismatches: u32 },
+pub enum CheckpointVerification {
+    Match,
+    Recoverable { mismatches: u32, threshold: u32 },
+    Drift { mismatches: u32 },
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Journal Event."] pub enum JournalEvent {
-    #[doc = "Operation Timeout."] OperationTimeout {
-        #[doc = "Chain id."] chain_id: String,
-        #[doc = "Operation."] operation: String,
-        #[doc = "Budget ms."] budget_ms: u64,
-        #[doc = "Elapsed ms."] elapsed_ms: u64,
-        #[doc = "Wall clock ms."] wall_clock_ms: u64,
-        #[doc = "Monotonic ms."] monotonic_ms: u64,
+pub enum JournalEvent {
+    OperationTimeout {
+        chain_id: String,
+        operation: String,
+        budget_ms: u64,
+        elapsed_ms: u64,
+        wall_clock_ms: u64,
+        monotonic_ms: u64,
     },
-    #[doc = "Flush Checkpoint."] FlushCheckpoint {
-        #[doc = "Chain id."] chain_id: String,
-        #[doc = "Component."] component: String,
-        #[doc = "Checkpoint."] checkpoint: FlushCheckpoint,
+    FlushCheckpoint {
+        chain_id: String,
+        component: String,
+        checkpoint: FlushCheckpoint,
     },
-    #[doc = "Adapter Flushed."] AdapterFlushed {
-        #[doc = "Chain id."] chain_id: String,
-        #[doc = "Component."] component: String,
-        #[doc = "Ledger root hex."] ledger_root_hex: String,
-        #[doc = "Wall clock ms."] wall_clock_ms: u64,
-        #[doc = "Monotonic ms."] monotonic_ms: u64,
+    AdapterFlushed {
+        chain_id: String,
+        component: String,
+        ledger_root_hex: String,
+        wall_clock_ms: u64,
+        monotonic_ms: u64,
     },
 }
-#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
-    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), AdapterError>;
-    #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
+pub trait Journal: Send + Sync + 'static {
+    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), AdapterError>;
+    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
         -> Result<(), AdapterError>;
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Health."] pub struct Health {
-    #[doc = "Ok."] pub ok: bool,
-    #[doc = "Error."] pub error: Option<&'static str>,
+pub struct Health {
+    pub ok: bool,
+    pub error: Option<&'static str>,
 }
 #[derive(Clone, Debug)]
-#[doc = "Adapter Status."] pub struct AdapterStatus {
-    #[doc = "Component."] pub component: String,
-    #[doc = "Chain id."] pub chain_id: String,
-    #[doc = "Symbol."] pub symbol: String,
-    #[doc = "Healthy."] pub healthy: bool,
-    #[doc = "Shutting down."] pub shutting_down: bool,
-    #[doc = "Terminated."] pub terminated: bool,
-    #[doc = "Uptime ms."] pub uptime_ms: u64,
-    #[doc = "Latency budget ms."] pub latency_budget_ms: u64,
-    #[doc = "Flush ledger root hex."] pub flush_ledger_root_hex: String,
-    #[doc = "Flush checkpoints."] pub flush_checkpoints: u64,
-    #[doc = "Recent checkpoint monotonic ms."] pub recent_checkpoint_monotonic_ms: Vec<u64>,
-    #[doc = "Emergency depth."] pub emergency_depth: usize,
-    #[doc = "Wall clock ms."] pub wall_clock_ms: u64,
-    #[doc = "Monotonic ms."] pub monotonic_ms: u64,
+pub struct AdapterStatus {
+    pub component: String,
+    pub chain_id: String,
+    pub symbol: String,
+    pub healthy: bool,
+    pub shutting_down: bool,
+    pub terminated: bool,
+    pub uptime_ms: u64,
+    pub latency_budget_ms: u64,
+    pub flush_ledger_root_hex: String,
+    pub flush_checkpoints: u64,
+    pub recent_checkpoint_monotonic_ms: Vec<u64>,
+    pub emergency_depth: usize,
+    pub wall_clock_ms: u64,
+    pub monotonic_ms: u64,
 }
 
 struct State {
@@ -262,7 +260,7 @@ struct State {
     healthy: bool,
 }
 
-#[doc = "Chain Execution Adapter."] pub struct ChainExecutionAdapter<H: CryptographicHasher, J: Journal> {
+pub struct ChainExecutionAdapter<H: CryptographicHasher, J: Journal> {
     component: String,
     config: AdapterConfig,
     hasher: Arc<H>,
@@ -273,7 +271,7 @@ struct State {
 }
 
 impl<H: CryptographicHasher, J: Journal> ChainExecutionAdapter<H, J> {
-    #[doc = "New."] pub fn new(
+    pub fn new(
         component: impl Into<String>,
         config: AdapterConfig,
         hasher: Arc<H>,
@@ -302,10 +300,10 @@ impl<H: CryptographicHasher, J: Journal> ChainExecutionAdapter<H, J> {
         })
     }
 
-    #[doc = "Chain id."] pub fn chain_id(&self) -> &str { &self.config.chain_id }
-    #[doc = "Native symbol."] pub fn native_symbol(&self) -> &str { &self.config.native_symbol }
-    #[doc = "Native decimals."] pub fn native_decimals(&self) -> u8 { self.config.native_decimals }
-    #[doc = "Attributes."] pub fn attributes(&self) -> &BTreeMap<String, String> { &self.config.attributes }
+    pub fn chain_id(&self) -> &str { &self.config.chain_id }
+    pub fn native_symbol(&self) -> &str { &self.config.native_symbol }
+    pub fn native_decimals(&self) -> u8 { self.config.native_decimals }
+    pub fn attributes(&self) -> &BTreeMap<String, String> { &self.config.attributes }
 
     /// Runs owned work behind a latency budget. The work must periodically inspect
     /// the cancellation token. A timed-out OS thread cannot be forcibly terminated.
@@ -352,7 +350,7 @@ impl<H: CryptographicHasher, J: Journal> ChainExecutionAdapter<H, J> {
         }
     }
 
-    #[doc = "Health."] pub fn health(&self) -> Health {
+    pub fn health(&self) -> Health {
         match self.state.lock() {
             Ok(state) if state.terminated => Health { ok: false, error: Some("terminated") },
             Ok(state) if state.shutting_down => Health { ok: false, error: Some("shutting_down") },
@@ -362,7 +360,7 @@ impl<H: CryptographicHasher, J: Journal> ChainExecutionAdapter<H, J> {
         }
     }
 
-    #[doc = "Status."] pub fn status(&self) -> AdapterStatus {
+    pub fn status(&self) -> AdapterStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         AdapterStatus {
             component: self.component.clone(),
@@ -441,7 +439,7 @@ impl<H: CryptographicHasher, J: Journal> ChainExecutionAdapter<H, J> {
         result
     }
 
-    #[doc = "Verify checkpoint."] pub fn verify_checkpoint(
+    pub fn verify_checkpoint(
         &self,
         expected_root: &Digest,
         recent_mismatches: u32,
@@ -457,7 +455,7 @@ impl<H: CryptographicHasher, J: Journal> ChainExecutionAdapter<H, J> {
         }
     }
 
-    #[doc = "Persist emergency."] pub fn persist_emergency(&self) -> Result<usize, AdapterError> {
+    pub fn persist_emergency(&self) -> Result<usize, AdapterError> {
         let batch: Vec<_> = self.state.lock().map_err(poison)?.emergency.iter().cloned().collect();
         if batch.is_empty() { return Ok(0); }
         self.journal.persist_emergency_atomic(&batch, self.config.journal_timeout)?;
@@ -541,63 +539,63 @@ impl<H: CryptographicHasher, J: Journal> ChainExecutionAdapter<H, J> {
 /// The fail-closed interface concrete adapters implement. Default methods return a
 /// typed `NotImplemented` error instead of silently continuing.
 pub trait ChainExecutionOperations: Send + Sync {
-    #[doc = "Address."] type Address;
-    #[doc = "Transaction Request."] type TransactionRequest;
-    #[doc = "Transaction."] type Transaction;
-    #[doc = "Status Query."] type StatusQuery;
-    #[doc = "Status."] type Status;
-    #[doc = "Fee Params."] type FeeParams;
-    #[doc = "Fee Estimate."] type FeeEstimate;
-    #[doc = "Mev Context."] type MevContext;
-    #[doc = "Mev Strategy."] type MevStrategy;
-    #[doc = "Mempool Config."] type MempoolConfig;
-    #[doc = "Bundle Options."] type BundleOptions;
-    #[doc = "Bundle Receipt."] type BundleReceipt;
-    #[doc = "Hop."] type Hop;
-    #[doc = "Hop Context."] type HopContext;
-    #[doc = "Hop Receipt."] type HopReceipt;
+    type Address;
+    type TransactionRequest;
+    type Transaction;
+    type StatusQuery;
+    type Status;
+    type FeeParams;
+    type FeeEstimate;
+    type MevContext;
+    type MevStrategy;
+    type MempoolConfig;
+    type BundleOptions;
+    type BundleReceipt;
+    type Hop;
+    type HopContext;
+    type HopReceipt;
 
-    #[doc = "Normalize address."] fn normalize_address(&self, _address: &str, _deadline: Duration)
+    fn normalize_address(&self, _address: &str, _deadline: Duration)
         -> Result<Option<Self::Address>, AdapterError>
     { Err(AdapterError::not_implemented("normalize_address")) }
 
-    #[doc = "Build transaction."] fn build_transaction(&self, _request: Self::TransactionRequest, _deadline: Duration)
+    fn build_transaction(&self, _request: Self::TransactionRequest, _deadline: Duration)
         -> Result<Self::Transaction, AdapterError>
     { Err(AdapterError::not_implemented("build_transaction")) }
 
-    #[doc = "Validate transaction."] fn validate_transaction(&self, _transaction: &Self::Transaction, _deadline: Duration)
+    fn validate_transaction(&self, _transaction: &Self::Transaction, _deadline: Duration)
         -> Result<(), AdapterError>
     { Err(AdapterError::not_implemented("validate_transaction")) }
 
-    #[doc = "Broadcast transaction."] fn broadcast_transaction(&self, _transaction: Self::Transaction, _deadline: Duration)
+    fn broadcast_transaction(&self, _transaction: Self::Transaction, _deadline: Duration)
         -> Result<String, AdapterError>
     { Err(AdapterError::not_implemented("broadcast_transaction")) }
 
-    #[doc = "Get status."] fn get_status(&self, _query: Self::StatusQuery, _deadline: Duration)
+    fn get_status(&self, _query: Self::StatusQuery, _deadline: Duration)
         -> Result<Self::Status, AdapterError>
     { Err(AdapterError::not_implemented("get_status")) }
 
-    #[doc = "Estimate fee."] fn estimate_fee(&self, _params: Self::FeeParams, _deadline: Duration)
+    fn estimate_fee(&self, _params: Self::FeeParams, _deadline: Duration)
         -> Result<Self::FeeEstimate, AdapterError>
     { Err(AdapterError::not_implemented("estimate_fee")) }
 
-    #[doc = "Get price fallback."] fn get_price_fallback(&self) -> Result<u128, AdapterError> {
+    fn get_price_fallback(&self) -> Result<u128, AdapterError> {
         Err(AdapterError::not_implemented("get_price_fallback"))
     }
 
-    #[doc = "Get mev strategy."] fn get_mev_strategy(&self, _asset: &str, _context: Self::MevContext, _deadline: Duration)
+    fn get_mev_strategy(&self, _asset: &str, _context: Self::MevContext, _deadline: Duration)
         -> Result<Self::MevStrategy, AdapterError>
     { Err(AdapterError::not_implemented("get_mev_strategy")) }
 
-    #[doc = "Get mempool config."] fn get_mempool_config(&self) -> Result<Self::MempoolConfig, AdapterError> {
+    fn get_mempool_config(&self) -> Result<Self::MempoolConfig, AdapterError> {
         Err(AdapterError::not_implemented("get_mempool_config"))
     }
 
-    #[doc = "Send bundle."] fn send_bundle(&self, _transactions: Vec<Self::Transaction>, _options: Self::BundleOptions,
+    fn send_bundle(&self, _transactions: Vec<Self::Transaction>, _options: Self::BundleOptions,
         _deadline: Duration) -> Result<Self::BundleReceipt, AdapterError>
     { Err(AdapterError::not_implemented("send_bundle")) }
 
-    #[doc = "Execute hop."] fn execute_hop(&self, _hop: Self::Hop, _context: Self::HopContext, _deadline: Duration)
+    fn execute_hop(&self, _hop: Self::Hop, _context: Self::HopContext, _deadline: Duration)
         -> Result<Self::HopReceipt, AdapterError>
     { Err(AdapterError::not_implemented("execute_hop")) }
 }

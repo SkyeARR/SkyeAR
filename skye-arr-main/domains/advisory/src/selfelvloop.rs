@@ -1,10 +1,5 @@
 //! Hardened Rust rewrite of `domain/SelfEvolutionLoop.js` v1.0.
 //!
-//! `lineage` calls `run_cycle` once. It does not call `start`, so no scheduler
-//! thread is spawned at boot. The boot harness returns Sharpe 0 and the
-//! proposal agent refuses, so the disposition is `ProposalUnavailable`.
-//! `compare_and_set` is frozen. A cycle that applies a parameter fails boot.
-//!
 //! Intended behavior
 //! -----------------
 //! Periodically reviews recent completed trades, runs a baseline backtest, asks an
@@ -31,8 +26,6 @@
 //! with compare-and-set semantics, records application failure explicitly, advances
 //! the evaluation window on all terminal cycle outcomes, bounds dependency latency,
 //! uses monotonic scheduling, and makes shutdown terminal and idempotent.
-//!
-//! Posture: lineage calls run_cycle once and does not call start. Boot expects ProposalUnavailable. compare_and_set is frozen. An Applied disposition fails boot.
 
 use std::collections::{BTreeMap, HashMap};
 use std::error::Error;
@@ -42,19 +35,19 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[doc = "SCHEMA VERSION."] pub const SCHEMA_VERSION: &str = "1.0-rust";
+pub const SCHEMA_VERSION: &str = "1.0-rust";
 
 #[derive(Clone, Debug)]
-#[doc = "Evolution Config."] pub struct EvolutionConfig {
-    #[doc = "Interval."] pub interval: Duration,
-    #[doc = "Dependency timeout."] pub dependency_timeout: Duration,
-    #[doc = "Journal timeout."] pub journal_timeout: Duration,
-    #[doc = "Min trades."] pub min_trades: usize,
-    #[doc = "Max trades."] pub max_trades: usize,
-    #[doc = "Min sharpe improvement."] pub min_sharpe_improvement: f64,
-    #[doc = "Start equity microusd."] pub start_equity_microusd: u128,
-    #[doc = "Max proposal bytes."] pub max_proposal_bytes: usize,
-    #[doc = "Max parameter len."] pub max_parameter_len: usize,
+pub struct EvolutionConfig {
+    pub interval: Duration,
+    pub dependency_timeout: Duration,
+    pub journal_timeout: Duration,
+    pub min_trades: usize,
+    pub max_trades: usize,
+    pub min_sharpe_improvement: f64,
+    pub start_equity_microusd: u128,
+    pub max_proposal_bytes: usize,
+    pub max_parameter_len: usize,
 }
 impl Default for EvolutionConfig {
     fn default() -> Self {
@@ -94,24 +87,24 @@ impl EvolutionConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Error Kind."] pub enum ErrorKind {
-    #[doc = "Invalid Input."] InvalidInput,
-    #[doc = "Timeout."] Timeout,
-    #[doc = "Dependency."] Dependency,
-    #[doc = "Proposal."] Proposal,
-    #[doc = "Persistence."] Persistence,
-    #[doc = "Conflict."] Conflict,
-    #[doc = "Shutting Down."] ShuttingDown,
-    #[doc = "Poisoned."] Poisoned,
+pub enum ErrorKind {
+    InvalidInput,
+    Timeout,
+    Dependency,
+    Proposal,
+    Persistence,
+    Conflict,
+    ShuttingDown,
+    Poisoned,
 }
 #[derive(Clone, Debug)]
-#[doc = "Evolution Error."] pub struct EvolutionError {
-    #[doc = "Kind."] pub kind: ErrorKind,
-    #[doc = "Message."] pub message: String,
-    #[doc = "Retryable."] pub retryable: bool,
+pub struct EvolutionError {
+    pub kind: ErrorKind,
+    pub message: String,
+    pub retryable: bool,
 }
 impl EvolutionError {
-    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(char_boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -128,10 +121,10 @@ impl fmt::Display for EvolutionError {
 impl Error for EvolutionError {}
 
 #[derive(Clone, Debug)]
-#[doc = "Trade Outcome."] pub struct TradeOutcome {
-    #[doc = "Timestamp ms."] pub timestamp_ms: u64,
-    #[doc = "Won."] pub won: bool,
-    #[doc = "Pnl."] pub pnl: f64,
+pub struct TradeOutcome {
+    pub timestamp_ms: u64,
+    pub won: bool,
+    pub pnl: f64,
 }
 impl TradeOutcome {
     fn valid(&self, now_ms: u64) -> bool {
@@ -139,50 +132,50 @@ impl TradeOutcome {
     }
 }
 
-#[doc = "Contract for trade journal."] pub trait TradeJournal: Send + Sync + 'static {
-    #[doc = "Recent trade outcomes."] fn recent_trade_outcomes(&self, limit: usize, timeout: Duration)
+pub trait TradeJournal: Send + Sync + 'static {
+    fn recent_trade_outcomes(&self, limit: usize, timeout: Duration)
         -> Result<Vec<TradeOutcome>, EvolutionError>;
-    #[doc = "Log."] fn log(&self, event: &EvolutionEvent, timeout: Duration)
+    fn log(&self, event: &EvolutionEvent, timeout: Duration)
         -> Result<(), EvolutionError>;
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Backtest Request."] pub struct BacktestRequest {
-    #[doc = "From ms."] pub from_ms: u64,
-    #[doc = "To ms."] pub to_ms: u64,
-    #[doc = "Start equity microusd."] pub start_equity_microusd: u128,
-    #[doc = "Label."] pub label: &'static str,
-    #[doc = "Overrides."] pub overrides: BTreeMap<String, f64>,
+pub struct BacktestRequest {
+    pub from_ms: u64,
+    pub to_ms: u64,
+    pub start_equity_microusd: u128,
+    pub label: &'static str,
+    pub overrides: BTreeMap<String, f64>,
 }
 #[derive(Clone, Debug)]
-#[doc = "Backtest Result."] pub struct BacktestResult {
-    #[doc = "Sharpe ratio."] pub sharpe_ratio: f64,
+pub struct BacktestResult {
+    pub sharpe_ratio: f64,
 }
-#[doc = "Contract for backtest harness."] pub trait BacktestHarness: Send + Sync + 'static {
-    #[doc = "Run."] fn run(&self, request: BacktestRequest, timeout: Duration)
+pub trait BacktestHarness: Send + Sync + 'static {
+    fn run(&self, request: BacktestRequest, timeout: Duration)
         -> Result<BacktestResult, EvolutionError>;
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Proposal Request."] pub struct ProposalRequest {
-    #[doc = "Trade count."] pub trade_count: usize,
-    #[doc = "Wins."] pub wins: usize,
-    #[doc = "Baseline sharpe."] pub baseline_sharpe: f64,
+pub struct ProposalRequest {
+    pub trade_count: usize,
+    pub wins: usize,
+    pub baseline_sharpe: f64,
 }
-#[doc = "Contract for proposal agent."] pub trait ProposalAgent: Send + Sync + 'static {
-    #[doc = "Propose."] fn propose(&self, request: ProposalRequest, timeout: Duration)
+pub trait ProposalAgent: Send + Sync + 'static {
+    fn propose(&self, request: ProposalRequest, timeout: Duration)
         -> Result<String, EvolutionError>;
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Parameter Policy."] pub struct ParameterPolicy {
-    #[doc = "Min."] pub min: f64,
-    #[doc = "Max."] pub max: f64,
-    #[doc = "Max relative change."] pub max_relative_change: f64,
+pub struct ParameterPolicy {
+    pub min: f64,
+    pub max: f64,
+    pub max_relative_change: f64,
 }
-#[doc = "Contract for config store."] pub trait ConfigStore: Send + Sync + 'static {
-    #[doc = "Parameter policies."] fn parameter_policies(&self) -> Result<HashMap<String, ParameterPolicy>, EvolutionError>;
-    #[doc = "Current value."] fn current_value(&self, key: &str) -> Result<f64, EvolutionError>;
+pub trait ConfigStore: Send + Sync + 'static {
+    fn parameter_policies(&self) -> Result<HashMap<String, ParameterPolicy>, EvolutionError>;
+    fn current_value(&self, key: &str) -> Result<f64, EvolutionError>;
     /// Atomically changes `key` only when its current value still equals `expected`.
     /// Implementations must durably persist the new configuration before returning.
     fn compare_and_set(&self, key: &str, expected: f64, next: f64)
@@ -190,77 +183,77 @@ impl TradeOutcome {
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Proposal."] pub struct Proposal {
-    #[doc = "Key."] pub key: String,
-    #[doc = "Old value."] pub old_value: f64,
-    #[doc = "New value."] pub new_value: f64,
-    #[doc = "Reason."] pub reason: String,
+pub struct Proposal {
+    pub key: String,
+    pub old_value: f64,
+    pub new_value: f64,
+    pub reason: String,
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Cycle Disposition."] pub enum CycleDisposition {
-    #[doc = "Insufficient Trades."] InsufficientTrades,
-    #[doc = "Proposal Unavailable."] ProposalUnavailable,
-    #[doc = "Proposal Rejected."] ProposalRejected,
-    #[doc = "No Improvement."] NoImprovement,
-    #[doc = "Applied."] Applied,
-    #[doc = "Apply Failed."] ApplyFailed,
+pub enum CycleDisposition {
+    InsufficientTrades,
+    ProposalUnavailable,
+    ProposalRejected,
+    NoImprovement,
+    Applied,
+    ApplyFailed,
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Evolution Event."] pub enum EvolutionEvent {
-    #[doc = "Cycle Evaluated."] CycleEvaluated {
-        #[doc = "Version."] version: &'static str,
-        #[doc = "Cycle id."] cycle_id: u64,
-        #[doc = "From ms."] from_ms: u64,
-        #[doc = "To ms."] to_ms: u64,
-        #[doc = "Trade count."] trade_count: usize,
-        #[doc = "Parameter."] parameter: Option<String>,
-        #[doc = "Old value."] old_value: Option<f64>,
-        #[doc = "New value."] new_value: Option<f64>,
-        #[doc = "Baseline sharpe."] baseline_sharpe: Option<f64>,
-        #[doc = "Test sharpe."] test_sharpe: Option<f64>,
-        #[doc = "Improvement."] improvement: Option<f64>,
-        #[doc = "Disposition."] disposition: CycleDisposition,
-        #[doc = "Wall clock ms."] wall_clock_ms: u64,
-        #[doc = "Monotonic ms."] monotonic_ms: u64,
+pub enum EvolutionEvent {
+    CycleEvaluated {
+        version: &'static str,
+        cycle_id: u64,
+        from_ms: u64,
+        to_ms: u64,
+        trade_count: usize,
+        parameter: Option<String>,
+        old_value: Option<f64>,
+        new_value: Option<f64>,
+        baseline_sharpe: Option<f64>,
+        test_sharpe: Option<f64>,
+        improvement: Option<f64>,
+        disposition: CycleDisposition,
+        wall_clock_ms: u64,
+        monotonic_ms: u64,
     },
-    #[doc = "Configuration Applied."] ConfigurationApplied {
-        #[doc = "Version."] version: &'static str,
-        #[doc = "Cycle id."] cycle_id: u64,
-        #[doc = "Parameter."] parameter: String,
-        #[doc = "Old value."] old_value: f64,
-        #[doc = "New value."] new_value: f64,
-        #[doc = "Improvement."] improvement: f64,
-        #[doc = "Wall clock ms."] wall_clock_ms: u64,
-        #[doc = "Monotonic ms."] monotonic_ms: u64,
+    ConfigurationApplied {
+        version: &'static str,
+        cycle_id: u64,
+        parameter: String,
+        old_value: f64,
+        new_value: f64,
+        improvement: f64,
+        wall_clock_ms: u64,
+        monotonic_ms: u64,
     },
-    #[doc = "Flush."] Flush {
-        #[doc = "Version."] version: &'static str,
-        #[doc = "Total cycles."] total_cycles: u64,
-        #[doc = "Total applied."] total_applied: u64,
-        #[doc = "Total rejected."] total_rejected: u64,
-        #[doc = "Total failures."] total_failures: u64,
-        #[doc = "Wall clock ms."] wall_clock_ms: u64,
-        #[doc = "Monotonic ms."] monotonic_ms: u64,
+    Flush {
+        version: &'static str,
+        total_cycles: u64,
+        total_applied: u64,
+        total_rejected: u64,
+        total_failures: u64,
+        wall_clock_ms: u64,
+        monotonic_ms: u64,
     },
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Evolution Status."] pub struct EvolutionStatus {
-    #[doc = "Component."] pub component: &'static str,
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Healthy."] pub healthy: bool,
-    #[doc = "Running."] pub running: bool,
-    #[doc = "Cycle in progress."] pub cycle_in_progress: bool,
-    #[doc = "Total cycles."] pub total_cycles: u64,
-    #[doc = "Total applied."] pub total_applied: u64,
-    #[doc = "Total rejected."] pub total_rejected: u64,
-    #[doc = "Total failures."] pub total_failures: u64,
-    #[doc = "Interval ms."] pub interval_ms: u64,
-    #[doc = "Last evolution ms."] pub last_evolution_ms: Option<u64>,
-    #[doc = "Uptime ms."] pub uptime_ms: u64,
-    #[doc = "Wall clock ms."] pub wall_clock_ms: u64,
+pub struct EvolutionStatus {
+    pub component: &'static str,
+    pub version: &'static str,
+    pub healthy: bool,
+    pub running: bool,
+    pub cycle_in_progress: bool,
+    pub total_cycles: u64,
+    pub total_applied: u64,
+    pub total_rejected: u64,
+    pub total_failures: u64,
+    pub interval_ms: u64,
+    pub last_evolution_ms: Option<u64>,
+    pub uptime_ms: u64,
+    pub wall_clock_ms: u64,
 }
 
 struct State {
@@ -278,7 +271,7 @@ struct State {
     next_cycle_id: u64,
 }
 
-#[doc = "Self Evolution Loop."] pub struct SelfEvolutionLoop<A, B, J, C>
+pub struct SelfEvolutionLoop<A, B, J, C>
 where
     A: ProposalAgent,
     B: BacktestHarness,
@@ -304,7 +297,7 @@ where
     J: TradeJournal,
     C: ConfigStore,
 {
-    #[doc = "New."] pub fn new(
+    pub fn new(
         agent: Arc<A>,
         backtest: Arc<B>,
         journal: Arc<J>,
@@ -339,7 +332,7 @@ where
         }))
     }
 
-    #[doc = "Start."] pub fn start(self: &Arc<Self>) -> Result<(), EvolutionError> {
+    pub fn start(self: &Arc<Self>) -> Result<(), EvolutionError> {
         {
             let mut state = self.state.lock().map_err(poison)?;
             if state.shutting_down {
@@ -368,12 +361,12 @@ where
         Ok(())
     }
 
-    #[doc = "Stop."] pub fn stop(&self) {
+    pub fn stop(&self) {
         self.stop.store(true, Ordering::Release);
         if let Ok(mut state) = self.state.lock() { state.running = false; }
     }
 
-    #[doc = "Run cycle."] pub fn run_cycle(&self) -> Result<CycleDisposition, EvolutionError> {
+    pub fn run_cycle(&self) -> Result<CycleDisposition, EvolutionError> {
         let (cycle_id, from_ms, to_ms) = {
             let mut state = self.state.lock().map_err(poison)?;
             if state.shutting_down {
@@ -527,7 +520,7 @@ where
         }
     }
 
-    #[doc = "Status."] pub fn status(&self) -> EvolutionStatus {
+    pub fn status(&self) -> EvolutionStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         EvolutionStatus {
             component: "SelfEvolutionLoop",
@@ -546,7 +539,7 @@ where
         }
     }
 
-    #[doc = "Flush."] pub fn flush(&self) -> Result<(), EvolutionError> {
+    pub fn flush(&self) -> Result<(), EvolutionError> {
         {
             let mut state = self.state.lock().map_err(poison)?;
             while state.flush_in_progress && !state.flushed {
