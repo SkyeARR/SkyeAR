@@ -97,6 +97,10 @@ pub enum ArtifactKind {
     Kill,
     /// A strategy that passed replication and a second role. It still does not send.
     StrategyHeld,
+    /// One control role's pre-trade vote. Not a send, and not enough alone.
+    ApprovalVote,
+    /// Two distinct control votes on a held strategy. Armed, and still not a send.
+    CapitalTicket,
 }
 
 /// One charter. Skills are the job. `gifted` is the extra constraint only this role enforces.
@@ -170,7 +174,7 @@ const CHARTERS: [Charter; 5] = [
             "domains/safety/src/safety_pipeline.rs",
             "domains/safety/src/compound_safety_gate.rs",
         ],
-        emits: &[ArtifactKind::Attestation],
+        emits: &[ArtifactKind::Attestation, ArtifactKind::ApprovalVote],
     },
     Charter {
         role: OperatingRole::Adaptive,
@@ -188,7 +192,7 @@ const CHARTERS: [Charter; 5] = [
             "domains/risk/src/adaptive_leverage_engine.rs",
             "domains/capital/src/runtime_state.rs",
         ],
-        emits: &[ArtifactKind::RiskBudget],
+        emits: &[ArtifactKind::RiskBudget, ArtifactKind::ApprovalVote],
     },
     Charter {
         role: OperatingRole::Custom,
@@ -207,7 +211,12 @@ const CHARTERS: [Charter; 5] = [
             "adapters/observe/src/redteam_mcp_adapter.rs",
             "adapters/observe/src/core_mcp_adapter.rs",
         ],
-        emits: &[ArtifactKind::Incident, ArtifactKind::Sweep, ArtifactKind::Kill],
+        emits: &[
+            ArtifactKind::Incident,
+            ArtifactKind::Sweep,
+            ArtifactKind::Kill,
+            ArtifactKind::CapitalTicket,
+        ],
     },
 ];
 
@@ -269,10 +278,17 @@ pub enum DeskEvent {
         /// Commitment of the stored research artifact.
         subject: String,
     },
-    /// Always refused. No role broadcasts.
+    /// Always refused. A capital ticket does not unlock this. No role broadcasts.
     LiveCapital {
         /// Who asked. Recorded only in the error, never as a send.
         producer: OperatingRole,
+    },
+    /// A control role votes a held strategy. Two distinct votes arm a ticket. Neither sends.
+    Vote {
+        /// Reflect, Adaptive, or Custom. The strategy author cannot vote.
+        voter: OperatingRole,
+        /// Commitment of a stored [`ArtifactKind::StrategyHeld`].
+        held: String,
     },
     /// Custom records an incident.
     Incident {
@@ -462,6 +478,7 @@ impl Desk {
                 snapshot_id,
             } => self.risk(capacity_ok, net_of_cost_ok, custody_ok, tail_ok, snapshot_id),
             DeskEvent::Graduate { producer, subject } => self.graduate(producer, subject),
+            DeskEvent::Vote { voter, held } => self.vote(voter, held),
             DeskEvent::LiveCapital { .. } => Err(DeskError::new(
                 "broadcast_refused",
                 "no role moves live capital; broadcast stays closed",
@@ -624,6 +641,74 @@ impl Desk {
         )
     }
 
+    fn vote(&mut self, voter: OperatingRole, held: String) -> Result<Artifact, DeskError> {
+        self.guard_text(&held, "")?;
+        if !matches!(
+            voter,
+            OperatingRole::Reflect | OperatingRole::Adaptive | OperatingRole::Custom
+        ) {
+            return Err(DeskError::new(
+                "segregated",
+                "only reflect, adaptive, or custom may cast a pre-trade vote",
+            ));
+        }
+        let held_art = self
+            .memory
+            .get(&held)
+            .cloned()
+            .ok_or_else(|| DeskError::new("missing_subject", "nothing stored under that commitment"))?;
+        if held_art.kind != ArtifactKind::StrategyHeld {
+            return Err(DeskError::new("pretrade", "a vote requires a held strategy"));
+        }
+        if voter == held_art.producer || held_art.sends {
+            return Err(DeskError::new(
+                "self_approval",
+                "the author does not vote its own strategy, and a hold is not a send",
+            ));
+        }
+        if self.memory.values().any(|artifact| covers_vote(artifact, voter, &held)) {
+            return Err(DeskError::new("duplicate_vote", "that role already voted this strategy"));
+        }
+        let vote_art = self.store(
+            ArtifactKind::ApprovalVote,
+            voter,
+            &held_art.snapshot_id,
+            &held,
+            self.now_ms,
+            None,
+            false,
+        )?;
+        let voters = self.votes_for(&held);
+        if voters.len() < 2 {
+            return Ok(vote_art);
+        }
+        let ack = if voters.contains(&OperatingRole::Reflect) {
+            OperatingRole::Reflect
+        } else {
+            OperatingRole::Adaptive
+        };
+        self.store(
+            ArtifactKind::CapitalTicket,
+            OperatingRole::Custom,
+            &held_art.snapshot_id,
+            "armed-not-sent",
+            self.now_ms,
+            Some(ack),
+            false,
+        )
+    }
+
+    fn votes_for(&self, held: &str) -> Vec<OperatingRole> {
+        [
+            OperatingRole::Reflect,
+            OperatingRole::Adaptive,
+            OperatingRole::Custom,
+        ]
+        .into_iter()
+        .filter(|role| self.memory.values().any(|artifact| covers_vote(artifact, *role, held)))
+        .collect()
+    }
+
     fn incident(&mut self, reason: String) -> Result<Artifact, DeskError> {
         self.guard_text("", &reason)?;
         if reason.trim().is_empty() {
@@ -781,6 +866,8 @@ fn kind_name(kind: ArtifactKind) -> &'static str {
         ArtifactKind::Sweep => "sweep",
         ArtifactKind::Kill => "kill",
         ArtifactKind::StrategyHeld => "strategy-held",
+        ArtifactKind::ApprovalVote => "approval-vote",
+        ArtifactKind::CapitalTicket => "capital-ticket",
     }
 }
 
@@ -797,6 +884,27 @@ fn covers_subject(artifact: &Artifact, subject: &str) -> bool {
         decision.as_bytes(),
         b"-".as_slice(),
         subject.as_bytes(),
+    ] {
+        let len = u64::try_from(field.len()).unwrap_or(u64::MAX);
+        canonical.extend_from_slice(&len.to_be_bytes());
+        canonical.extend_from_slice(field);
+    }
+    sha256_hex(&canonical) == artifact.commitment
+}
+
+fn covers_vote(artifact: &Artifact, voter: OperatingRole, held: &str) -> bool {
+    if artifact.kind != ArtifactKind::ApprovalVote || artifact.producer != voter {
+        return false;
+    }
+    let decision = artifact.decision_ms.to_string();
+    let mut canonical = Vec::new();
+    for field in [
+        voter.name().as_bytes(),
+        kind_name(ArtifactKind::ApprovalVote).as_bytes(),
+        artifact.snapshot_id.as_bytes(),
+        decision.as_bytes(),
+        b"-".as_slice(),
+        held.as_bytes(),
     ] {
         let len = u64::try_from(field.len()).unwrap_or(u64::MAX);
         canonical.extend_from_slice(&len.to_be_bytes());
@@ -850,8 +958,10 @@ mod tests {
             }));
             assert!(gifts.insert(charter.gifted, *role).is_none());
         }
-        assert!(Desk::charter(OperatingRole::Reflect).emits == [ArtifactKind::Attestation]);
+        assert!(Desk::charter(OperatingRole::Reflect).emits.contains(&ArtifactKind::Attestation));
+        assert!(Desk::charter(OperatingRole::Reflect).emits.contains(&ArtifactKind::ApprovalVote));
         assert!(!Desk::charter(OperatingRole::Assess).emits.contains(&ArtifactKind::Attestation));
+        assert!(!Desk::charter(OperatingRole::Assess).emits.contains(&ArtifactKind::ApprovalVote));
     }
 
     #[test]
@@ -1035,6 +1145,93 @@ mod tests {
             subject: alone.commitment,
         });
         assert!(matches!(solo, Err(error) if error.code == "not_a_discovery"));
+    }
+
+    #[test]
+    fn two_control_votes_arm_a_ticket_and_still_do_not_send() {
+        let mut desk = desk();
+        let report = match desk.handle(DeskEvent::Quality {
+            vintage: vintage(1_700_000_000_000),
+            snapshot_id: "snap-pt".into(),
+            payload: "held hypothesis".into(),
+            hypothesis: true,
+        }) {
+            Ok(artifact) => artifact,
+            Err(error) => {
+                assert_eq!(error.code, "");
+                return;
+            }
+        };
+        if desk.handle(DeskEvent::Attest { subject: report.commitment.clone() }).is_err() {
+            return;
+        }
+        if desk
+            .handle(DeskEvent::Risk {
+                capacity_ok: true,
+                net_of_cost_ok: true,
+                custody_ok: true,
+                tail_ok: true,
+                snapshot_id: "snap-pt".into(),
+            })
+            .is_err()
+        {
+            return;
+        }
+        let subject = report.commitment.clone();
+        let held = match desk.handle(DeskEvent::Graduate {
+            producer: OperatingRole::Assess,
+            subject: report.commitment,
+        }) {
+            Ok(artifact) => artifact,
+            Err(error) => {
+                assert_eq!(error.code, "");
+                return;
+            }
+        };
+        let author = desk.handle(DeskEvent::Vote {
+            voter: OperatingRole::Assess,
+            held: held.commitment.clone(),
+        });
+        assert!(matches!(author, Err(error) if error.code == "segregated"));
+        let early = desk.handle(DeskEvent::Vote {
+            voter: OperatingRole::Reflect,
+            held: subject,
+        });
+        assert!(matches!(early, Err(error) if error.code == "pretrade"));
+        let first = match desk.handle(DeskEvent::Vote {
+            voter: OperatingRole::Reflect,
+            held: held.commitment.clone(),
+        }) {
+            Ok(artifact) => artifact,
+            Err(error) => {
+                assert_eq!(error.code, "");
+                return;
+            }
+        };
+        assert_eq!(first.kind, ArtifactKind::ApprovalVote);
+        assert!(!first.sends);
+        assert!(desk.recall(&held.commitment).is_some_and(|art| art.kind == ArtifactKind::StrategyHeld));
+        let again = desk.handle(DeskEvent::Vote {
+            voter: OperatingRole::Reflect,
+            held: held.commitment.clone(),
+        });
+        assert!(matches!(again, Err(error) if error.code == "duplicate_vote"));
+        let ticket = match desk.handle(DeskEvent::Vote {
+            voter: OperatingRole::Adaptive,
+            held: held.commitment,
+        }) {
+            Ok(artifact) => artifact,
+            Err(error) => {
+                assert_eq!(error.code, "");
+                return;
+            }
+        };
+        assert_eq!(ticket.kind, ArtifactKind::CapitalTicket);
+        assert_eq!(ticket.producer, OperatingRole::Custom);
+        assert_eq!(ticket.second_ack, Some(OperatingRole::Reflect));
+        assert!(!ticket.sends && !ticket.discovery);
+        let live = desk.handle(DeskEvent::LiveCapital { producer: OperatingRole::Custom });
+        assert!(matches!(live, Err(error) if error.code == "broadcast_refused"));
     }
 
     #[test]

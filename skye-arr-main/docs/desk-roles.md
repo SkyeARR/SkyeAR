@@ -88,7 +88,7 @@ judge does not author the strategy.
 
 Authorities: `dual_persona_agent`, `safety_pipeline`, `compound_safety_gate`.
 
-Emits: `Attestation`.
+Emits: `Attestation`, `ApprovalVote`.
 
 ## Adaptive
 
@@ -107,7 +107,7 @@ the tail bound is missing, the recommendation is purged. It is not a discovery.
 Authorities: the obligation engine, the dynamic buffer, adaptive leverage, and
 capital runtime state.
 
-Emits: `RiskBudget`.
+Emits: `RiskBudget`, `ApprovalVote`.
 
 ## Custom
 
@@ -127,11 +127,19 @@ be recorded. The kill does not send.
 
 Authorities: the watchdog, `system_halt`, the red-team adapter, and core MCP.
 
-Emits: `Incident`, `Sweep`, `Kill`.
+Emits: `Incident`, `Sweep`, `Kill`, `CapitalTicket`.
+
+## Pre-trade
+
+A held strategy is not a trade. Reflect, Adaptive, or Custom may vote that hold.
+The author may not. One vote is stored and does not arm anything. Two distinct
+control votes store a `CapitalTicket` whose body is `armed-not-sent`. The
+ticket is the record that dual control happened. `LiveCapital` still returns
+`broadcast_refused` after the ticket exists. The desk does not open a socket.
 
 ## What is still not a role
 
-Holding a strategy (`StrategyHeld`) still does not broadcast. `skye` boots the
+Holding a strategy (`StrategyHeld`) still does not broadcast. Two pre-trade votes arm a `CapitalTicket` and that ticket still does not broadcast. `skye` boots the
 historical bootstrap, adapter registry, and integration manager, runs one
 Ed25519 + ML-DSA-65 self-test through `CorePqVerifier`, stores one quality
 report, proves live capital is refused, and exits. The self-test is not an
