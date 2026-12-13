@@ -127,19 +127,19 @@ impl DynamicBufferCalculator {
     }
     pub fn to_quote(&self, symbol: &str, native_atomic: u128) -> Result<u128,BufferError> {
         let symbol = symbol.trim().to_ascii_uppercase();
-        let cfg = self.state.lock().unwrap().assets.get(&symbol).cloned()
+        let cfg = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).assets.get(&symbol).cloned()
             .ok_or_else(||BufferError(format!("unknown asset: {symbol}")))?;
         let (price,_,_,_) = self.get_price(&cfg)?;
         native_atomic.checked_mul(price).map(|v|v/cfg.native_scale)
             .ok_or_else(||BufferError("conversion overflow".into()))
     }
     pub fn all_prices(&self) -> HashMap<String,u128> {
-        let assets = self.state.lock().unwrap().assets.clone();
+        let assets = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).assets.clone();
         assets.into_iter().filter_map(|(symbol,cfg)|self.get_price(&cfg).ok()
             .map(|(price,_,_,_)|(symbol,price))).collect()
     }
     fn get_price(&self,cfg:&AssetConfig)->Result<(u128,bool,bool,bool),BufferError>{
-        let (slot,owner,stale_value)={let mut s=self.state.lock().unwrap();
+        let (slot,owner,stale_value)={let mut s=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if s.shutting_down{return Err(BufferError("calculator shut down".into()))}
             if let Some(c)=s.cache.get(&cfg.price_asset_id).cloned(){
                 let age=c.inserted.elapsed();if age<self.policy.cache_ttl{s.stats.fetch_hits+=1;return Ok((c.price,true,false,false))}
@@ -148,17 +148,17 @@ impl DynamicBufferCalculator {
             if let Some(v)=s.flights.get(&cfg.price_asset_id){(v.clone(),false,stale)}else{
                 let v=Arc::new((Mutex::new(Flight{done:false,result:None}),Condvar::new()));
                 s.flights.insert(cfg.price_asset_id.clone(),v.clone());s.stats.fetch_misses+=1;(v,true,stale)}};
-        if !owner{let(m,c)=&*slot;let mut f=m.lock().unwrap();while !f.done{f=c.wait(f).unwrap();}return f.result.clone().unwrap().map(|(p,s,b)|(p,true,s,b));}
+        if !owner{let(m,c)=&*slot;let mut f=m.lock().unwrap_or_else(|poisoned| poisoned.into_inner());while !f.done{f=c.wait(f).unwrap_or_else(|poisoned| poisoned.into_inner());}return f.result.clone().unwrap().map(|(p,s,b)|(p,true,s,b));}
         let fetched=self.source.price_quote_atomic(&cfg.price_asset_id,cfg.quote_scale,self.policy.fetch_timeout);
-        let result=match fetched{Ok(price)if price>0=>{self.state.lock().unwrap().cache.insert(cfg.price_asset_id.clone(),CacheEntry{price,inserted:Instant::now()});Ok((price,false,false))},_
-        =>{let mut s=self.state.lock().unwrap();s.stats.fetch_errors+=1;if let Some(c)=stale_value{if c.inserted.elapsed()<=self.policy.stale_ttl{s.stats.stale_uses+=1;Ok((c.price,true,false))}else{s.stats.fallbacks_used+=1;Ok((cfg.fallback_price_quote_atomic,false,true))}}else{s.stats.fallbacks_used+=1;Ok((cfg.fallback_price_quote_atomic,false,true))}}};
-        {let(m,c)=&*slot;let mut f=m.lock().unwrap();f.done=true;f.result=Some(result.clone());c.notify_all();}
-        self.state.lock().unwrap().flights.remove(&cfg.price_asset_id);
+        let result=match fetched{Ok(price)if price>0=>{self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).cache.insert(cfg.price_asset_id.clone(),CacheEntry{price,inserted:Instant::now()});Ok((price,false,false))},_
+        =>{let mut s=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());s.stats.fetch_errors+=1;if let Some(c)=stale_value{if c.inserted.elapsed()<=self.policy.stale_ttl{s.stats.stale_uses+=1;Ok((c.price,true,false))}else{s.stats.fallbacks_used+=1;Ok((cfg.fallback_price_quote_atomic,false,true))}}else{s.stats.fallbacks_used+=1;Ok((cfg.fallback_price_quote_atomic,false,true))}}};
+        {let(m,c)=&*slot;let mut f=m.lock().unwrap_or_else(|poisoned| poisoned.into_inner());f.done=true;f.result=Some(result.clone());c.notify_all();}
+        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).flights.remove(&cfg.price_asset_id);
         result.map(|(price,stale,fallback)|(price,false,stale,fallback))
     }
-    pub fn stats(&self)->BufferStats{let mut s=self.state.lock().unwrap();s.stats.cache_size=s.cache.len();s.stats.uptime_ms=ms(self.started.elapsed());s.stats.clone()}
-    pub fn status(&self)->BufferStatus{let mut s=self.state.lock().unwrap();s.stats.cache_size=s.cache.len();s.stats.uptime_ms=ms(self.started.elapsed());BufferStatus{component:"DynamicBufferCalculator",version:VERSION,healthy:!s.shutting_down,shutting_down:s.shutting_down,stats:s.stats.clone(),wall_ms:wall()}}
-    pub fn flush(&self)->Result<(),BufferError>{let mut s=self.state.lock().unwrap();if let Some(r)=&s.flush{return r.clone()}s.shutting_down=true;let stats=s.stats.clone();drop(s);let r=self.journal.append(&JournalEvent::Flushed{stats,wall_ms:wall(),mono_ms:ms(self.started.elapsed())},self.policy.journal_timeout);self.state.lock().unwrap().flush=Some(r.clone());r}
+    pub fn stats(&self)->BufferStats{let mut s=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());s.stats.cache_size=s.cache.len();s.stats.uptime_ms=ms(self.started.elapsed());s.stats.clone()}
+    pub fn status(&self)->BufferStatus{let mut s=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());s.stats.cache_size=s.cache.len();s.stats.uptime_ms=ms(self.started.elapsed());BufferStatus{component:"DynamicBufferCalculator",version:VERSION,healthy:!s.shutting_down,shutting_down:s.shutting_down,stats:s.stats.clone(),wall_ms:wall()}}
+    pub fn flush(&self)->Result<(),BufferError>{let mut s=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());if let Some(r)=&s.flush{return r.clone()}s.shutting_down=true;let stats=s.stats.clone();drop(s);let r=self.journal.append(&JournalEvent::Flushed{stats,wall_ms:wall(),mono_ms:ms(self.started.elapsed())},self.policy.journal_timeout);self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).flush=Some(r.clone());r}
 }
 fn ms(d:Duration)->u64{d.as_millis().try_into().unwrap_or(u64::MAX)}fn wall()->u64{SystemTime::now().duration_since(UNIX_EPOCH).map(ms).unwrap_or(0)}
 

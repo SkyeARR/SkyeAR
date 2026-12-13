@@ -15,6 +15,8 @@ pub const VERSION: &str = "1.1-rust";
 
 /// Routes that also require the operator-grant credential. A normal API key
 /// alone is not enough; the grant is checked in addition to the key.
+/// Classification itself is `route_requires_operator`: every `ApiRoute` arm
+/// says operator or not, so a new handler cannot skip the check.
 const OPERATOR_ROUTES: &[&str] = &[
     "/gate/resume",
     "/oracle/unlock",
@@ -23,6 +25,107 @@ const OPERATOR_ROUTES: &[&str] = &[
     "/sensory/alert",
     "/sensory/halt",
 ];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ApiRoute {
+    Status,
+    Health,
+    Regime,
+    Intelligence,
+    Consciousness,
+    OracleStatus,
+    GateStats,
+    SensoryStatus,
+    RiskStatus,
+    Transmission,
+    SsfState,
+    SsfConfidence,
+    Positions,
+    Adversary,
+    MetricsSnapshot,
+    Assess,
+    OraclePrice,
+    OracleLock,
+    OracleUnlock,
+    GateHalt,
+    GateResume,
+    SensoryAlert,
+    SensoryHalt,
+    SsfStep,
+    BacktestRun,
+    AgentMission,
+    AgentExplore,
+    EvolutionPropose,
+}
+
+fn parse_route(method: Method, path: &str) -> Option<ApiRoute> {
+    Some(match (method, path) {
+        (Method::Get, "/status") => ApiRoute::Status,
+        (Method::Get, "/health") => ApiRoute::Health,
+        (Method::Get, "/regime") => ApiRoute::Regime,
+        (Method::Get, "/intelligence") => ApiRoute::Intelligence,
+        (Method::Get, "/consciousness") => ApiRoute::Consciousness,
+        (Method::Get, "/oracle/status") => ApiRoute::OracleStatus,
+        (Method::Get, "/gate/stats") => ApiRoute::GateStats,
+        (Method::Get, "/sensory/status") => ApiRoute::SensoryStatus,
+        (Method::Get, "/risk/status") => ApiRoute::RiskStatus,
+        (Method::Get, "/transmission") => ApiRoute::Transmission,
+        (Method::Get, "/ssf/state") => ApiRoute::SsfState,
+        (Method::Get, "/ssf/confidence") => ApiRoute::SsfConfidence,
+        (Method::Get, "/positions") => ApiRoute::Positions,
+        (Method::Get, "/adversary") => ApiRoute::Adversary,
+        (Method::Get, "/metrics/snapshot") => ApiRoute::MetricsSnapshot,
+        (Method::Post, "/assess") => ApiRoute::Assess,
+        (Method::Post, "/oracle/price") => ApiRoute::OraclePrice,
+        (Method::Post, "/oracle/lock") => ApiRoute::OracleLock,
+        (Method::Post, "/oracle/unlock") => ApiRoute::OracleUnlock,
+        (Method::Post, "/gate/halt") => ApiRoute::GateHalt,
+        (Method::Post, "/gate/resume") => ApiRoute::GateResume,
+        (Method::Post, "/sensory/alert") => ApiRoute::SensoryAlert,
+        (Method::Post, "/sensory/halt") => ApiRoute::SensoryHalt,
+        (Method::Post, "/ssf/step") => ApiRoute::SsfStep,
+        (Method::Post, "/api/backtest/run") => ApiRoute::BacktestRun,
+        (Method::Post, "/api/agent/mission") => ApiRoute::AgentMission,
+        (Method::Post, "/api/agent/explore") => ApiRoute::AgentExplore,
+        (Method::Post, "/api/evolution/propose") => ApiRoute::EvolutionPropose,
+        _ => return None,
+    })
+}
+
+/// Exhaustive on purpose. A new variant does not compile until it is marked
+/// operator or not. There is no wildcard arm.
+fn route_requires_operator(route: ApiRoute) -> bool {
+    match route {
+        ApiRoute::OracleUnlock
+        | ApiRoute::GateResume
+        | ApiRoute::SensoryAlert
+        | ApiRoute::SensoryHalt
+        | ApiRoute::AgentMission
+        | ApiRoute::EvolutionPropose => true,
+        ApiRoute::Status
+        | ApiRoute::Health
+        | ApiRoute::Regime
+        | ApiRoute::Intelligence
+        | ApiRoute::Consciousness
+        | ApiRoute::OracleStatus
+        | ApiRoute::GateStats
+        | ApiRoute::SensoryStatus
+        | ApiRoute::RiskStatus
+        | ApiRoute::Transmission
+        | ApiRoute::SsfState
+        | ApiRoute::SsfConfidence
+        | ApiRoute::Positions
+        | ApiRoute::Adversary
+        | ApiRoute::MetricsSnapshot
+        | ApiRoute::Assess
+        | ApiRoute::OraclePrice
+        | ApiRoute::OracleLock
+        | ApiRoute::GateHalt
+        | ApiRoute::SsfStep
+        | ApiRoute::BacktestRun
+        | ApiRoute::AgentExplore => false,
+    }
+}
 
 const BEARER_PREFIX: &str = "Bearer ";
 const MIN_OPERATOR_GRANT_BYTES: usize = 32;
@@ -217,39 +320,41 @@ impl skyear_api {
         if request.method==Method::Post {
             if !self.take_token(request,path) { return Err(ApiError{status:429,message:"too many requests".into()}); }
         }
-        if OPERATOR_ROUTES.contains(&path) && !self.operator_authorized(request) {
+        let Some(route) = parse_route(request.method, path) else {
+            return Err(ApiError{status:404,message:"not found".into()});
+        };
+        if route_requires_operator(route) && !self.operator_authorized(request) {
             return Err(ApiError{status:403,message:"operator grant required".into()});
         }
-        match (request.method,path) {
-            (Method::Get,"/status") => Ok((200,self.aggregate_status())),
-            (Method::Get,"/health") => Ok((200,self.deep_health())),
-            (Method::Get,"/regime") => self.call("regime","getContext",&request.body),
-            (Method::Get,"/intelligence") => self.call("intelligence","getSkyeStatus",&request.body),
-            (Method::Get,"/consciousness") => self.call("consciousness","getSkyeStatus",&request.body),
-            (Method::Get,"/oracle/status") => self.call("priceOracle","getSkyeStatus",&request.body),
-            (Method::Get,"/gate/stats") => self.call("gate","getStats",&request.body),
-            (Method::Get,"/sensory/status") => self.call("sensory","getStatus",&request.body),
-            (Method::Get,"/risk/status") => self.risk_status(),
-            (Method::Get,"/transmission") => self.call("transmission","getSkyeStatus",&request.body),
-            (Method::Get,"/ssf/state") => self.call("ssf","getState",&request.body),
-            (Method::Get,"/ssf/confidence") => self.call("ssf","getFilteredConfidence",&request.body),
-            (Method::Get,"/positions") => self.call("positionMonitor","getAll",&request.body),
-            (Method::Get,"/adversary") => self.call("adversary","getStats",&request.body),
-            (Method::Get,"/metrics/snapshot") => self.call("metricsEngine","getSnapshot",&request.body),
-            (Method::Post,"/assess") => { require(&request.body,&["type","chain"])?;self.call("consciousness","assess",&request.body) },
-            (Method::Post,"/oracle/price") => { require(&request.body,&["symbol"])?;self.call("priceOracle","getFairValue",&request.body) },
-            (Method::Post,"/oracle/lock") => { require(&request.body,&["symbol"])?;self.call("priceOracle","triggerManualLock",&request.body) },
-            (Method::Post,"/oracle/unlock") => self.call("priceOracle","approveDegradation",&request.body),
-            (Method::Post,"/gate/halt") => self.call("gate","halt",&request.body),
-            (Method::Post,"/gate/resume") => self.call("gate","resume",&request.body),
-            (Method::Post,"/sensory/alert") => self.call("sensory","ackAlert",&request.body),
-            (Method::Post,"/sensory/halt") => self.call("sensory","ackHalt",&request.body),
-            (Method::Post,"/ssf/step") => self.call("ssf","step",&request.body),
-            (Method::Post,"/api/backtest/run") => self.call("backtestHarness","run",&request.body),
-            (Method::Post,"/api/agent/mission") => self.call("agent","executeMission",&request.body),
-            (Method::Post,"/api/agent/explore") => self.call("exploration","executeReadOnly",&request.body),
-            (Method::Post,"/api/evolution/propose") => self.call("evolution","propose",&request.body),
-            _ => Err(ApiError{status:404,message:"not found".into()}),
+        match route {
+            ApiRoute::Status => Ok((200,self.aggregate_status())),
+            ApiRoute::Health => Ok((200,self.deep_health())),
+            ApiRoute::Regime => self.call("regime","getContext",&request.body),
+            ApiRoute::Intelligence => self.call("intelligence","getSkyeStatus",&request.body),
+            ApiRoute::Consciousness => self.call("consciousness","getSkyeStatus",&request.body),
+            ApiRoute::OracleStatus => self.call("priceOracle","getSkyeStatus",&request.body),
+            ApiRoute::GateStats => self.call("gate","getStats",&request.body),
+            ApiRoute::SensoryStatus => self.call("sensory","getStatus",&request.body),
+            ApiRoute::RiskStatus => self.risk_status(),
+            ApiRoute::Transmission => self.call("transmission","getSkyeStatus",&request.body),
+            ApiRoute::SsfState => self.call("ssf","getState",&request.body),
+            ApiRoute::SsfConfidence => self.call("ssf","getFilteredConfidence",&request.body),
+            ApiRoute::Positions => self.call("positionMonitor","getAll",&request.body),
+            ApiRoute::Adversary => self.call("adversary","getStats",&request.body),
+            ApiRoute::MetricsSnapshot => self.call("metricsEngine","getSnapshot",&request.body),
+            ApiRoute::Assess => { require(&request.body,&["type","chain"])?;self.call("consciousness","assess",&request.body) },
+            ApiRoute::OraclePrice => { require(&request.body,&["symbol"])?;self.call("priceOracle","getFairValue",&request.body) },
+            ApiRoute::OracleLock => { require(&request.body,&["symbol"])?;self.call("priceOracle","triggerManualLock",&request.body) },
+            ApiRoute::OracleUnlock => self.call("priceOracle","approveDegradation",&request.body),
+            ApiRoute::GateHalt => self.call("gate","halt",&request.body),
+            ApiRoute::GateResume => self.call("gate","resume",&request.body),
+            ApiRoute::SensoryAlert => self.call("sensory","ackAlert",&request.body),
+            ApiRoute::SensoryHalt => self.call("sensory","ackHalt",&request.body),
+            ApiRoute::SsfStep => self.call("ssf","step",&request.body),
+            ApiRoute::BacktestRun => self.call("backtestHarness","run",&request.body),
+            ApiRoute::AgentMission => self.call("agent","executeMission",&request.body),
+            ApiRoute::AgentExplore => self.call("exploration","executeReadOnly",&request.body),
+            ApiRoute::EvolutionPropose => self.call("evolution","propose",&request.body),
         }
     }
 
@@ -260,12 +365,12 @@ impl skyear_api {
         Ok((200,target.invoke(operation,body,self.policy.action_timeout)?))
     }
     fn aggregate_status(&self)->BTreeMap<String,Value>{
-        let modules=self.state.lock().unwrap().modules.clone();let mut statuses=BTreeMap::new();let mut healthy=true;
+        let modules=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).modules.clone();let mut statuses=BTreeMap::new();let mut healthy=true;
         for(key,module)in modules{if let Ok(status)=module.status(){if matches!(status.get("healthy"),Some(Value::Bool(false))){healthy=false;}statuses.insert(key,Value::Object(status));}}
         BTreeMap::from([("status".into(),Value::Text(if healthy{"ok"}else{"degraded"}.into())),("ts".into(),Value::Integer(i128::from(wall()))),("modules".into(),Value::Object(statuses))])
     }
-    fn deep_health(&self)->BTreeMap<String,Value>{let modules=self.state.lock().unwrap().modules.clone();let mut checks=BTreeMap::new();let mut all=true;for(key,module)in modules{let ok=module.health_check().unwrap_or(false);all&=ok;checks.insert(key,Value::Bool(ok));}BTreeMap::from([("status".into(),Value::Text(if all{"ok"}else{"degraded"}.into())),("uptimeMs".into(),Value::Integer(i128::from(ms(self.started.elapsed())))),("clock".into(),Value::Integer(i128::from(wall()))),("checks".into(),Value::Object(checks))])}
-    fn risk_status(&self)->Result<(u16,BTreeMap<String,Value>),ApiError>{let mut out=BTreeMap::new();for(key,module_name)in [("engine","riskEngine"),("conductor","riskConductor")]{let value=self.state.lock().unwrap().modules.get(module_name).cloned().and_then(|m|m.status().ok()).map(Value::Object).unwrap_or(Value::Object(BTreeMap::new()));out.insert(key.into(),value);}Ok((200,out))}
+    fn deep_health(&self)->BTreeMap<String,Value>{let modules=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).modules.clone();let mut checks=BTreeMap::new();let mut all=true;for(key,module)in modules{let ok=module.health_check().unwrap_or(false);all&=ok;checks.insert(key,Value::Bool(ok));}BTreeMap::from([("status".into(),Value::Text(if all{"ok"}else{"degraded"}.into())),("uptimeMs".into(),Value::Integer(i128::from(ms(self.started.elapsed())))),("clock".into(),Value::Integer(i128::from(wall()))),("checks".into(),Value::Object(checks))])}
+    fn risk_status(&self)->Result<(u16,BTreeMap<String,Value>),ApiError>{let mut out=BTreeMap::new();for(key,module_name)in [("engine","riskEngine"),("conductor","riskConductor")]{let value=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).modules.get(module_name).cloned().and_then(|m|m.status().ok()).map(Value::Object).unwrap_or(Value::Object(BTreeMap::new()));out.insert(key.into(),value);}Ok((200,out))}
     fn authorized(&self,request:&Request)->bool{
         let key=match &self.policy.api_key{Some(k)=>k,None=>return false};
         bearer_eq(request.authorization.as_deref(),key)
@@ -289,11 +394,11 @@ impl skyear_api {
     fn take_token(&self,request:&Request,path:&str)->bool{
         if !self.authorized(request){return false}
         let bucket_key=self.bucket_key(path);
-        let mut s=self.state.lock().unwrap();let cap=u64::from(self.policy.post_requests_per_second)*1000;let now=Instant::now();let e=s.buckets.entry(bucket_key).or_insert(Bucket{tokens_milli:cap,last_refill:now});let elapsed=now.duration_since(e.last_refill).as_millis()as u64;e.tokens_milli=e.tokens_milli.saturating_add(elapsed*u64::from(self.policy.post_requests_per_second)).min(cap);e.last_refill=now;if e.tokens_milli<1000{return false}e.tokens_milli-=1000;true}
+        let mut s=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());let cap=u64::from(self.policy.post_requests_per_second)*1000;let now=Instant::now();let e=s.buckets.entry(bucket_key).or_insert(Bucket{tokens_milli:cap,last_refill:now});let elapsed=now.duration_since(e.last_refill).as_millis()as u64;e.tokens_milli=e.tokens_milli.saturating_add(elapsed*u64::from(self.policy.post_requests_per_second)).min(cap);e.last_refill=now;if e.tokens_milli<1000{return false}e.tokens_milli-=1000;true}
     fn response(&self,status:u16,body:BTreeMap<String,Value>,id:&str)->Response{let mut headers=self.headers(id);headers.insert("Content-Type".into(),"application/json".into());Response{status,headers,body}}
     fn error_response(&self,status:u16,message:&str,id:&str)->Response{self.response(status,BTreeMap::from([("error".into(),Value::Text(message.into())),("correlationId".into(),Value::Text(id.into()))]),id)}
     fn headers(&self,id:&str)->BTreeMap<String,String>{let mut h=BTreeMap::from([("Access-Control-Allow-Methods".into(),"GET, POST, OPTIONS".into()),("Access-Control-Allow-Headers".into(),"Content-Type, Authorization, X-Operator-Grant, X-Correlation-Id".into()),("X-Content-Type-Options".into(),"nosniff".into()),("X-Correlation-Id".into(),id.into()),("Vary".into(),"Origin".into())]);if !self.policy.cors_origin.is_empty(){h.insert("Access-Control-Allow-Origin".into(),self.policy.cors_origin.clone());}h}
-    pub fn get_skye_status(&self)->ApiStatus{let s=self.state.lock().unwrap();ApiStatus{component:NAME,version:VERSION,running:s.running,shutting_down:s.shutting_down,registered_modules:s.modules.keys().cloned().collect(),total_requests:s.total_requests,errors:s.errors,uptime_ms:ms(self.started.elapsed()),wall_ms:wall()}}
+    pub fn get_skye_status(&self)->ApiStatus{let s=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());ApiStatus{component:NAME,version:VERSION,running:s.running,shutting_down:s.shutting_down,registered_modules:s.modules.keys().cloned().collect(),total_requests:s.total_requests,errors:s.errors,uptime_ms:ms(self.started.elapsed()),wall_ms:wall()}}
     pub fn stop_api(&self)->Result<(),ApiError>{let mut s=self.state.lock().map_err(|_|internal("API lock poisoned"))?;if s.shutting_down{return Ok(())}s.shutting_down=true;s.running=false;s.buckets.clear();drop(s);self.journal.append(&JournalEvent::Stopped{wall_ms:wall(),mono_ms:ms(self.started.elapsed())})}
 }
 fn bearer_eq(header:Option<&str>,expected:&str)->bool{
@@ -429,5 +534,18 @@ mod tests {
         assert!(api.start_api().is_ok());
         let response = api.handle(&request(Method::Get, "/status"));
         assert!(!response.headers.contains_key("Access-Control-Allow-Origin"));
+    }
+
+    #[test]
+    fn every_declared_operator_route_is_classified() {
+        for path in OPERATOR_ROUTES {
+            let Some(route) = parse_route(Method::Post, path) else {
+                assert_eq!(*path, "", "operator route missing from the route table");
+                continue;
+            };
+            assert!(route_requires_operator(route), "{path} is not operator-gated");
+        }
+        assert!(!route_requires_operator(ApiRoute::SsfStep));
+        assert!(parse_route(Method::Get, "/gate/resume").is_none());
     }
 }

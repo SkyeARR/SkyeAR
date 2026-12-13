@@ -21,7 +21,10 @@
 //! must be the last record. Age is not a control: a current tip is
 //! accepted at any age, and an older signed baseline is rejected at any
 //! age. The log and its directory must support `FS_APPEND_FL`, so they
-//! cannot be shortened. Failure to apply the seal is fatal.
+//! cannot be shortened. Failure to apply the seal is fatal. `check_once`
+//! and every `watch` pass re-read that flag and fail closed if it is gone.
+//! The descriptors are opened before confinement, because the chain lives
+//! outside the landlock ruleset.
 //!
 //! `--fast` compares size and whole-second mtime for ordinary files.
 //! It does not hash those files. Decoys, dependency manifests, and
@@ -188,6 +191,7 @@ pub fn check_confined(
         .context("clone alert descriptor for the signal thread")?;
     wd.set_alert_fd(alert);
     wd.prepare_trusted_state()?;
+    wd.arm_append_watch()?;
     crate::harden::confine(wd.root(), wd.quar_dir(), lock_file, quarantine)?;
     // signalfd does not create a thread. A thread created before restrict_self
     // would stay outside the domain until ABI v8.
@@ -219,6 +223,7 @@ pub fn watch_confined(
         .context("clone alert descriptor for the signal thread")?;
     wd.set_alert_fd(alert);
     wd.prepare_trusted_state()?;
+    wd.arm_append_watch()?;
     crate::harden::confine(wd.root(), wd.quar_dir(), lock_file, quarantine)?;
     crate::lifecycle::install_signal_handler(signal_alert)?;
     wd.watch(interval, fast)
@@ -315,6 +320,15 @@ struct Observed {
     hashed_file: bool,
 }
 
+/// Chain store descriptors opened before confinement. Later checks ioctl
+/// these fds. Opening the chain path after `confine` cannot succeed: the
+/// store is outside the ruleset.
+struct AppendFds {
+    log: File,
+    dir: File,
+    records: File,
+}
+
 /// Compares a tree to a signed baseline. Does not run file contents.
 pub struct Watchdog {
     root: PathBuf,
@@ -329,6 +343,8 @@ pub struct Watchdog {
     quarantined: RefCell<HashSet<String>>,
     /// Pre-opened write-only append descriptor, set before confinement.
     alert_fd: RefCell<Option<fs::File>>,
+    /// Set by [`Watchdog::arm_append_watch`] before confinement.
+    append_fds: RefCell<Option<AppendFds>>,
 }
 
 /// Refuses when `dir` is a symlink. A missing path is not a symlink.
@@ -364,6 +380,7 @@ impl Watchdog {
             trusted_state: RefCell::new(trusted_state),
             quarantined: RefCell::new(HashSet::new()),
             alert_fd: RefCell::new(None),
+            append_fds: RefCell::new(None),
             root,
             quarantine,
             trusted_pubs,
@@ -383,6 +400,52 @@ impl Watchdog {
     /// `harden::confine`, which keeps no path rights to the alert log.
     pub fn set_alert_fd(&mut self, alert: fs::File) {
         *self.alert_fd.borrow_mut() = Some(alert);
+    }
+
+    /// Open the chain log, its directory, and the records directory, and
+    /// keep the descriptors. Must run before `harden::confine`. Refuses
+    /// unless each inode already has `FS_APPEND_FL`.
+    pub fn arm_append_watch(&self) -> Result<()> {
+        let records = self.chain_dir.join("records");
+        let log = File::open(&self.chain_log)
+            .with_context(|| format!("open {} to arm FS_APPEND_FL watch", self.chain_log.display()))?;
+        let dir = File::open(&self.chain_dir)
+            .with_context(|| format!("open {} to arm FS_APPEND_FL watch", self.chain_dir.display()))?;
+        let records_file = File::open(&records)
+            .with_context(|| format!("open {} to arm FS_APPEND_FL watch", records.display()))?;
+        require_append_flag(&log, &self.chain_log)?;
+        require_append_flag(&dir, &self.chain_dir)?;
+        require_append_flag(&records_file, &records)?;
+        *self.append_fds.borrow_mut() = Some(AppendFds {
+            log,
+            dir,
+            records: records_file,
+        });
+        Ok(())
+    }
+
+    /// Re-read `FS_APPEND_FL`. Armed checks use the pre-opened descriptors.
+    /// An unconfined check opens by path. Either way a missing flag fails closed.
+    fn require_append_only(&self) -> Result<()> {
+        let records = self.chain_dir.join("records");
+        if let Some(fds) = self.append_fds.borrow().as_ref() {
+            require_append_flag(&fds.log, &self.chain_log)?;
+            require_append_flag(&fds.dir, &self.chain_dir)?;
+            require_append_flag(&fds.records, &records)?;
+            return Ok(());
+        }
+        let log = File::open(&self.chain_log).with_context(|| {
+            format!("open {} to re-read FS_APPEND_FL", self.chain_log.display())
+        })?;
+        let dir = File::open(&self.chain_dir).with_context(|| {
+            format!("open {} to re-read FS_APPEND_FL", self.chain_dir.display())
+        })?;
+        let records_file = File::open(&records)
+            .with_context(|| format!("open {} to re-read FS_APPEND_FL", records.display()))?;
+        require_append_flag(&log, &self.chain_log)?;
+        require_append_flag(&dir, &self.chain_dir)?;
+        require_append_flag(&records_file, &records)?;
+        Ok(())
     }
 
     fn prepare_trusted_state(&self) -> Result<()> {
@@ -915,7 +978,11 @@ impl Watchdog {
                 ));
             }
         }
-        if obs.hashed_file && (prev.is_none() || obs.entry.sha3_256 != prev.unwrap().sha3_256) {
+        let hash_changed = match prev {
+            None => true,
+            Some(prev) => obs.entry.sha3_256 != prev.sha3_256,
+        };
+        if obs.hashed_file && hash_changed {
             // `*.rs` is a scan extension. `lib.rs` is also scanned by name.
             if prev.is_none() && !obs.entry.exec && !scan::has_scan_ext(name) {
                 return;
@@ -930,7 +997,9 @@ impl Watchdog {
     }
 
     /// Compares the tree once. Returns the number of alerts.
+    /// Fails closed when the chain store no longer has `FS_APPEND_FL`.
     pub fn check_once(&self, fast: bool) -> Result<usize> {
+        self.require_append_only()?;
         let alerts = self.collect_alerts(fast)?;
         for a in &alerts {
             self.emit(a);
@@ -939,6 +1008,7 @@ impl Watchdog {
     }
 
     /// Compares the tree until the process is stopped. Repeats a path only when its message changes.
+    /// Each pass re-reads `FS_APPEND_FL` before comparing the tree.
     pub fn watch(&self, interval: Duration, fast: bool) -> Result<()> {
         println!(
             "[watchdog] comparing {} every {:?} (stop with SIGINT or SIGTERM)",
@@ -952,6 +1022,7 @@ impl Watchdog {
         }
         let mut active: HashSet<(String, String)> = HashSet::new();
         loop {
+            self.require_append_only()?;
             let alerts = self.collect_alerts(fast)?;
             let mut now = HashSet::new();
             for a in &alerts {
@@ -1274,6 +1345,16 @@ fn set_owner_mode(path: &Path, mode: u32) -> Result<()> {
     }
     let _ = (path, mode);
     Ok(())
+}
+
+fn require_append_flag(file: &File, path: &Path) -> Result<()> {
+    let flags = rustix::fs::ioctl_getflags(file)
+        .with_context(|| format!("read flags of {}", path.display()))?;
+    if flags.contains(rustix::fs::IFlags::APPEND) {
+        Ok(())
+    } else {
+        bail!("{} is missing FS_APPEND_FL", path.display())
+    }
 }
 
 fn seal_append_only(path: &Path) -> Result<()> {
@@ -2210,6 +2291,23 @@ mod baseline_tests {
                 );
             }
         }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn check_rereads_fs_append_fl_and_fails_closed() {
+        let (root, _chain) = temp_dir("append-reread");
+        fs::write(root.join("keep.txt"), b"ok").unwrap();
+        let (sk, pk) = keys();
+        let wd = Watchdog::new(root.clone(), false, vec![pk.clone()]).unwrap();
+        snapshot_or_skip_without_append_only!(&wd, &sk, &pk);
+        wd.arm_append_watch().unwrap();
+        clear_append_only(&wd.chain_log);
+        clear_append_only(&wd.chain_dir);
+        clear_append_only(&wd.chain_dir.join("records"));
+        let err = wd.check_once(false).unwrap_err();
+        let text = format!("{err:#}");
+        assert!(text.contains("FS_APPEND_FL"), "{text}");
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -264,6 +264,14 @@ struct DeskState {
     records_written: u64,
 }
 
+impl DeskState {
+    /// `dual_signed` can be set only with a token that `verify` already accepted.
+    fn mark_hybrid_signed(&mut self, proof: hybrid_gate::VerifiedHybrid) {
+        let _ = proof;
+        self.dual_signed = true;
+    }
+}
+
 /// The sensory desk: regime and risk first, policy second, journal before
 /// accept, dual-signed record after the journal ack. Interior state changes
 /// only after the journal append returns `Ok`.
@@ -395,24 +403,23 @@ where
             snapshot.timestamp_ms,
             &proposal.id,
         )?;
-        let signed = self
-            .signer
-            .sign(&msg)
-            .and_then(|sig| {
-                let line = serde_json::json!({
-                    "record": serde_json::from_slice::<serde_json::Value>(
-                        &msg[SENSORY_RECORD_DOMAIN.len()..]
-                    ).unwrap_or(serde_json::Value::Null),
-                    "key_id": self.signer.key_id(),
-                    "ed25519": sig.ed25519,
-                    "ml_dsa_65": sig.ml_dsa_65,
-                });
-                let mut bytes = serde_json::to_vec(&line)
-                    .map_err(|e| SensoryError::Sink(format!("record encoding: {e}")))?;
-                bytes.push(b'\n');
-                self.sink.append(&bytes)
+        let signed = self.signer.sign(&msg).and_then(|sig| {
+            let proof = hybrid_gate::verified(&self.signer, &msg, &sig)?;
+            let line = serde_json::json!({
+                "record": serde_json::from_slice::<serde_json::Value>(
+                    &msg[SENSORY_RECORD_DOMAIN.len()..]
+                ).unwrap_or(serde_json::Value::Null),
+                "key_id": self.signer.key_id(),
+                "ed25519": sig.ed25519,
+                "ml_dsa_65": sig.ml_dsa_65,
             });
-        if signed.is_err() {
+            let mut bytes = serde_json::to_vec(&line)
+                .map_err(|e| SensoryError::Sink(format!("record encoding: {e}")))?;
+            bytes.push(b'\n');
+            self.sink.append(&bytes)?;
+            Ok(proof)
+        });
+        let Ok(proof) = signed else {
             self.set_degraded();
             return Ok(SensoryOutcome {
                 decision: halt_decision(&snapshot.symbol, "dual-signed record unavailable"),
@@ -422,7 +429,7 @@ where
                 dual_signed: false,
                 sensory_degraded: true,
             });
-        }
+        };
 
         // Evidence is durable. A desk that is already degraded does not
         // replace the last accepted decision and cannot yield a proposal.
@@ -431,7 +438,9 @@ where
         if !degraded {
             state.accepted = Some(decision.clone());
             state.journal_ack = true;
-            state.dual_signed = true;
+            state.mark_hybrid_signed(proof);
+        } else {
+            drop(proof);
         }
         state.records_written = state.records_written.saturating_add(1);
         Ok(SensoryOutcome {
@@ -556,6 +565,7 @@ where
         };
         let msg = record_message("sensory-delta", &decision, &conditioning, 0, &id)?;
         let sig = self.signer.sign(&msg)?;
+        let _proof = hybrid_gate::verified(&self.signer, &msg, &sig)?;
         let line = serde_json::json!({
             "record": serde_json::from_slice::<serde_json::Value>(
                 &msg[SENSORY_RECORD_DOMAIN.len()..]
@@ -622,4 +632,22 @@ impl ProposalSource for SensoryProposalSource {
 
 fn lock_state<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `VerifiedHybrid` has a private field. The only constructor calls `verify`.
+mod hybrid_gate {
+    use super::*;
+
+    pub struct VerifiedHybrid {
+        _priv: (),
+    }
+
+    pub fn verified<S: DualSigner>(
+        signer: &S,
+        msg: &[u8],
+        sig: &port_sensory::HybridSignatureHex,
+    ) -> Result<VerifiedHybrid, SensoryError> {
+        signer.verify(msg, sig)?;
+        Ok(VerifiedHybrid { _priv: () })
+    }
 }

@@ -501,6 +501,17 @@ impl DualSigner for IntegrityDualSigner {
             .map_err(|e| SensoryError::Signature(format!("{e}")))?;
         Ok(HybridSignatureHex { ed25519: sig.ed25519, ml_dsa_65: sig.ml_dsa_65 })
     }
+    fn verify(&self, msg: &[u8], sig: &HybridSignatureHex) -> Result<(), SensoryError> {
+        let public = self
+            .bundle
+            .to_public()
+            .map_err(|e| SensoryError::Signature(format!("key bundle: {e}")))?;
+        let hybrid = adapter_integrity::HybridSignature {
+            ed25519: sig.ed25519.clone(),
+            ml_dsa_65: sig.ml_dsa_65.clone(),
+        };
+        verify_hybrid(&public, msg, &hybrid).map_err(|e| SensoryError::Signature(format!("{e}")))
+    }
     fn key_id(&self) -> &str {
         &self.key_id
     }

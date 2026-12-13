@@ -298,10 +298,14 @@ where
         self.journal_first(JournalEvent::TransactionIntent { bytes: tx.0.len(),
             correlation_id, wall_ms: unix_ms(), mono_ms: millis(self.started.elapsed()) })?;
         let started = Instant::now();
-        let result = match self.selector.select_for_execution("solana") {
-            Ok(rpc) => rpc.send_transaction(&tx, self.config.bundle_timeout),
-            Err(_) => self.fallback_rpc.send_transaction(&tx, self.config.bundle_timeout),
+        // Selector failure aborts. The fallback client must not send in its place.
+        let _fallback_is_not_a_send_path = &self.fallback_rpc;
+        let _ = _fallback_is_not_a_send_path;
+        let client = match self.selector.select_for_execution("solana") {
+            Ok(client) => client,
+            Err(error) => return Err(error),
         };
+        let result = client.send_transaction(&tx, self.config.bundle_timeout);
         let signature = result.map_err(|error| {
             self.selector.mark_failure("solana", classify_failure(&error)); error
         })?;
@@ -357,21 +361,18 @@ where
             correlation_id, tip_lamports, tip_account })
     }
 
-    pub fn estimate_fee(&self, tx: Option<&SerializedTransaction>) -> FeeEstimate {
-        let result = self.selector.select_for_execution("solana").ok()
-            .map(|rpc| rpc.estimate_fee(tx, self.config.rpc_timeout));
-        match result {
-            Some(Ok(value)) if value.lamports > 0 => FeeEstimate {
-                fee_lamports: value.lamports, confidence: "rpc", strategy: "priority-fee" },
-            _ => FeeEstimate { fee_lamports: self.config.fallback_fee_lamports,
-                confidence: "fallback", strategy: "static" },
+    pub fn estimate_fee(&self, tx: Option<&SerializedTransaction>) -> Result<FeeEstimate, SolanaError> {
+        let rpc = self.selector.select_for_execution("solana")?;
+        let value = rpc.estimate_fee(tx, self.config.rpc_timeout)?;
+        if value.lamports == 0 {
+            return Err(SolanaError::new(ErrorKind::Rpc, "fee estimate is empty", false));
         }
+        Ok(FeeEstimate { fee_lamports: value.lamports, confidence: "rpc", strategy: "priority-fee" })
     }
 
-    pub fn health(&self) -> bool {
-        self.selector.select_for_execution("solana").ok()
-            .map(|rpc| rpc.health(self.config.rpc_timeout))
-            .unwrap_or_else(|| self.fallback_rpc.health(self.config.rpc_timeout)).is_ok()
+    pub fn health(&self) -> Result<(), SolanaError> {
+        let rpc = self.selector.select_for_execution("solana")?;
+        rpc.health(self.config.rpc_timeout)
     }
 
     pub fn mev_strategy(&self, asset_identifier: &str, slot: u64, attempt: u32,
@@ -437,10 +438,8 @@ where
         let index = self.random.uniform_index(accounts.len())?;
         let account = accounts.get(index).cloned().ok_or_else(||
             SolanaError::new(ErrorKind::InvalidResponse, "random tip index out of range", false))?;
-        let blockhash = match self.selector.select_for_execution("solana") {
-            Ok(rpc) => rpc.latest_blockhash(self.config.rpc_timeout),
-            Err(_) => self.fallback_rpc.latest_blockhash(self.config.rpc_timeout),
-        }?;
+        let rpc = self.selector.select_for_execution("solana")?;
+        let blockhash = rpc.latest_blockhash(self.config.rpc_timeout)?;
         validate_base58(&blockhash, 32, 64)?;
         let tx = signer.build_signed_tip_transaction(&account, lamports, &blockhash,
             self.config.rpc_timeout)?;

@@ -16,7 +16,7 @@ impl NonceManager{
  pub fn confirm(&self,nonce:u128)->Result<(),NonceError>{let mut g=self.state.lock().map_err(poison)?;while g.busy{g=self.cv.wait(g).map_err(poison)?;}if g.shutting_down{return Err(NonceError("nonce manager shut down".into()))}g.busy=true;g.pending.remove(&nonce);g.next=g.next.max(nonce.saturating_add(1));g.stats.confirmed=g.stats.confirmed.saturating_add(1);let next=g.next;drop(g);let persisted=self.store.save_atomic(&self.chain,next);let mut g=self.state.lock().map_err(poison)?;g.busy=false;self.cv.notify_all();persisted?;self.journal.append(&JournalEvent::Confirmed{chain:self.chain.clone(),nonce,wall_ms:wall(),mono_ms:ms(self.started.elapsed())},self.policy.journal_timeout)}
  pub fn recover_stuck(&self,stuck:Option<u128>)->Result<u128,NonceError>{let remote=self.sync()?;let mut g=self.state.lock().map_err(poison)?;while g.busy{g=self.cv.wait(g).map_err(poison)?;}if g.shutting_down{return Err(NonceError("nonce manager shut down".into()))}g.busy=true;g.pending.clear();g.stats.recoveries=g.stats.recoveries.saturating_add(1);g.next=g.next.max(remote);let next=g.next;drop(g);let persisted=self.store.save_atomic(&self.chain,next);let mut g=self.state.lock().map_err(poison)?;g.busy=false;self.cv.notify_all();persisted?;self.journal.append(&JournalEvent::Recovered{chain:self.chain.clone(),stuck,next,wall_ms:wall(),mono_ms:ms(self.started.elapsed())},self.policy.journal_timeout)?;Ok(next)}
  pub fn reset_local(&self)->Result<(),NonceError>{let mut g=self.state.lock().map_err(poison)?;while g.busy{g=self.cv.wait(g).map_err(poison)?;}if g.shutting_down{return Err(NonceError("nonce manager shut down".into()))}g.busy=true;g.next=0;g.pending.clear();drop(g);let persisted=self.store.save_atomic(&self.chain,0);let mut g=self.state.lock().map_err(poison)?;g.busy=false;self.cv.notify_all();persisted}
- pub fn status(&self)->NonceStatus{let mut g=self.state.lock().unwrap();expire(&mut g,self.policy.pending_timeout);NonceStatus{component:"NonceManager",version:VERSION,chain:self.chain.clone(),healthy:!g.shutting_down,shutting_down:g.shutting_down,current:g.next,pending:g.pending.len(),is_synced:g.last_rpc.map(|t|t.elapsed()<self.policy.rpc_stale_after).unwrap_or(false),stats:g.stats.clone(),uptime_ms:ms(self.started.elapsed()),wall_ms:wall()}}
+ pub fn status(&self)->NonceStatus{let mut g=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());expire(&mut g,self.policy.pending_timeout);NonceStatus{component:"NonceManager",version:VERSION,chain:self.chain.clone(),healthy:!g.shutting_down,shutting_down:g.shutting_down,current:g.next,pending:g.pending.len(),is_synced:g.last_rpc.map(|t|t.elapsed()<self.policy.rpc_stale_after).unwrap_or(false),stats:g.stats.clone(),uptime_ms:ms(self.started.elapsed()),wall_ms:wall()}}
  pub fn flush(&self)->Result<(),NonceError>{let mut g=self.state.lock().map_err(poison)?;if let Some(r)=&g.flush{return r.clone()}g.shutting_down=true;while g.busy{g=self.cv.wait(g).map_err(poison)?;}let next=g.next;drop(g);let r=self.store.save_atomic(&self.chain,next).and_then(|_|self.journal.append(&JournalEvent::Flushed{chain:self.chain.clone(),nonce:next,wall_ms:wall(),mono_ms:ms(self.started.elapsed())},self.policy.journal_timeout));self.state.lock().map_err(poison)?.flush=Some(r.clone());r}}
 fn expire(s:&mut State,timeout:Duration){let before=s.pending.len();s.pending.retain(|_,(_,t)|t.elapsed()<=timeout);s.stats.expired=s.stats.expired.saturating_add((before-s.pending.len())as u64)}fn valid(v:&str,max:usize)->Result<String,NonceError>{let v=v.trim();if v.is_empty()||v.len()>max||v.bytes().any(|b|b.is_ascii_control()){Err(NonceError("invalid identifier".into()))}else{Ok(v.into())}}fn poison<T>(_:std::sync::PoisonError<T>)->NonceError{NonceError("nonce-manager lock poisoned".into())}fn ms(d:Duration)->u64{u64::try_from(d.as_millis()).unwrap_or(u64::MAX)}fn wall()->u64{SystemTime::now().duration_since(UNIX_EPOCH).map(ms).unwrap_or(0)}
 
@@ -37,9 +37,9 @@ mod tests {
     }
     struct Store(Mutex<u128>);
     impl NonceStore for Store {
-        fn load(&self, _: &str) -> Result<Option<u128>, NonceError> { Ok(Some(*self.0.lock().unwrap())) }
+        fn load(&self, _: &str) -> Result<Option<u128>, NonceError> { Ok(Some(*self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))) }
         fn save_atomic(&self, _: &str, next: u128) -> Result<(), NonceError> {
-            *self.0.lock().unwrap() = next;
+            *self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
             Ok(())
         }
     }
@@ -54,35 +54,35 @@ mod tests {
     }
     impl BlockingStore {
         fn block_next_save(&self) {
-            *self.gate.lock().unwrap() = (true, false);
+            *self.gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = (true, false);
         }
         fn wait_until_blocked(&self) {
-            let mut gate = self.gate.lock().unwrap();
+            let mut gate = self.gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             while !gate.1 {
-                gate = self.cv.wait(gate).unwrap();
+                gate = self.cv.wait(gate).unwrap_or_else(|poisoned| poisoned.into_inner());
             }
         }
         fn release(&self) {
-            self.gate.lock().unwrap().1 = false;
+            self.gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).1 = false;
             self.cv.notify_all();
         }
     }
     impl NonceStore for BlockingStore {
         fn load(&self, _: &str) -> Result<Option<u128>, NonceError> {
-            Ok(Some(*self.value.lock().unwrap()))
+            Ok(Some(*self.value.lock().unwrap_or_else(|poisoned| poisoned.into_inner())))
         }
         fn save_atomic(&self, _: &str, next: u128) -> Result<(), NonceError> {
-            let mut gate = self.gate.lock().unwrap();
+            let mut gate = self.gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if gate.0 {
                 gate.0 = false;
                 gate.1 = true;
                 self.cv.notify_all();
                 while gate.1 {
-                    gate = self.cv.wait(gate).unwrap();
+                    gate = self.cv.wait(gate).unwrap_or_else(|poisoned| poisoned.into_inner());
                 }
             }
             drop(gate);
-            *self.value.lock().unwrap() = next;
+            *self.value.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
             Ok(())
         }
     }
@@ -128,11 +128,11 @@ mod tests {
         let sync = std::thread::spawn(move || sync_manager.sync().unwrap());
         store.wait_until_blocked();
 
-        assert!(manager.state.lock().unwrap().busy);
+        assert!(manager.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).busy);
 
         store.release();
         assert_eq!(sync.join().unwrap(), 7);
         assert_eq!(manager.next_nonce("next").unwrap(), 7);
-        assert_eq!(*store.value.lock().unwrap(), 8);
+        assert_eq!(*store.value.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), 8);
     }
 }

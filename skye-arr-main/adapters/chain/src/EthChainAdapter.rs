@@ -347,33 +347,23 @@ where S: RpcSelector, A: AddressCodec, H: CryptographicHasher,
         }
     }
 
-    pub fn estimate_fee(&self) -> FeeEstimate {
-        match self.selector.select_for_execution("ethereum")
-            .and_then(|rpc| rpc.fee_data(self.config.health_timeout))
-        {
-            Ok(data) if data.base_fee_per_gas_wei > 0 => {
-                let priority = data.priority_fee_per_gas_wei
-                    .max(self.config.fallback_priority_fee_wei)
-                    .min(self.config.max_fee_per_gas_wei);
-                let max_fee = data.base_fee_per_gas_wei.checked_mul(2)
-                    .and_then(|value| value.checked_add(priority))
-                    .unwrap_or(self.config.max_fee_per_gas_wei)
-                    .min(self.config.max_fee_per_gas_wei);
-                FeeEstimate { max_fee_per_gas_wei: max_fee,
-                    max_priority_fee_per_gas_wei: priority.min(max_fee),
-                    base_fee_per_gas_wei: data.base_fee_per_gas_wei,
-                    confidence: "rpc", strategy: "eip1559" }
-            }
-            _ => {
-                let max_fee = self.config.fallback_base_fee_wei.saturating_mul(2)
-                    .saturating_add(self.config.fallback_priority_fee_wei)
-                    .min(self.config.max_fee_per_gas_wei);
-                FeeEstimate { max_fee_per_gas_wei: max_fee,
-                    max_priority_fee_per_gas_wei: self.config.fallback_priority_fee_wei.min(max_fee),
-                    base_fee_per_gas_wei: self.config.fallback_base_fee_wei,
-                    confidence: "fallback", strategy: "static-eip1559" }
-            }
+    pub fn estimate_fee(&self) -> Result<FeeEstimate, EthError> {
+        let rpc = self.selector.select_for_execution("ethereum")?;
+        let data = rpc.fee_data(self.config.health_timeout)?;
+        if data.base_fee_per_gas_wei == 0 {
+            return Err(EthError::new(ErrorKind::Rpc, "fee data is missing a base fee", false));
         }
+        let priority = data.priority_fee_per_gas_wei
+            .max(self.config.fallback_priority_fee_wei)
+            .min(self.config.max_fee_per_gas_wei);
+        let max_fee = data.base_fee_per_gas_wei.checked_mul(2)
+            .and_then(|value| value.checked_add(priority))
+            .unwrap_or(self.config.max_fee_per_gas_wei)
+            .min(self.config.max_fee_per_gas_wei);
+        Ok(FeeEstimate { max_fee_per_gas_wei: max_fee,
+            max_priority_fee_per_gas_wei: priority.min(max_fee),
+            base_fee_per_gas_wei: data.base_fee_per_gas_wei,
+            confidence: "rpc", strategy: "eip1559" })
     }
 
     pub fn price_fallback_microusd(&self) -> u128 { self.config.price_fallback_microusd }

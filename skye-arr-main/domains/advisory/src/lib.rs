@@ -166,7 +166,6 @@ pub use dual_persona_agent::AgentError;
 pub use dual_persona_agent::Message;
 pub use dual_persona_agent::ModelProfile;
 pub use dual_persona_agent::ModelClient;
-pub use dual_persona_agent::Sandbox;
 pub use dual_persona_agent::ObserverContinuity;
 pub use dual_persona_agent::Digest;
 pub use dual_persona_agent::AgentMetrics;

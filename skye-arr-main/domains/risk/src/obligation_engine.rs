@@ -780,7 +780,7 @@ mod tests {
     struct TestCalendar(Mutex<DayKey>);
     impl Calendar for TestCalendar {
         fn current_day(&self) -> Result<DayKey, ObligationError> {
-            Ok(self.0.lock().unwrap().clone())
+            Ok(self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone())
         }
     }
     struct TestStore;
@@ -811,7 +811,7 @@ mod tests {
             ObligationConfig::default(),
         ).unwrap();
         engine.record_trade("first-trade", 1, 100_000).unwrap();
-        *calendar.0.lock().unwrap() = DayKey::parse("2025-01-02").unwrap();
+        *calendar.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = DayKey::parse("2025-01-02").unwrap();
         engine.record_trade("next-day-trade", 1, 100_000).unwrap();
         assert_eq!(engine.status(100_000).unwrap().summary.day, "2025-01-02");
     }
