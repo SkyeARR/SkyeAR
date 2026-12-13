@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 port-model = { workspace = true }
+adapter-integrity = { workspace = true }
 sha2 = { workspace = true }
 
 [lints]

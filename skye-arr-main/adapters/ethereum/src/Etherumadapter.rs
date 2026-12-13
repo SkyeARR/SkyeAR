@@ -50,7 +50,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
     #[doc = "Max fee per gas wei."] pub max_fee_per_gas_wei: u128,
     #[doc = "Fallback base fee wei."] pub fallback_base_fee_wei: u128,
     #[doc = "Fallback priority fee wei."] pub fallback_priority_fee_wei: u128,
-    #[doc = "Fallback price microusd."] pub fallback_price_microusd: u128,
     #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for EthereumConfig {
@@ -67,7 +66,6 @@ impl Default for EthereumConfig {
             max_fee_per_gas_wei: 1_000_000_000_000,
             fallback_base_fee_wei: 14_000_000_000,
             fallback_priority_fee_wei: 2_000_000_000,
-            fallback_price_microusd: 3_000_000_000,
             max_identifier_len: 128,
         }
     }
@@ -83,7 +81,7 @@ impl EthereumConfig {
         self.emergency_capacity = self.emergency_capacity.clamp(1, 100_000);
         self.max_identifier_len = self.max_identifier_len.clamp(8, 1_024);
         if self.max_fee_per_gas_wei == 0 || self.fallback_base_fee_wei == 0
-            || self.fallback_priority_fee_wei == 0 || self.fallback_price_microusd == 0
+            || self.fallback_priority_fee_wei == 0
         { return Err(EthereumError::invalid("fee and price fallbacks must be positive")); }
         Ok(self)
     }
@@ -284,7 +282,6 @@ where
         MempoolConfig { kind: "evm", websocket_capable: true,
             block_time_ms: 12_000, private_routing: true }
     }
-    #[doc = "Price fallback microusd."] pub fn price_fallback_microusd(&self) -> u128 { self.config.fallback_price_microusd }
 
     #[doc = "Estimate fee."] pub fn estimate_fee(&self, urgency: Urgency) -> FeeEstimate {
         let cached = self.state.lock().ok().and_then(|state| state.fee_cache.get(&urgency).cloned());

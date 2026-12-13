@@ -9,7 +9,7 @@
 //! Authorities listed on a charter are existing SkyeAR modules. The charter
 //! does not replace them.
 //!
-//! Posture: signed means the SHA-256 digest exists. hybrid_signed is set only by mark_hybrid after the composition root verifies. LiveCapital always returns broadcast_refused. This store does not hold a key.
+//! Posture: signed means the SHA-256 digest exists. hybrid_signed is set only by mark_hybrid after Ed25519 + ML-DSA-65 verifies over that digest. LiveCapital always returns broadcast_refused. This store does not hold a key.
 
 use std::collections::BTreeMap;
 
@@ -426,11 +426,18 @@ impl Desk {
         self.memory.get(commitment)
     }
 
-    /// Records that the composition root verified a hybrid signature over this digest.
+    /// Verifies Ed25519 + ML-DSA-65 over this commitment, then sets `hybrid_signed`.
     ///
-    /// The desk does not hold a key and does not check the signature. The caller
-    /// must have already called `verify_sha256_hybrid`.
-    pub fn mark_hybrid(&mut self, commitment: &str) -> Result<(), DeskError> {
+    /// A bare digest is not enough. A signature that does not verify leaves the flag false.
+    pub fn mark_hybrid(
+        &mut self,
+        commitment: &str,
+        public: &adapter_integrity::PublicBundle,
+        signature: &adapter_integrity::HybridSignature,
+    ) -> Result<(), DeskError> {
+        adapter_integrity::verify_sha256_hybrid(public, commitment, signature).map_err(|_| {
+            DeskError::new("hybrid", "hybrid signature did not verify")
+        })?;
         let artifact = self.memory.get_mut(commitment).ok_or_else(|| {
             DeskError::new("missing_subject", "nothing stored under that commitment")
         })?;

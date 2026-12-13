@@ -217,7 +217,11 @@ fn boot_desk() -> Result<(), String> {
     if adapter_integrity::verify_sha256_hybrid(&public, &flipped, &signature).is_ok() {
         return Err("a SHA-256 digest verified under the wrong hybrid signature".into());
     }
-    desk.mark_hybrid(&report.commitment).map_err(|error| error.message)?;
+    if desk.mark_hybrid(&flipped, &public, &signature).is_ok() {
+        return Err("a wrong digest was marked hybrid-signed".into());
+    }
+    desk.mark_hybrid(&report.commitment, &public, &signature)
+        .map_err(|error| error.message)?;
     let stored = desk.recall(&report.commitment).ok_or("boot artifact was not stored")?;
     if !stored.hybrid_signed || stored.sends {
         return Err("boot artifact is not hybrid-signed".into());

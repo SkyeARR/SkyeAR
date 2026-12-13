@@ -57,7 +57,7 @@ did not rewrite function bodies except the boot path already on this branch.
 - Stale-cache window inside `cache_stale` is the oracle's documented grace. It is not a desk lesson. A locked symbol does not read the cache.
 - A fallback price is still possible when there is no principal and the hierarchy is not locked. That is the module contract. It cannot bypass a lock.
 - Clippy `-D warnings` is not clean. `unwrap` / `expect` / `panic` remain.
-- `FS_APPEND_FL` is still not required at check time. Owner rewind while the process is down is possible if the kernel refuses the flag.
+- `FS_APPEND_FL` is re-read before a chain tip is loaded and on every check and watch pass.
 - `core_pq_adapter` is compiled again. It no longer wraps a `core_pq` crate
   that is not in the workspace, and it no longer imports the dashboard.
   It verifies Ed25519 + ML-DSA-65 seals through `adapter-integrity`.
@@ -97,18 +97,18 @@ Secrets and email-shaped tokens use the same function. They are not written into
 | RT-04 | `Bitcoinchainadapter.rs` `broadcast`, `SolanaChainAdapter.rs` `execute_transaction` | `select_for_execution` returning `Err` still sends on the fallback RPC. A selector refusal does not stop the send. Ethereum uses `?` and does not do this. |
 | RT-05 | Bitcoin `broadcast`, Solana `execute_transaction`, Ethereum `execute_raw` | The completion journal runs after the RPC has accepted the transaction. A journal error returns `Err` for a transaction that already left. A retry submits it again. |
 | RT-06 | `utxo_rpc_adapter.rs` `send_transaction` | Any non-empty signed string is broadcast. There is no policy verifier on this path. |
-| RT-07 | same file `confirm_transaction` | An RPC error becomes `false`, which is the same as not confirmed. |
-| RT-08 | same file `get_balance` | After a primary failure, a stale cache hit is `success: true`. A caller that ignores `stale` uses the old balance. |
-| RT-09 | `desk.rs` `mark_hybrid` | Sets `hybrid_signed` with no signature check. `signed` is only the SHA-256 digest. Boot verifies before it marks. Any other `&mut Desk` can lie. |
-| RT-10 | `core_mcp_adapter.rs` `get_system_health` | Always `ok: true`. A dependency error is stored as `Null`. |
-| RT-11 | `redteam_mcp_adapter.rs` | `enable_simulation` has no credential. `dry_run = false`, `reset_breakers`, and `force_open_breakers` then call the wired pipeline. Journal errors are discarded. |
-| RT-12 | `skyear_api.rs` | Operator grant covers `/gate/resume`, `/oracle/unlock`, `/api/agent/mission`, `/api/evolution/propose`, `/sensory/alert`, `/sensory/halt`. API key alone can `POST /api/backtest/run`, `/api/agent/explore`, `/ssf/step`, `/gate/halt`, `/oracle/lock`, and `/assess`. Bodies are not passed through `untrusted_reason`. |
-| RT-13 | `dual_persona_agent.rs` `run` | See the prompt-injection row. `section` takes the first `EXECUTE:` and the remainder of the string. |
-| RT-14 | `watchdog.rs` `prepare_trusted_state` | `check` does not re-read `FS_APPEND_FL`. Seal runs when the chain is created. A local owner who clears the flag while the process is down can put an older still-valid signed tip in the log. The next check loads it because memory is empty. |
+| RT-07 | `utxo_rpc_adapter.rs` `confirm_transaction` | Closed. The RPC `Result` is returned. An error is not `false`. |
+| RT-08 | same file `get_balance` | Closed. A stale cache hit is `success: false`. |
+| RT-09 | `desk.rs` `mark_hybrid` | Closed. The flag is set only after `verify_sha256_hybrid` accepts the signature over that digest. |
+| RT-10 | `core_mcp_adapter.rs` `get_system_health` | Closed. A missing or failed dependency is `ok: false`. A missing dependency is the text `missing`, not `Null`. |
+| RT-11 | `redteam_mcp_adapter.rs` | Closed. `enable_simulation`, `dry_run = false`, `reset_breakers`, and `force_open_breakers` require the credential. A journal error is returned and the call is not made. |
+| RT-12 | `skyear_api.rs` | Closed. Halt, lock, assess, step, backtest, and explore require the operator grant. POST bodies go through `untrusted_reason`. |
+| RT-13 | `dual_persona_agent.rs` `run` | Closed. `EXECUTE:` after `APPROVE` is journaled as `shell_refused` and returns an error. Model text is not a command. |
+| RT-14 | `watchdog.rs` `prepare_trusted_state` | Closed. The append-only flag is re-read before a tip is loaded, and again on every check and watch pass. |
 | RT-15 | `SolanaShredAdapter.rs` | No leader-signature check. Default bind is loopback, so this is local UDP injection, not a remote one, unless the bind address is changed. Wildcard bind stays refused. |
-| RT-16 | `poracle.rs` `get_price` | A cache entry younger than `cache_stale` (default 45s) is returned without a new principal admission. The lock is checked first. With no principal and no lock, the persistent or static fallback is still returned. |
-| RT-17 | `ports/model/src/lib.rs` `untrusted_reason` | Needles are ASCII after whitespace fold. A paraphrase, a homoglyph, or a base64 blob does not match. Newlines become spaces, so a needle split only by a newline still matches. |
-| RT-18 | `EthChainAdapter.rs` `price_fallback_microusd` | Default is 3_000 USD in micro-USD. The adapter exposes it and does not apply it. A caller can use it as a price when the feed is down. |
+| RT-16 | `poracle.rs` `get_price` | Closed. No principal market means no price. A static or persistent fallback is not returned. |
+| RT-17 | `ports/model/src/lib.rs` `untrusted_reason` | Closed for homoglyphs and one level of base64 of the needles. A paraphrase that avoids the needles is still not a match, and the function is not a shell boundary. |
+| RT-18 | `EthChainAdapter.rs` `price_fallback_microusd` | Closed. The unused fallback price field is gone. It is not a price. |
 | RT-19 | many adapters | `Mutex::lock().unwrap()` panics on a poisoned lock instead of failing closed. Clippy `-D warnings` is not clean. This is availability, not a forge. |
 
 Not a finding: hybrid verify checks Ed25519 and ML-DSA-65 over the same bytes and rejects a digest swap. `require_domain` is a prefix test, but the signature covers the whole message, so a longer suffix does not reuse another signature. Memory factories in `bins/skye/src/memory.rs` still refuse send and execute. `skye` does not construct the live adapters above.

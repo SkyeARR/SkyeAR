@@ -26,7 +26,7 @@
 //! already has open for reading; absence of further writes is the liveness
 //! signal. This process does not signal the supervisor to claim it is alive.
 //!
-//! Posture: keygen, trap, and baseline are not Landlock-confined. check and watch ask the adapter to confine. This process does not trade. FS_APPEND_FL is not required at check time.
+//! Posture: keygen, trap, and baseline are not Landlock-confined. check and watch ask the adapter to confine. This process does not trade. check re-reads FS_APPEND_FL before it loads a chain tip.
 
 #![forbid(unsafe_code)]
 #![deny(rust_2018_idioms)]

@@ -25,7 +25,7 @@
 //! uses integer fixed-point prices, separates monotonic lock time from wall time,
 //! avoids returning zero for operational failures, and makes shutdown terminal.
 //!
-//! Posture: get_price admits the principal before a cache fill. A locked symbol does not read the cache. An unlocked call with no principal can still fall back. That fallback is not a desk lesson. skye does not call this oracle. A price is not a signature.
+//! Posture: get_price admits the principal before a cache fill. A locked symbol does not read the cache. A call with no principal market does not receive a static or persistent fallback. That fallback is not a price. skye does not call this oracle. A price is not a signature.
 
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;
@@ -427,13 +427,7 @@ impl<J: Journal, P: FallbackStore> PriceOracle<J, P> {
             self.rate_limited_fetch_journal(symbol, p);
             return Ok(p.price);
         }
-        if let Some(p) = self.fallbacks.read().map_err(lock_error)?.get(symbol).copied() {
-            bump(&self.metrics, |m| m.persistent_fallback_used += 1); return Ok(p);
-        }
-        if let Some(p) = self.registry.read().map_err(lock_error)?.get(symbol).and_then(|r| r.static_fallback) {
-            bump(&self.metrics, |m| m.fallback_used += 1); return Ok(p);
-        }
-        Err(OracleError::new(ErrorKind::Unavailable, "no price or approved fallback", true))
+        Err(OracleError::new(ErrorKind::Unavailable, "no principal market; a fallback is not a price", false))
     }
 
     fn fetch_all(&self, symbol: &str) -> Vec<FeedQuote> {
@@ -589,5 +583,19 @@ mod tests {
         oracle.register_source(Arc::new(WeakSource)).expect("source");
         let price = oracle.get_price("SOL");
         assert!(matches!(price, Err(error) if error.kind == ErrorKind::HierarchyDegradationLock));
+    }
+
+    #[test]
+    fn a_static_fallback_is_not_a_price_without_a_principal() {
+        let mut config = OracleConfig::default();
+        config.max_retries = 0;
+        config.source_timeout = Duration::from_millis(50);
+        let oracle = PriceOracle::new(Arc::new(Quiet), Arc::new(EmptyStore), config).expect("oracle");
+        oracle.register_symbol("SOL", SymbolConfig {
+            source_id: None,
+            static_fallback: Price::from_scaled(2_000_000).ok(),
+        }).expect("symbol");
+        let price = oracle.get_price("SOL");
+        assert!(matches!(price, Err(error) if error.kind == ErrorKind::Unavailable));
     }
 }

@@ -21,8 +21,9 @@
 //! must be the last record. Age is not a control: a current tip is
 //! accepted at any age, and an older signed baseline is rejected at any
 //! age. The log and its directory must support `FS_APPEND_FL`, so they
-//! cannot be shortened. Failure to apply the seal is fatal. `check_once`
-//! and every `watch` pass re-read that flag and fail closed if it is gone.
+//! cannot be shortened. Failure to apply the seal is fatal. `prepare_trusted_state`
+//! re-reads `FS_APPEND_FL` before it loads a tip, when the chain directory exists.
+//! `check_once` and every `watch` pass re-read that flag and fail closed if it is gone.
 //! The descriptors are opened before confinement, because the chain lives
 //! outside the landlock ruleset.
 //!
@@ -43,7 +44,7 @@
 //! critical. Permission bits other than the execute bit are stored and
 //! not compared.
 //!
-//! Posture: snapshot signs the map with Ed25519 + ML-DSA-65. Content hashes inside the map are not that signature. check does not require FS_APPEND_FL. A symlink is not followed into a hash of another tree.
+//! Posture: snapshot signs the map with Ed25519 + ML-DSA-65. Content hashes inside the map are not that signature. check re-reads FS_APPEND_FL before loading a tip and before comparing the tree. `<root>/.quarantine` and the root baseline, alert, and lock files are not in the signed map; a local owner who can write those paths is outside the signature. A symlink is not followed into a hash of another tree.
 
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::Utc;
@@ -451,6 +452,9 @@ impl Watchdog {
     }
 
     fn prepare_trusted_state(&self) -> Result<()> {
+        if self.chain_dir.exists() {
+            self.require_append_only()?;
+        }
         self.reload_chain()?;
         if self.trusted_state.borrow().is_none() {
             bail!(

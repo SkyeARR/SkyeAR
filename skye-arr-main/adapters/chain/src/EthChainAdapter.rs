@@ -39,7 +39,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
     #[doc = "Fallback base fee wei."] pub fallback_base_fee_wei: u128,
     #[doc = "Fallback priority fee wei."] pub fallback_priority_fee_wei: u128,
     #[doc = "Max fee per gas wei."] pub max_fee_per_gas_wei: u128,
-    #[doc = "Price fallback microusd."] pub price_fallback_microusd: u128,
 }
 impl Default for EthConfig {
     fn default() -> Self {
@@ -53,7 +52,6 @@ impl Default for EthConfig {
             fallback_base_fee_wei: 14_000_000_000,
             fallback_priority_fee_wei: 2_000_000_000,
             max_fee_per_gas_wei: 1_000_000_000_000,
-            price_fallback_microusd: 3_000_000_000,
         }
     }
 }
@@ -66,7 +64,7 @@ impl EthConfig {
         self.max_identifier_len = self.max_identifier_len.clamp(8, 4_096);
         self.emergency_capacity = self.emergency_capacity.clamp(1, 100_000);
         if self.fallback_base_fee_wei == 0 || self.fallback_priority_fee_wei == 0
-            || self.max_fee_per_gas_wei == 0 || self.price_fallback_microusd == 0
+            || self.max_fee_per_gas_wei == 0
         {
             return Err(EthError::invalid("fee and price configuration must be positive"));
         }
@@ -367,7 +365,6 @@ where S: RpcSelector, A: AddressCodec, H: CryptographicHasher,
             confidence: "rpc", strategy: "eip1559" })
     }
 
-    #[doc = "Price fallback microusd."] pub fn price_fallback_microusd(&self) -> u128 { self.config.price_fallback_microusd }
     #[doc = "Mev strategy."] pub fn mev_strategy(&self) -> MevStrategy {
         MevStrategy { strategy: "flashbots", tip_native_wei: 0,
             fragment_threshold_wei: 5 * WEI_PER_ETH,

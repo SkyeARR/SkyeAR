@@ -38,4 +38,4 @@ Residual risks that remain:
 - `landlock-selftest --lane enforce` on a kernel without ABI v6 exits 3 or 4. That is the kernel, not a Landlock version bug, and it is not evidence the sandbox exists.
 
 
-Posture: Landlock runs only inside adapter-integrity, and only on check and watch. keygen, trap, and baseline are not confined. check does not require FS_APPEND_FL. skye does not run check.
+Posture: Landlock runs only inside adapter-integrity, and only on check and watch. keygen, trap, and baseline are not confined. check re-reads FS_APPEND_FL before loading a tip. skye does not run check.
