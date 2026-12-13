@@ -6,6 +6,8 @@
 //! bundle produced by `codebase-watchdog keygen`; the passphrase comes from
 //! SKYE_SIGN_PASSPHRASE. The record is appended through the write-only
 //! O_APPEND sink, exactly as the desk writes it.
+//!
+//! Posture: Writes one dual-signed sensory record from an already sealed private key. It is not called by skye. The key must not be logged.
 
 #![forbid(unsafe_code)]
 

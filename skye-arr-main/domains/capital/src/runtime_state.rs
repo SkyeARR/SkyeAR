@@ -3,6 +3,8 @@
 //! All monetary values use unsigned atomic units. Persistence and journaling are
 //! injected ports. Position, pending-evaluation, and nonce mutations use the same
 //! serialized path as capital mutations, preserving the zero-loss invariant.
+//!
+//! Posture: Single-writer, journal-first balances in atomic units. skye does not call it. A mutation here is not a broadcast and not a hybrid signature.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::error::Error;
@@ -10,17 +12,17 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "3.0-rust";
+#[doc = "VERSION."] pub const VERSION: &str = "3.0-rust";
 
 #[derive(Clone, Debug)]
-pub struct StatePolicy {
-    pub history_capacity: usize,
-    pub closed_capacity: usize,
-    pub position_capacity: usize,
-    pub pending_capacity: usize,
-    pub journal_timeout: Duration,
-    pub persistence_timeout: Duration,
-    pub max_identifier_len: usize,
+#[doc = "State Policy."] pub struct StatePolicy {
+    #[doc = "History capacity."] pub history_capacity: usize,
+    #[doc = "Closed capacity."] pub closed_capacity: usize,
+    #[doc = "Position capacity."] pub position_capacity: usize,
+    #[doc = "Pending capacity."] pub pending_capacity: usize,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Persistence timeout."] pub persistence_timeout: Duration,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for StatePolicy {
     fn default() -> Self {
@@ -46,16 +48,16 @@ impl StatePolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Phase { Idle, Scanning, Trading, Paused, Halted }
+#[doc = "Phase."] pub enum Phase { #[doc = "Idle."] Idle, #[doc = "Scanning."] Scanning, #[doc = "Trading."] Trading, #[doc = "Paused."] Paused, #[doc = "Halted."] Halted }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput, InsufficientCapital, Capacity, Persistence,
-    ShuttingDown, Poisoned,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput, #[doc = "Insufficient Capital."] InsufficientCapital, #[doc = "Capacity."] Capacity, #[doc = "Persistence."] Persistence,
+    #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned,
 }
 #[derive(Clone, Debug)]
-pub struct StateError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+#[doc = "State Error."] pub struct StateError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
 impl StateError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         Self { kind, message: bounded(message.into(), 512), retryable }
     }
     fn invalid(message: impl Into<String>) -> Self {
@@ -70,108 +72,108 @@ impl fmt::Display for StateError {
 impl Error for StateError {}
 
 #[derive(Clone, Debug)]
-pub struct Position {
-    pub asset_id: String,
-    pub quantity_atomic: u128,
-    pub cost_atomic: u128,
-    pub attributes: BTreeMap<String, String>,
-    pub opened_wall_ms: u64,
+#[doc = "Position."] pub struct Position {
+    #[doc = "Asset id."] pub asset_id: String,
+    #[doc = "Quantity atomic."] pub quantity_atomic: u128,
+    #[doc = "Cost atomic."] pub cost_atomic: u128,
+    #[doc = "Attributes."] pub attributes: BTreeMap<String, String>,
+    #[doc = "Opened wall ms."] pub opened_wall_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub struct ClosedTrade {
-    pub asset_id: String,
-    pub pnl_atomic: i128,
-    pub proceeds_atomic: u128,
-    pub closed_wall_ms: u64,
+#[doc = "Closed Trade."] pub struct ClosedTrade {
+    #[doc = "Asset id."] pub asset_id: String,
+    #[doc = "Pnl atomic."] pub pnl_atomic: i128,
+    #[doc = "Proceeds atomic."] pub proceeds_atomic: u128,
+    #[doc = "Closed wall ms."] pub closed_wall_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub struct PendingEvaluation {
-    pub evaluation_id: String,
-    pub payload_digest: [u8; 32],
-    pub created_wall_ms: u64,
+#[doc = "Pending Evaluation."] pub struct PendingEvaluation {
+    #[doc = "Evaluation id."] pub evaluation_id: String,
+    #[doc = "Payload digest."] pub payload_digest: [u8; 32],
+    #[doc = "Created wall ms."] pub created_wall_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub struct PendingNonce {
-    pub operation_id: String,
-    pub nonce: u64,
-    pub created_wall_ms: u64,
+#[doc = "Pending Nonce."] pub struct PendingNonce {
+    #[doc = "Operation id."] pub operation_id: String,
+    #[doc = "Nonce."] pub nonce: u64,
+    #[doc = "Created wall ms."] pub created_wall_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub struct HistoryEntry {
-    pub operation: String,
-    pub reason: String,
-    pub detail: BTreeMap<String, String>,
-    pub wall_ms: u64,
+#[doc = "History Entry."] pub struct HistoryEntry {
+    #[doc = "Operation."] pub operation: String,
+    #[doc = "Reason."] pub reason: String,
+    #[doc = "Detail."] pub detail: BTreeMap<String, String>,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub struct StoredRuntimeState {
-    pub version: &'static str,
-    pub phase: Phase,
-    pub starting_capital_atomic: u128,
-    pub trade_capital_atomic: u128,
-    pub total_bought_atomic: u128,
-    pub total_returned_atomic: u128,
-    pub total_paid_out_atomic: u128,
-    pub daily_loss_atomic: u128,
-    pub daily_loss_day: Option<u64>,
-    pub closed: Vec<ClosedTrade>,
-    pub saved_wall_ms: u64,
+#[doc = "Stored Runtime State."] pub struct StoredRuntimeState {
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Phase."] pub phase: Phase,
+    #[doc = "Starting capital atomic."] pub starting_capital_atomic: u128,
+    #[doc = "Trade capital atomic."] pub trade_capital_atomic: u128,
+    #[doc = "Total bought atomic."] pub total_bought_atomic: u128,
+    #[doc = "Total returned atomic."] pub total_returned_atomic: u128,
+    #[doc = "Total paid out atomic."] pub total_paid_out_atomic: u128,
+    #[doc = "Daily loss atomic."] pub daily_loss_atomic: u128,
+    #[doc = "Daily loss day."] pub daily_loss_day: Option<u64>,
+    #[doc = "Closed."] pub closed: Vec<ClosedTrade>,
+    #[doc = "Saved wall ms."] pub saved_wall_ms: u64,
 }
-pub trait StateStore: Send + Sync + 'static {
-    fn load(&self, timeout: Duration) -> Result<Option<StoredRuntimeState>, StateError>;
-    fn save_atomic(&self, state: &StoredRuntimeState, timeout: Duration)
+#[doc = "Contract for state store."] pub trait StateStore: Send + Sync + 'static {
+    #[doc = "Load."] fn load(&self, timeout: Duration) -> Result<Option<StoredRuntimeState>, StateError>;
+    #[doc = "Save atomic."] fn save_atomic(&self, state: &StoredRuntimeState, timeout: Duration)
         -> Result<(), StateError>;
 }
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    Initialized { phase: Phase, trade_capital_atomic: u128,
-        position_count: usize, init_ms: u64, wall_ms: u64, mono_ms: u64 },
-    Mutation { operation: String, reason: String,
-        detail: BTreeMap<String, String>, wall_ms: u64, mono_ms: u64 },
-    PositionOpened { asset_id: String, wall_ms: u64, mono_ms: u64 },
-    PositionClosed { asset_id: String, pnl_atomic: Option<i128>,
-        wall_ms: u64, mono_ms: u64 },
-    Flushed { phase: Phase, trade_capital_atomic: u128,
-        positions: usize, wall_ms: u64, mono_ms: u64 },
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Initialized."] Initialized { #[doc = "Phase."] phase: Phase, #[doc = "Trade capital atomic."] trade_capital_atomic: u128,
+        #[doc = "Position count."] position_count: usize, #[doc = "Init ms."] init_ms: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Mutation."] Mutation { #[doc = "Operation."] operation: String, #[doc = "Reason."] reason: String,
+        #[doc = "Detail."] detail: BTreeMap<String, String>, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Position Opened."] PositionOpened { #[doc = "Asset id."] asset_id: String, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Position Closed."] PositionClosed { #[doc = "Asset id."] asset_id: String, #[doc = "Pnl atomic."] pnl_atomic: Option<i128>,
+        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Flushed."] Flushed { #[doc = "Phase."] phase: Phase, #[doc = "Trade capital atomic."] trade_capital_atomic: u128,
+        #[doc = "Positions."] positions: usize, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
 }
-pub trait Journal: Send + Sync + 'static {
-    fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), StateError>;
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Append."] fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), StateError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct StateSnapshot {
-    pub phase: Phase,
-    pub running: bool,
-    pub start_wall_ms: Option<u64>,
-    pub starting_capital_atomic: u128,
-    pub trade_capital_atomic: u128,
-    pub capital_in_use_atomic: u128,
-    pub total_bought_atomic: u128,
-    pub total_returned_atomic: u128,
-    pub total_paid_out_atomic: u128,
-    pub daily_loss_atomic: u128,
-    pub position_count: usize,
-    pub closed_count: usize,
-    pub pending_evaluations: usize,
-    pub pending_nonces: usize,
-    pub pnl_atomic: i128,
-    pub history_size: usize,
-    pub uptime_ms: u64,
-    pub wall_ms: u64,
+#[doc = "State Snapshot."] pub struct StateSnapshot {
+    #[doc = "Phase."] pub phase: Phase,
+    #[doc = "Running."] pub running: bool,
+    #[doc = "Start wall ms."] pub start_wall_ms: Option<u64>,
+    #[doc = "Starting capital atomic."] pub starting_capital_atomic: u128,
+    #[doc = "Trade capital atomic."] pub trade_capital_atomic: u128,
+    #[doc = "Capital in use atomic."] pub capital_in_use_atomic: u128,
+    #[doc = "Total bought atomic."] pub total_bought_atomic: u128,
+    #[doc = "Total returned atomic."] pub total_returned_atomic: u128,
+    #[doc = "Total paid out atomic."] pub total_paid_out_atomic: u128,
+    #[doc = "Daily loss atomic."] pub daily_loss_atomic: u128,
+    #[doc = "Position count."] pub position_count: usize,
+    #[doc = "Closed count."] pub closed_count: usize,
+    #[doc = "Pending evaluations."] pub pending_evaluations: usize,
+    #[doc = "Pending nonces."] pub pending_nonces: usize,
+    #[doc = "Pnl atomic."] pub pnl_atomic: i128,
+    #[doc = "History size."] pub history_size: usize,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub struct RuntimeStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub phase: Phase,
-    pub running: bool,
-    pub healthy: bool,
-    pub shutting_down: bool,
-    pub trade_capital_atomic: u128,
-    pub capital_in_use_atomic: u128,
-    pub positions: usize,
-    pub uptime_ms: u64,
-    pub wall_ms: u64,
+#[doc = "Runtime Status."] pub struct RuntimeStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Phase."] pub phase: Phase,
+    #[doc = "Running."] pub running: bool,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Trade capital atomic."] pub trade_capital_atomic: u128,
+    #[doc = "Capital in use atomic."] pub capital_in_use_atomic: u128,
+    #[doc = "Positions."] pub positions: usize,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 
 struct State {
@@ -197,7 +199,7 @@ struct State {
     flush_result: Option<Result<(), StateError>>,
 }
 
-pub struct RuntimeState {
+#[doc = "Runtime State."] pub struct RuntimeState {
     store: Arc<dyn StateStore>,
     journal: Arc<dyn Journal>,
     policy: StatePolicy,
@@ -207,7 +209,7 @@ pub struct RuntimeState {
     started: Instant,
 }
 impl RuntimeState {
-    pub fn new(store: Arc<dyn StateStore>, journal: Arc<dyn Journal>,
+    #[doc = "New."] pub fn new(store: Arc<dyn StateStore>, journal: Arc<dyn Journal>,
         policy: StatePolicy) -> Result<Self, StateError> {
         let policy = policy.validate()?;
         let started = Instant::now();
@@ -242,20 +244,20 @@ impl RuntimeState {
         Ok(runtime)
     }
 
-    pub fn boot(&self, capital: u128) -> Result<(), StateError> {
+    #[doc = "Boot."] pub fn boot(&self, capital: u128) -> Result<(), StateError> {
         self.mutate("boot", "runtime_boot", |state| {
             state.running = true; state.start_wall_ms = Some(unix_ms());
             state.starting_capital = capital; state.trade_capital = capital;
             state.capital_in_use = 0; state.phase = Phase::Idle; Ok(())
         })
     }
-    pub fn set_phase(&self, phase: Phase) -> Result<(), StateError> {
+    #[doc = "Set phase."] pub fn set_phase(&self, phase: Phase) -> Result<(), StateError> {
         self.mutate("set_phase", "phase_change", |state| { state.phase = phase; Ok(()) })
     }
-    pub fn set_capital(&self, amount: u128, reason: &str) -> Result<(), StateError> {
+    #[doc = "Set capital."] pub fn set_capital(&self, amount: u128, reason: &str) -> Result<(), StateError> {
         self.mutate("set_capital", reason, |state| { state.trade_capital = amount; Ok(()) })
     }
-    pub fn debit_capital(&self, amount: u128, reason: &str) -> Result<(), StateError> {
+    #[doc = "Debit capital."] pub fn debit_capital(&self, amount: u128, reason: &str) -> Result<(), StateError> {
         if amount == 0 { return Err(StateError::invalid("debit amount must be positive")); }
         self.mutate("debit_capital", reason, |state| {
             state.trade_capital = state.trade_capital.checked_sub(amount)
@@ -268,7 +270,7 @@ impl RuntimeState {
             Ok(())
         })
     }
-    pub fn credit_capital(&self, amount: u128, reason: &str) -> Result<(), StateError> {
+    #[doc = "Credit capital."] pub fn credit_capital(&self, amount: u128, reason: &str) -> Result<(), StateError> {
         self.mutate("credit_capital", reason, |state| {
             state.trade_capital = state.trade_capital.checked_add(amount)
                 .ok_or_else(|| StateError::new(ErrorKind::InvalidInput, "trade-capital overflow", false))?;
@@ -278,13 +280,13 @@ impl RuntimeState {
             Ok(())
         })
     }
-    pub fn record_payout(&self, amount: u128) -> Result<(), StateError> {
+    #[doc = "Record payout."] pub fn record_payout(&self, amount: u128) -> Result<(), StateError> {
         self.mutate("record_payout", "payout", |state| {
             state.total_paid_out = state.total_paid_out.checked_add(amount)
                 .ok_or_else(|| StateError::new(ErrorKind::InvalidInput, "payout overflow", false))?; Ok(())
         })
     }
-    pub fn record_daily_loss(&self, amount: u128, utc_day: u64) -> Result<(), StateError> {
+    #[doc = "Record daily loss."] pub fn record_daily_loss(&self, amount: u128, utc_day: u64) -> Result<(), StateError> {
         self.mutate("record_daily_loss", "loss", |state| {
             state.daily_loss = if state.daily_loss_day == Some(utc_day) {
                 state.daily_loss.checked_add(amount).ok_or_else(||
@@ -294,17 +296,18 @@ impl RuntimeState {
         })
     }
 
-    pub fn add_position(&self, position: Position) -> Result<(), StateError> {
+    #[doc = "Add position."] pub fn add_position(&self, position: Position) -> Result<(), StateError> {
         let asset = validated(&position.asset_id, self.policy.max_identifier_len)?;
+        let event_asset = asset.clone();
         self.mutate_with_event("add_position", "position_opened", |state| {
             if !state.positions.contains_key(&asset)
                 && state.positions.len() >= self.policy.position_capacity {
                 return Err(StateError::new(ErrorKind::Capacity, "position capacity exceeded", false));
             }
             state.positions.insert(asset.clone(), position); Ok(())
-        }, |now, mono| JournalEvent::PositionOpened { asset_id: asset, wall_ms: now, mono_ms: mono })
+        }, |now, mono| JournalEvent::PositionOpened { asset_id: event_asset, wall_ms: now, mono_ms: mono })
     }
-    pub fn update_position(&self, asset_id: &str, quantity: u128,
+    #[doc = "Update position."] pub fn update_position(&self, asset_id: &str, quantity: u128,
         cost: u128, attributes: BTreeMap<String,String>) -> Result<bool, StateError> {
         let asset = validated(asset_id, self.policy.max_identifier_len)?;
         let mut updated = false;
@@ -317,9 +320,10 @@ impl RuntimeState {
         })?;
         Ok(updated)
     }
-    pub fn remove_position(&self, asset_id: &str,
+    #[doc = "Remove position."] pub fn remove_position(&self, asset_id: &str,
         trade: Option<ClosedTrade>) -> Result<bool, StateError> {
         let asset = validated(asset_id, self.policy.max_identifier_len)?;
+        let event_asset = asset.clone();
         let pnl = trade.as_ref().map(|value| value.pnl_atomic);
         let mut removed = false;
         self.mutate_with_event("remove_position", "position_closed", |state| {
@@ -330,11 +334,11 @@ impl RuntimeState {
             }
             Ok(())
         }, |now, mono| JournalEvent::PositionClosed {
-            asset_id: asset, pnl_atomic: pnl, wall_ms: now, mono_ms: mono })?;
+            asset_id: event_asset, pnl_atomic: pnl, wall_ms: now, mono_ms: mono })?;
         Ok(removed)
     }
 
-    pub fn put_pending_evaluation(&self, value: PendingEvaluation) -> Result<(), StateError> {
+    #[doc = "Put pending evaluation."] pub fn put_pending_evaluation(&self, value: PendingEvaluation) -> Result<(), StateError> {
         let id = validated(&value.evaluation_id, self.policy.max_identifier_len)?;
         self.mutate("put_pending_evaluation", "pending_evaluation", |state| {
             if !state.pending_evaluations.contains_key(&id)
@@ -344,13 +348,13 @@ impl RuntimeState {
             state.pending_evaluations.insert(id, value); Ok(())
         })
     }
-    pub fn remove_pending_evaluation(&self, id: &str) -> Result<bool, StateError> {
+    #[doc = "Remove pending evaluation."] pub fn remove_pending_evaluation(&self, id: &str) -> Result<bool, StateError> {
         let id = validated(id, self.policy.max_identifier_len)?; let mut removed = false;
         self.mutate("remove_pending_evaluation", "pending_evaluation_complete", |state| {
             removed = state.pending_evaluations.remove(&id).is_some(); Ok(())
         })?; Ok(removed)
     }
-    pub fn put_pending_nonce(&self, value: PendingNonce) -> Result<(), StateError> {
+    #[doc = "Put pending nonce."] pub fn put_pending_nonce(&self, value: PendingNonce) -> Result<(), StateError> {
         let id = validated(&value.operation_id, self.policy.max_identifier_len)?;
         self.mutate("put_pending_nonce", "pending_nonce", |state| {
             if !state.pending_nonces.contains_key(&id)
@@ -360,19 +364,19 @@ impl RuntimeState {
             state.pending_nonces.insert(id, value); Ok(())
         })
     }
-    pub fn remove_pending_nonce(&self, id: &str) -> Result<bool, StateError> {
+    #[doc = "Remove pending nonce."] pub fn remove_pending_nonce(&self, id: &str) -> Result<bool, StateError> {
         let id = validated(id, self.policy.max_identifier_len)?; let mut removed = false;
         self.mutate("remove_pending_nonce", "nonce_complete", |state| {
             removed = state.pending_nonces.remove(&id).is_some(); Ok(())
         })?; Ok(removed)
     }
-    pub fn stop(&self) -> Result<(), StateError> {
+    #[doc = "Stop."] pub fn stop(&self) -> Result<(), StateError> {
         self.mutate("stop", "runtime_stop", |state| {
             state.running = false; state.phase = Phase::Halted; Ok(())
         })
     }
 
-    pub fn snapshot(&self) -> StateSnapshot {
+    #[doc = "Snapshot."] pub fn snapshot(&self) -> StateSnapshot {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         let pnl = i128::try_from(state.total_returned).unwrap_or(i128::MAX)
             .saturating_sub(i128::try_from(state.total_bought).unwrap_or(i128::MAX));
@@ -392,16 +396,16 @@ impl RuntimeState {
             uptime_ms: state.start_wall_ms.map(|start| unix_ms().saturating_sub(start)).unwrap_or(0),
             wall_ms: unix_ms() }
     }
-    pub fn positions(&self) -> Vec<Position> {
+    #[doc = "Positions."] pub fn positions(&self) -> Vec<Position> {
         self.state.lock().map(|state| state.positions.values().cloned().collect()).unwrap_or_default()
     }
-    pub fn closed(&self) -> Vec<ClosedTrade> {
+    #[doc = "Closed."] pub fn closed(&self) -> Vec<ClosedTrade> {
         self.state.lock().map(|state| state.closed.iter().cloned().collect()).unwrap_or_default()
     }
-    pub fn history(&self) -> Vec<HistoryEntry> {
+    #[doc = "History."] pub fn history(&self) -> Vec<HistoryEntry> {
         self.state.lock().map(|state| state.history.iter().cloned().collect()).unwrap_or_default()
     }
-    pub fn status(&self) -> RuntimeStatus {
+    #[doc = "Status."] pub fn status(&self) -> RuntimeStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         RuntimeStatus { component: "RuntimeState", version: VERSION,
             phase: state.phase, running: state.running,
@@ -412,7 +416,7 @@ impl RuntimeState {
             wall_ms: unix_ms() }
     }
 
-    pub fn flush(&self) -> Result<(), StateError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), StateError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {

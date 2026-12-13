@@ -4,6 +4,8 @@
 //! with profit-target, stop-loss, trailing-stop and maximum-hold rules, then performs
 //! a confirmed exit. Discovery, balances, routing, execution, persistence and sleep
 //! behavior are injected ports. Monetary values use atomic integers.
+//!
+//! Posture: Scores a liquidity opportunity from injected books. skye does not call it. A score is not an order.
 
 use std::collections::{HashSet, VecDeque};
 use std::error::Error;
@@ -11,29 +13,29 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "2.0-rust";
-pub const PPM_SCALE: i64 = 1_000_000;
+#[doc = "VERSION."] pub const VERSION: &str = "2.0-rust";
+#[doc = "PPM SCALE."] pub const PPM_SCALE: i64 = 1_000_000;
 
 #[derive(Clone, Debug)]
-pub struct OpportunityPolicy {
-    pub minimum_liquidity_atomic: u128,
-    pub maximum_liquidity_atomic: u128,
-    pub minimum_volume_atomic: u128,
-    pub discovery_limit: usize,
-    pub cooldown: Duration,
-    pub minimum_hold: Duration,
-    pub maximum_hold: Duration,
-    pub monitoring_interval: Duration,
-    pub profit_target_ppm: i64,
-    pub stop_loss_ppm: i64,
-    pub trailing_activation_ppm: i64,
-    pub trailing_distance_ppm: i64,
-    pub entry_slippage_bps: u16,
-    pub exit_slippage_bps: u16,
-    pub confirmation_timeout: Duration,
-    pub processed_capacity: usize,
-    pub journal_timeout: Duration,
-    pub max_identifier_len: usize,
+#[doc = "Opportunity Policy."] pub struct OpportunityPolicy {
+    #[doc = "Minimum liquidity atomic."] pub minimum_liquidity_atomic: u128,
+    #[doc = "Maximum liquidity atomic."] pub maximum_liquidity_atomic: u128,
+    #[doc = "Minimum volume atomic."] pub minimum_volume_atomic: u128,
+    #[doc = "Discovery limit."] pub discovery_limit: usize,
+    #[doc = "Cooldown."] pub cooldown: Duration,
+    #[doc = "Minimum hold."] pub minimum_hold: Duration,
+    #[doc = "Maximum hold."] pub maximum_hold: Duration,
+    #[doc = "Monitoring interval."] pub monitoring_interval: Duration,
+    #[doc = "Profit target ppm."] pub profit_target_ppm: i64,
+    #[doc = "Stop loss ppm."] pub stop_loss_ppm: i64,
+    #[doc = "Trailing activation ppm."] pub trailing_activation_ppm: i64,
+    #[doc = "Trailing distance ppm."] pub trailing_distance_ppm: i64,
+    #[doc = "Entry slippage bps."] pub entry_slippage_bps: u16,
+    #[doc = "Exit slippage bps."] pub exit_slippage_bps: u16,
+    #[doc = "Confirmation timeout."] pub confirmation_timeout: Duration,
+    #[doc = "Processed capacity."] pub processed_capacity: usize,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for OpportunityPolicy {
     fn default() -> Self {
@@ -83,14 +85,14 @@ impl OpportunityPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput, Discovery, Balance, Routing, Execution, Confirmation,
-    Monitoring, Arithmetic, Persistence, Capacity, ShuttingDown, Poisoned,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput, #[doc = "Discovery."] Discovery, #[doc = "Balance."] Balance, #[doc = "Routing."] Routing, #[doc = "Execution."] Execution, #[doc = "Confirmation."] Confirmation,
+    #[doc = "Monitoring."] Monitoring, #[doc = "Arithmetic."] Arithmetic, #[doc = "Persistence."] Persistence, #[doc = "Capacity."] Capacity, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned,
 }
 #[derive(Clone, Debug)]
-pub struct ServiceError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+#[doc = "Service Error."] pub struct ServiceError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
 impl ServiceError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         Self { kind, message: bounded(message.into(), 512), retryable }
     }
     fn invalid(message: impl Into<String>) -> Self {
@@ -105,118 +107,118 @@ impl fmt::Display for ServiceError {
 impl Error for ServiceError {}
 
 #[derive(Clone, Debug)]
-pub struct Opportunity {
-    pub opportunity_id: String,
-    pub venue_id: String,
-    pub asset_id: String,
-    pub symbol: String,
-    pub liquidity_atomic: u128,
-    pub volume_atomic: u128,
-    pub route_hint: String,
+#[doc = "Opportunity."] pub struct Opportunity {
+    #[doc = "Opportunity id."] pub opportunity_id: String,
+    #[doc = "Venue id."] pub venue_id: String,
+    #[doc = "Asset id."] pub asset_id: String,
+    #[doc = "Symbol."] pub symbol: String,
+    #[doc = "Liquidity atomic."] pub liquidity_atomic: u128,
+    #[doc = "Volume atomic."] pub volume_atomic: u128,
+    #[doc = "Route hint."] pub route_hint: String,
 }
-pub trait OpportunitySource: Send + Sync + 'static {
-    fn discover(&self, base_asset_id: &str, limit: usize)
+#[doc = "Contract for opportunity source."] pub trait OpportunitySource: Send + Sync + 'static {
+    #[doc = "Discover."] fn discover(&self, base_asset_id: &str, limit: usize)
         -> Result<Vec<Opportunity>, ServiceError>;
 }
 #[derive(Clone, Debug)]
-pub struct BalanceSnapshot {
-    pub available_atomic: u128,
-    pub account_creation_reserve_atomic: u128,
+#[doc = "Balance Snapshot."] pub struct BalanceSnapshot {
+    #[doc = "Available atomic."] pub available_atomic: u128,
+    #[doc = "Account creation reserve atomic."] pub account_creation_reserve_atomic: u128,
 }
-pub trait BalancePort: Send + Sync + 'static {
-    fn snapshot(&self) -> Result<BalanceSnapshot, ServiceError>;
-    fn has_asset_account(&self, asset_id: &str) -> Result<bool, ServiceError>;
-    fn asset_balance(&self, asset_id: &str) -> Result<u128, ServiceError>;
+#[doc = "Contract for balance port."] pub trait BalancePort: Send + Sync + 'static {
+    #[doc = "Snapshot."] fn snapshot(&self) -> Result<BalanceSnapshot, ServiceError>;
+    #[doc = "Has asset account."] fn has_asset_account(&self, asset_id: &str) -> Result<bool, ServiceError>;
+    #[doc = "Asset balance."] fn asset_balance(&self, asset_id: &str) -> Result<u128, ServiceError>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum OrderSide { Enter, Exit }
+#[doc = "Order Side."] pub enum OrderSide { #[doc = "Enter."] Enter, #[doc = "Exit."] Exit }
 #[derive(Clone, Debug)]
-pub struct OrderRequest {
-    pub operation_id: String,
-    pub side: OrderSide,
-    pub opportunity: Opportunity,
-    pub amount_atomic: u128,
-    pub slippage_bps: u16,
+#[doc = "Order Request."] pub struct OrderRequest {
+    #[doc = "Operation id."] pub operation_id: String,
+    #[doc = "Side."] pub side: OrderSide,
+    #[doc = "Opportunity."] pub opportunity: Opportunity,
+    #[doc = "Amount atomic."] pub amount_atomic: u128,
+    #[doc = "Slippage bps."] pub slippage_bps: u16,
 }
 #[derive(Clone, Debug)]
-pub struct PreparedOrder {
-    pub order_id: String,
-    pub expected_output_atomic: u128,
-    pub minimum_output_atomic: u128,
-    pub payload: Vec<u8>,
+#[doc = "Prepared Order."] pub struct PreparedOrder {
+    #[doc = "Order id."] pub order_id: String,
+    #[doc = "Expected output atomic."] pub expected_output_atomic: u128,
+    #[doc = "Minimum output atomic."] pub minimum_output_atomic: u128,
+    #[doc = "Payload."] pub payload: Vec<u8>,
 }
 #[derive(Clone, Debug)]
-pub struct ExecutionReceipt {
-    pub transaction_id: String,
-    pub input_atomic: u128,
-    pub output_atomic: u128,
-    pub confirmed: bool,
+#[doc = "Execution Receipt."] pub struct ExecutionReceipt {
+    #[doc = "Transaction id."] pub transaction_id: String,
+    #[doc = "Input atomic."] pub input_atomic: u128,
+    #[doc = "Output atomic."] pub output_atomic: u128,
+    #[doc = "Confirmed."] pub confirmed: bool,
 }
-pub trait OrderExecutor: Send + Sync + 'static {
-    fn prepare(&self, request: &OrderRequest) -> Result<PreparedOrder, ServiceError>;
-    fn execute_and_confirm(&self, order: &PreparedOrder, timeout: Duration)
+#[doc = "Contract for order executor."] pub trait OrderExecutor: Send + Sync + 'static {
+    #[doc = "Prepare."] fn prepare(&self, request: &OrderRequest) -> Result<PreparedOrder, ServiceError>;
+    #[doc = "Execute and confirm."] fn execute_and_confirm(&self, order: &PreparedOrder, timeout: Duration)
         -> Result<ExecutionReceipt, ServiceError>;
 }
 #[derive(Clone, Debug)]
-pub struct ExitQuote {
-    pub expected_proceeds_atomic: u128,
-    pub prepared_order: PreparedOrder,
-    pub sequence: u64,
+#[doc = "Exit Quote."] pub struct ExitQuote {
+    #[doc = "Expected proceeds atomic."] pub expected_proceeds_atomic: u128,
+    #[doc = "Prepared order."] pub prepared_order: PreparedOrder,
+    #[doc = "Sequence."] pub sequence: u64,
 }
-pub trait PositionMonitor: Send + Sync + 'static {
-    fn quote_exit(&self, opportunity: &Opportunity, quantity_atomic: u128,
+#[doc = "Contract for position monitor."] pub trait PositionMonitor: Send + Sync + 'static {
+    #[doc = "Quote exit."] fn quote_exit(&self, opportunity: &Opportunity, quantity_atomic: u128,
         slippage_bps: u16) -> Result<ExitQuote, ServiceError>;
 }
-pub trait Sleeper: Send + Sync + 'static { fn sleep(&self, duration: Duration); }
+#[doc = "Contract for sleeper."] pub trait Sleeper: Send + Sync + 'static { #[doc = "Sleeper."] fn sleep(&self, duration: Duration); }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ExitReason { ProfitTarget, StopLoss, TrailingStop, MaximumHold, BestAvailable }
+#[doc = "Exit Reason."] pub enum ExitReason { #[doc = "Profit Target."] ProfitTarget, #[doc = "Stop Loss."] StopLoss, #[doc = "Trailing Stop."] TrailingStop, #[doc = "Maximum Hold."] MaximumHold, #[doc = "Best Available."] BestAvailable }
 #[derive(Clone, Debug)]
-pub struct TradeResult {
-    pub success: bool,
-    pub asset_id: String,
-    pub entry_transaction_id: String,
-    pub exit_transaction_id: String,
-    pub entry_atomic: u128,
-    pub exit_atomic: u128,
-    pub pnl_atomic: i128,
-    pub exit_reason: ExitReason,
-    pub elapsed_ms: u64,
+#[doc = "Trade Result."] pub struct TradeResult {
+    #[doc = "Success."] pub success: bool,
+    #[doc = "Asset id."] pub asset_id: String,
+    #[doc = "Entry transaction id."] pub entry_transaction_id: String,
+    #[doc = "Exit transaction id."] pub exit_transaction_id: String,
+    #[doc = "Entry atomic."] pub entry_atomic: u128,
+    #[doc = "Exit atomic."] pub exit_atomic: u128,
+    #[doc = "Pnl atomic."] pub pnl_atomic: i128,
+    #[doc = "Exit reason."] pub exit_reason: ExitReason,
+    #[doc = "Elapsed ms."] pub elapsed_ms: u64,
 }
 #[derive(Clone, Debug, Default)]
-pub struct ServiceStats {
-    pub opportunities_seen: u64,
-    pub trades_attempted: u64,
-    pub trades_succeeded: u64,
-    pub wins: u64,
-    pub losses: u64,
-    pub cumulative_pnl_atomic: i128,
+#[doc = "Service Stats."] pub struct ServiceStats {
+    #[doc = "Opportunities seen."] pub opportunities_seen: u64,
+    #[doc = "Trades attempted."] pub trades_attempted: u64,
+    #[doc = "Trades succeeded."] pub trades_succeeded: u64,
+    #[doc = "Wins."] pub wins: u64,
+    #[doc = "Losses."] pub losses: u64,
+    #[doc = "Cumulative pnl atomic."] pub cumulative_pnl_atomic: i128,
 }
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    Initialized { wall_ms: u64, mono_ms: u64 },
-    OpportunitySelected { opportunity_id: String, asset_id: String,
-        liquidity_atomic: u128, volume_atomic: u128, wall_ms: u64, mono_ms: u64 },
-    OrderIntent { operation_id: String, side: OrderSide, order_id: String,
-        amount_atomic: u128, wall_ms: u64, mono_ms: u64 },
-    TradeCompleted { result: TradeResult, wall_ms: u64, mono_ms: u64 },
-    Flushed { stats: ServiceStats, wall_ms: u64, mono_ms: u64 },
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Initialized."] Initialized { #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Opportunity Selected."] OpportunitySelected { #[doc = "Opportunity id."] opportunity_id: String, #[doc = "Asset id."] asset_id: String,
+        #[doc = "Liquidity atomic."] liquidity_atomic: u128, #[doc = "Volume atomic."] volume_atomic: u128, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Order Intent."] OrderIntent { #[doc = "Operation id."] operation_id: String, #[doc = "Side."] side: OrderSide, #[doc = "Order id."] order_id: String,
+        #[doc = "Amount atomic."] amount_atomic: u128, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Trade Completed."] TradeCompleted { #[doc = "Result."] result: TradeResult, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Flushed."] Flushed { #[doc = "Stats."] stats: ServiceStats, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
 }
-pub trait Journal: Send + Sync + 'static {
-    fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), ServiceError>;
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Append."] fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), ServiceError>;
 }
 #[derive(Clone, Debug)]
-pub struct ServiceStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub shutting_down: bool,
-    pub active: bool,
-    pub processed_assets: usize,
-    pub stats: ServiceStats,
-    pub uptime_ms: u64,
-    pub wall_ms: u64,
+#[doc = "Service Status."] pub struct ServiceStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Active."] pub active: bool,
+    #[doc = "Processed assets."] pub processed_assets: usize,
+    #[doc = "Stats."] pub stats: ServiceStats,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 
 struct State {
@@ -231,7 +233,7 @@ struct State {
     flush_result: Option<Result<(), ServiceError>>,
 }
 
-pub struct LiquidityOpportunityService {
+#[doc = "Liquidity Opportunity Service."] pub struct LiquidityOpportunityService {
     base_asset_id: String,
     source: Arc<dyn OpportunitySource>,
     balances: Arc<dyn BalancePort>,
@@ -247,7 +249,7 @@ pub struct LiquidityOpportunityService {
 }
 impl LiquidityOpportunityService {
     #[allow(clippy::too_many_arguments)]
-    pub fn new(base_asset_id: impl Into<String>, source: Arc<dyn OpportunitySource>,
+    #[doc = "New."] pub fn new(base_asset_id: impl Into<String>, source: Arc<dyn OpportunitySource>,
         balances: Arc<dyn BalancePort>, executor: Arc<dyn OrderExecutor>,
         monitor: Arc<dyn PositionMonitor>, sleeper: Arc<dyn Sleeper>,
         journal: Arc<dyn Journal>, policy: OpportunityPolicy)
@@ -266,7 +268,7 @@ impl LiquidityOpportunityService {
         Ok(service)
     }
 
-    pub fn find_opportunity(&self) -> Result<Option<Opportunity>, ServiceError> {
+    #[doc = "Find opportunity."] pub fn find_opportunity(&self) -> Result<Option<Opportunity>, ServiceError> {
         self.ensure_running()?;
         let opportunities = self.source.discover(&self.base_asset_id, self.policy.discovery_limit)?;
         let balance = self.balances.snapshot()?;
@@ -298,7 +300,7 @@ impl LiquidityOpportunityService {
         Ok(None)
     }
 
-    pub fn execute_cycle(&self, opportunity: Opportunity, amount_atomic: u128)
+    #[doc = "Execute cycle."] pub fn execute_cycle(&self, opportunity: Opportunity, amount_atomic: u128)
         -> Result<TradeResult, ServiceError> {
         self.ensure_running()?;
         validate_opportunity(&opportunity, &self.policy)?;
@@ -415,7 +417,7 @@ impl LiquidityOpportunityService {
         Ok(result)
     }
 
-    pub fn status(&self) -> ServiceStatus {
+    #[doc = "Status."] pub fn status(&self) -> ServiceStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         ServiceStatus { component: "LiquidityOpportunityService", version: VERSION,
             healthy: state.healthy && !state.shutting_down,
@@ -423,7 +425,7 @@ impl LiquidityOpportunityService {
             processed_assets: state.processed.len(), stats: state.stats.clone(),
             uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
     }
-    pub fn flush(&self) -> Result<(), ServiceError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), ServiceError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {

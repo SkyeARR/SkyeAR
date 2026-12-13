@@ -1,3 +1,6 @@
+//! Shared identity, buffers, and numeric helpers. This crate does not open a socket or sign a transaction.
+//!
+//! Posture: No socket and no signature. lineage uses WelfordAccumulator and StateSpaceWorker from this crate. skyebase and the ring buffer are not called by skye.
 #![forbid(unsafe_code)]
 
 pub mod skyebase;

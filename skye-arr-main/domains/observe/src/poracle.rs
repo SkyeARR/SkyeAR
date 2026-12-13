@@ -24,6 +24,8 @@
 //! symbols/feed values, bounds concurrency and caches, prevents retry storms,
 //! uses integer fixed-point prices, separates monotonic lock time from wall time,
 //! avoids returning zero for operational failures, and makes shutdown terminal.
+//!
+//! Posture: get_price admits the principal before a cache fill. A locked symbol does not read the cache. An unlocked call with no principal can still fall back. That fallback is not a desk lesson. skye does not call this oracle. A price is not a signature.
 
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;
@@ -32,26 +34,26 @@ use std::sync::{mpsc, Arc, Condvar, Mutex, RwLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: &str = "11.0-rust";
-pub const PRICE_SCALE: u64 = 1_000_000_000;
-pub const OBSERVABLE_RATIO_SCALE: u32 = 1_000_000;
+#[doc = "SCHEMA VERSION."] pub const SCHEMA_VERSION: &str = "11.0-rust";
+#[doc = "PRICE SCALE."] pub const PRICE_SCALE: u64 = 1_000_000_000;
+#[doc = "OBSERVABLE RATIO SCALE."] pub const OBSERVABLE_RATIO_SCALE: u32 = 1_000_000;
 
 #[derive(Clone, Debug)]
-pub struct OracleConfig {
-    pub cache_ttl: Duration,
-    pub cache_stale: Duration,
-    pub source_timeout: Duration,
-    pub journal_timeout: Duration,
-    pub journal_cooldown: Duration,
-    pub max_retries: u8,
-    pub retry_base: Duration,
-    pub min_active_volume_microusd: u128,
-    pub min_spread_bps: u16,
-    pub degradation_lock_ttl: Duration,
-    pub max_symbols: usize,
-    pub max_sources: usize,
-    pub max_inflight: usize,
-    pub max_symbol_len: usize,
+#[doc = "Oracle Config."] pub struct OracleConfig {
+    #[doc = "Cache ttl."] pub cache_ttl: Duration,
+    #[doc = "Cache stale."] pub cache_stale: Duration,
+    #[doc = "Source timeout."] pub source_timeout: Duration,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Journal cooldown."] pub journal_cooldown: Duration,
+    #[doc = "Max retries."] pub max_retries: u8,
+    #[doc = "Retry base."] pub retry_base: Duration,
+    #[doc = "Min active volume microusd."] pub min_active_volume_microusd: u128,
+    #[doc = "Min spread bps."] pub min_spread_bps: u16,
+    #[doc = "Degradation lock ttl."] pub degradation_lock_ttl: Duration,
+    #[doc = "Max symbols."] pub max_symbols: usize,
+    #[doc = "Max sources."] pub max_sources: usize,
+    #[doc = "Max inflight."] pub max_inflight: usize,
+    #[doc = "Max symbol len."] pub max_symbol_len: usize,
 }
 impl Default for OracleConfig {
     fn default() -> Self {
@@ -84,19 +86,19 @@ impl OracleConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub enum HierarchyLevel { L1 = 1, L2 = 2, L3 = 3 }
+#[doc = "Hierarchy Level."] pub enum HierarchyLevel { #[doc = "L1."] L1 = 1, #[doc = "L2."] L2 = 2, #[doc = "L3."] L3 = 3 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PositionSide { Long, Short, Neutral }
+#[doc = "Position Side."] pub enum PositionSide { #[doc = "Long."] Long, #[doc = "Short."] Short, #[doc = "Neutral."] Neutral }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidSymbol, InvalidFeed, UnregisteredSymbol, Unavailable, Timeout,
-    CircuitOpen, HierarchyDegradationLock, ShuttingDown, Capacity, Persistence, Internal,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Symbol."] InvalidSymbol, #[doc = "Invalid Feed."] InvalidFeed, #[doc = "Unregistered Symbol."] UnregisteredSymbol, #[doc = "Unavailable."] Unavailable, #[doc = "Timeout."] Timeout,
+    #[doc = "Circuit Open."] CircuitOpen, #[doc = "Hierarchy Degradation Lock."] HierarchyDegradationLock, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Capacity."] Capacity, #[doc = "Persistence."] Persistence, #[doc = "Internal."] Internal,
 }
 
 #[derive(Clone, Debug)]
-pub struct OracleError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+#[doc = "Oracle Error."] pub struct OracleError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
 impl OracleError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(char_boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -109,25 +111,25 @@ impl fmt::Display for OracleError {
 impl Error for OracleError {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Default)]
-pub struct Price(u128);
+#[doc = "Price."] pub struct Price(u128);
 impl Price {
-    pub fn from_scaled(value: u128) -> Result<Self, OracleError> {
+    #[doc = "From scaled."] pub fn from_scaled(value: u128) -> Result<Self, OracleError> {
         if value == 0 { return Err(OracleError::new(ErrorKind::InvalidFeed, "price must be positive", false)); }
         Ok(Self(value))
     }
-    pub fn scaled(self) -> u128 { self.0 }
+    #[doc = "Scaled."] pub fn scaled(self) -> u128 { self.0 }
 }
 
 #[derive(Clone, Debug)]
-pub struct FeedQuote {
-    pub source_id: String,
-    pub price: Price,
-    pub bid: Option<Price>,
-    pub ask: Option<Price>,
-    pub volume_24h_microusd: Option<u128>,
-    pub stale: bool,
-    pub model_derived: bool,
-    pub bridge_cost: Option<Price>,
+#[doc = "Feed Quote."] pub struct FeedQuote {
+    #[doc = "Source id."] pub source_id: String,
+    #[doc = "Price."] pub price: Price,
+    #[doc = "Bid."] pub bid: Option<Price>,
+    #[doc = "Ask."] pub ask: Option<Price>,
+    #[doc = "Volume 24h microusd."] pub volume_24h_microusd: Option<u128>,
+    #[doc = "Stale."] pub stale: bool,
+    #[doc = "El derived."] pub model_derived: bool,
+    #[doc = "Bridge cost."] pub bridge_cost: Option<Price>,
 }
 impl FeedQuote {
     fn validate(&self) -> Result<(), OracleError> {
@@ -139,57 +141,57 @@ impl FeedQuote {
     }
 }
 
-pub trait PriceSource: Send + Sync + 'static {
-    fn id(&self) -> &str;
-    fn fetch(&self, symbol: &str) -> Result<FeedQuote, OracleError>;
+#[doc = "Contract for price source."] pub trait PriceSource: Send + Sync + 'static {
+    #[doc = "Id."] fn id(&self) -> &str;
+    #[doc = "Fetch."] fn fetch(&self, symbol: &str) -> Result<FeedQuote, OracleError>;
 }
-pub trait Journal: Send + Sync + 'static {
-    fn log(&self, event: JournalEvent) -> Result<(), OracleError>;
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Log."] fn log(&self, event: JournalEvent) -> Result<(), OracleError>;
 }
-pub trait FallbackStore: Send + Sync + 'static {
-    fn load(&self, max_entries: usize) -> Result<HashMap<String, Price>, OracleError>;
-    fn save_atomic(&self, values: &HashMap<String, Price>) -> Result<(), OracleError>;
-}
-
-#[derive(Clone, Debug)]
-pub enum JournalEvent {
-    PriceFetch { symbol: String, price: Price, source_id: String, level: HierarchyLevel, wall_ms: u64 },
-    Degradation { symbol: String, previous: HierarchyLevel, next: HierarchyLevel, wall_ms: u64 },
-    Flush { symbols: usize, wall_ms: u64 },
+#[doc = "Contract for fallback store."] pub trait FallbackStore: Send + Sync + 'static {
+    #[doc = "Load."] fn load(&self, max_entries: usize) -> Result<HashMap<String, Price>, OracleError>;
+    #[doc = "Save atomic."] fn save_atomic(&self, values: &HashMap<String, Price>) -> Result<(), OracleError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct FairValueResult {
-    pub fair_value: Price,
-    pub bid: Price,
-    pub ask: Price,
-    pub hierarchy_level: HierarchyLevel,
-    pub principal_market_id: String,
-    pub observable_ratio: u32,
-    pub approximate: bool,
-    pub symbol: String,
-    pub wall_clock_ms: u64,
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Price Fetch."] PriceFetch { #[doc = "Symbol."] symbol: String, #[doc = "Price Fetch."] price: Price, #[doc = "Source id."] source_id: String, #[doc = "Level."] level: HierarchyLevel, #[doc = "Wall ms."] wall_ms: u64 },
+    #[doc = "Degradation."] Degradation { #[doc = "Symbol."] symbol: String, #[doc = "Previous."] previous: HierarchyLevel, #[doc = "Next."] next: HierarchyLevel, #[doc = "Wall ms."] wall_ms: u64 },
+    #[doc = "Flush."] Flush { #[doc = "Symbols."] symbols: usize, #[doc = "Wall ms."] wall_ms: u64 },
 }
 
 #[derive(Clone, Debug)]
-pub struct SymbolConfig { pub source_id: Option<String>, pub static_fallback: Option<Price> }
+#[doc = "Fair Value Result."] pub struct FairValueResult {
+    #[doc = "Fair value."] pub fair_value: Price,
+    #[doc = "Bid."] pub bid: Price,
+    #[doc = "Ask."] pub ask: Price,
+    #[doc = "Hierarchy level."] pub hierarchy_level: HierarchyLevel,
+    #[doc = "Principal market id."] pub principal_market_id: String,
+    #[doc = "Observable ratio."] pub observable_ratio: u32,
+    #[doc = "Approximate."] pub approximate: bool,
+    #[doc = "Symbol."] pub symbol: String,
+    #[doc = "Wall clock ms."] pub wall_clock_ms: u64,
+}
+
 #[derive(Clone, Debug)]
-pub struct HierarchySnapshot {
-    pub symbol: String, pub level: HierarchyLevel, pub principal_market_id: Option<String>,
-    pub last_degradation_wall_ms: Option<u64>, pub degradation_approved: bool, pub fail_closed: bool,
+#[doc = "Symbol Config."] pub struct SymbolConfig { #[doc = "Source id."] pub source_id: Option<String>, #[doc = "Static fallback."] pub static_fallback: Option<Price> }
+#[derive(Clone, Debug)]
+#[doc = "Hierarchy Snapshot."] pub struct HierarchySnapshot {
+    #[doc = "Symbol."] pub symbol: String, #[doc = "Level."] pub level: HierarchyLevel, #[doc = "Principal market id."] pub principal_market_id: Option<String>,
+    #[doc = "Last degradation wall ms."] pub last_degradation_wall_ms: Option<u64>, #[doc = "Degradation approved."] pub degradation_approved: bool, #[doc = "Fail closed."] pub fail_closed: bool,
 }
 #[derive(Clone, Debug, Default)]
-pub struct Metrics {
-    pub cache_hits: u64, pub cache_stale: u64, pub cache_misses: u64,
-    pub fetch_success: u64, pub fetch_failure: u64, pub fallback_used: u64,
-    pub persistent_fallback_used: u64, pub level1_quotes: u64, pub level2_quotes: u64,
-    pub level3_quotes: u64, pub degradations: u64, pub fail_closed_blocks: u64,
+#[doc = "Metrics."] pub struct Metrics {
+    #[doc = "Cache hits."] pub cache_hits: u64, #[doc = "Cache stale."] pub cache_stale: u64, #[doc = "Cache misses."] pub cache_misses: u64,
+    #[doc = "Fetch success."] pub fetch_success: u64, #[doc = "Fetch failure."] pub fetch_failure: u64, #[doc = "Fallback used."] pub fallback_used: u64,
+    #[doc = "Persistent fallback used."] pub persistent_fallback_used: u64, #[doc = "Level1 quotes."] pub level1_quotes: u64, #[doc = "Level2 quotes."] pub level2_quotes: u64,
+    #[doc = "Level3 quotes."] pub level3_quotes: u64, #[doc = "Degradations."] pub degradations: u64, #[doc = "Fail closed blocks."] pub fail_closed_blocks: u64,
 }
 #[derive(Clone, Debug)]
-pub struct OracleStatus {
-    pub component: &'static str, pub version: &'static str, pub healthy: bool,
-    pub symbols_tracked: usize, pub sources_registered: usize, pub metrics: Metrics,
-    pub uptime_ms: u64, pub wall_clock_ms: u64,
+#[doc = "Oracle Status."] pub struct OracleStatus {
+    #[doc = "Component."] pub component: &'static str, #[doc = "Version."] pub version: &'static str, #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Symbols tracked."] pub symbols_tracked: usize, #[doc = "Sources registered."] pub sources_registered: usize, #[doc = "Metrics."] pub metrics: Metrics,
+    #[doc = "Uptime ms."] pub uptime_ms: u64, #[doc = "Wall clock ms."] pub wall_clock_ms: u64,
 }
 
 struct HierarchyState {
@@ -219,7 +221,7 @@ impl Cache {
 struct Circuit { failures: u8, open_until: Option<Instant> }
 struct Flight { result: Mutex<Option<Result<Price, OracleError>>>, ready: Condvar }
 
-pub struct PriceOracle<J: Journal, P: FallbackStore> {
+#[doc = "Price Oracle."] pub struct PriceOracle<J: Journal, P: FallbackStore> {
     config: OracleConfig,
     journal: Arc<J>, store: Arc<P>, started: Instant,
     registry: RwLock<HashMap<String, SymbolConfig>>,
@@ -233,7 +235,7 @@ pub struct PriceOracle<J: Journal, P: FallbackStore> {
 }
 
 impl<J: Journal, P: FallbackStore> PriceOracle<J, P> {
-    pub fn new(journal: Arc<J>, store: Arc<P>, config: OracleConfig) -> Result<Self, OracleError> {
+    #[doc = "New."] pub fn new(journal: Arc<J>, store: Arc<P>, config: OracleConfig) -> Result<Self, OracleError> {
         let config = config.validate()?;
         let mut fallbacks = store.load(config.max_symbols)?;
         fallbacks.retain(|symbol, _| normalize_symbol(symbol, config.max_symbol_len).is_ok());
@@ -245,7 +247,7 @@ impl<J: Journal, P: FallbackStore> PriceOracle<J, P> {
             shutting_down: Mutex::new(false), flushed: Mutex::new(false) })
     }
 
-    pub fn register_source(&self, source: Arc<dyn PriceSource>) -> Result<(), OracleError> {
+    #[doc = "Register source."] pub fn register_source(&self, source: Arc<dyn PriceSource>) -> Result<(), OracleError> {
         self.ensure_running()?;
         validate_id(source.id(), 128)?;
         let mut sources = self.sources.write().map_err(lock_error)?;
@@ -255,7 +257,7 @@ impl<J: Journal, P: FallbackStore> PriceOracle<J, P> {
         sources.push(source); Ok(())
     }
 
-    pub fn register_symbol(&self, symbol: &str, config: SymbolConfig) -> Result<(), OracleError> {
+    #[doc = "Register symbol."] pub fn register_symbol(&self, symbol: &str, config: SymbolConfig) -> Result<(), OracleError> {
         self.ensure_running()?;
         let symbol = normalize_symbol(symbol, self.config.max_symbol_len)?;
         if let Some(ref id) = config.source_id { validate_id(id, 128)?; }
@@ -268,14 +270,14 @@ impl<J: Journal, P: FallbackStore> PriceOracle<J, P> {
         Ok(())
     }
 
-    pub fn approve_degradation(&self, symbol: &str) -> Result<bool, OracleError> {
+    #[doc = "Approve degradation."] pub fn approve_degradation(&self, symbol: &str) -> Result<bool, OracleError> {
         let symbol = normalize_symbol(symbol, self.config.max_symbol_len)?;
         let mut hierarchy = self.hierarchy.write().map_err(lock_error)?;
         let Some(state) = hierarchy.get_mut(&symbol) else { return Ok(false) };
         state.approved = true; state.fail_closed_until = None; Ok(true)
     }
 
-    pub fn hierarchy_state(&self, symbol: &str) -> Result<Option<HierarchySnapshot>, OracleError> {
+    #[doc = "Hierarchy state."] pub fn hierarchy_state(&self, symbol: &str) -> Result<Option<HierarchySnapshot>, OracleError> {
         let symbol = normalize_symbol(symbol, self.config.max_symbol_len)?;
         let hierarchy = self.hierarchy.read().map_err(lock_error)?;
         Ok(hierarchy.get(&symbol).map(|s| HierarchySnapshot { symbol, level: s.level,
@@ -283,7 +285,7 @@ impl<J: Journal, P: FallbackStore> PriceOracle<J, P> {
             degradation_approved: s.approved, fail_closed: s.locked(Instant::now()) }))
     }
 
-    pub fn get_fair_value(&self, symbol: &str, side: PositionSide) -> Result<FairValueResult, OracleError> {
+    #[doc = "Get fair value."] pub fn get_fair_value(&self, symbol: &str, side: PositionSide) -> Result<FairValueResult, OracleError> {
         self.ensure_running()?;
         let symbol = normalize_symbol(symbol, self.config.max_symbol_len)?;
         self.require_registered(&symbol)?;
@@ -325,7 +327,7 @@ impl<J: Journal, P: FallbackStore> PriceOracle<J, P> {
             approximate: next == HierarchyLevel::L3, symbol, wall_clock_ms: unix_ms() })
     }
 
-    pub fn get_price(&self, symbol: &str) -> Result<Price, OracleError> {
+    #[doc = "Get price."] pub fn get_price(&self, symbol: &str) -> Result<Price, OracleError> {
         self.ensure_running()?;
         let symbol = normalize_symbol(symbol, self.config.max_symbol_len)?;
         self.require_registered(&symbol)?;
@@ -344,7 +346,7 @@ impl<J: Journal, P: FallbackStore> PriceOracle<J, P> {
         self.fetch_singleflight(&symbol)
     }
 
-    pub fn status(&self) -> OracleStatus {
+    #[doc = "Status."] pub fn status(&self) -> OracleStatus {
         OracleStatus { component: "PriceOracle", version: SCHEMA_VERSION,
             healthy: !self.shutting_down.lock().map(|x| *x).unwrap_or(true),
             symbols_tracked: self.registry.read().map(|x| x.len()).unwrap_or(0),
@@ -353,7 +355,7 @@ impl<J: Journal, P: FallbackStore> PriceOracle<J, P> {
             uptime_ms: millis(self.started.elapsed()), wall_clock_ms: unix_ms() }
     }
 
-    pub fn flush(&self) -> Result<(), OracleError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), OracleError> {
         let mut flushed = self.flushed.lock().map_err(lock_error)?;
         if *flushed { return Ok(()); }
         *self.shutting_down.lock().map_err(lock_error)? = true;
@@ -389,9 +391,38 @@ impl<J: Journal, P: FallbackStore> PriceOracle<J, P> {
         }
     }
 
+    fn admit_principal(&self, symbol: &str, principal: &FeedQuote) -> Result<(), OracleError> {
+        let next = classify(principal, self.config.min_active_volume_microusd);
+        let previous = self.hierarchy.read().map_err(lock_error)?.get(symbol).map(|s| s.level).unwrap_or(HierarchyLevel::L1);
+        if next > previous {
+            let now = Instant::now();
+            let wall = unix_ms();
+            {
+                let mut hierarchy = self.hierarchy.write().map_err(lock_error)?;
+                let state = hierarchy.entry(symbol.to_owned()).or_insert_with(HierarchyState::new);
+                state.level = next;
+                state.principal_market_id = Some(principal.source_id.clone());
+                state.last_degradation_wall_ms = Some(wall);
+                state.approved = false;
+                state.fail_closed_until = Some(now + self.config.degradation_lock_ttl);
+            }
+            bump(&self.metrics, |m| { m.degradations += 1; m.fail_closed_blocks += 1; });
+            self.journal_best_effort(JournalEvent::Degradation {
+                symbol: symbol.to_owned(), previous, next, wall_ms: wall,
+            });
+            return Err(OracleError::new(ErrorKind::HierarchyDegradationLock, "hierarchy degradation requires approval", false));
+        }
+        let mut hierarchy = self.hierarchy.write().map_err(lock_error)?;
+        let state = hierarchy.entry(symbol.to_owned()).or_insert_with(HierarchyState::new);
+        state.level = next;
+        state.principal_market_id = Some(principal.source_id.clone());
+        Ok(())
+    }
+
     fn fetch_and_cache(&self, symbol: &str) -> Result<Price, OracleError> {
         let feeds = self.fetch_all(symbol);
         if let Some(p) = principal_market(&feeds) {
+            self.admit_principal(symbol, p)?;
             self.cache.lock().map_err(lock_error)?.set(symbol.to_owned(), p.price, self.config.max_symbols);
             self.rate_limited_fetch_journal(symbol, p);
             return Ok(p.price);
@@ -512,3 +543,51 @@ fn lock_error<T>(_e: std::sync::PoisonError<T>) -> OracleError { OracleError::ne
 fn millis(d: Duration) -> u64 { u64::try_from(d.as_millis()).unwrap_or(u64::MAX) }
 fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }
 fn char_boundary(value: &str, max: usize) -> usize { let mut n = max.min(value.len()); while !value.is_char_boundary(n) { n -= 1; } n }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Quiet;
+    impl Journal for Quiet {
+        fn log(&self, _event: JournalEvent) -> Result<(), OracleError> { Ok(()) }
+    }
+    struct EmptyStore;
+    impl FallbackStore for EmptyStore {
+        fn load(&self, _max_entries: usize) -> Result<HashMap<String, Price>, OracleError> { Ok(HashMap::new()) }
+        fn save_atomic(&self, _values: &HashMap<String, Price>) -> Result<(), OracleError> { Ok(()) }
+    }
+    struct WeakSource;
+    impl PriceSource for WeakSource {
+        fn id(&self) -> &str { "weak" }
+        fn fetch(&self, _symbol: &str) -> Result<FeedQuote, OracleError> {
+            Ok(FeedQuote {
+                source_id: "weak".into(),
+                price: Price::from_scaled(1_000_000).expect("price"),
+                bid: None,
+                ask: None,
+                volume_24h_microusd: Some(0),
+                stale: false,
+                model_derived: true,
+                bridge_cost: None,
+            })
+        }
+    }
+
+    #[test]
+    fn get_price_does_not_return_a_degraded_principal() {
+        let mut config = OracleConfig::default();
+        config.max_retries = 0;
+        config.source_timeout = Duration::from_millis(200);
+        config.journal_timeout = Duration::from_millis(200);
+        config.retry_base = Duration::from_millis(1);
+        let oracle = PriceOracle::new(Arc::new(Quiet), Arc::new(EmptyStore), config).expect("oracle");
+        oracle.register_symbol("SOL", SymbolConfig {
+            source_id: None,
+            static_fallback: Price::from_scaled(2_000_000).ok(),
+        }).expect("symbol");
+        oracle.register_source(Arc::new(WeakSource)).expect("source");
+        let price = oracle.get_price("SOL");
+        assert!(matches!(price, Err(error) if error.kind == ErrorKind::HierarchyDegradationLock));
+    }
+}
