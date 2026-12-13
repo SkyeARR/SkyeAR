@@ -19,6 +19,8 @@
 //! Runtime characteristics: config and wiring snapshots are O(C + P), where C is the
 //! bounded config size and P is the bounded port count. Port lookup is expected O(1).
 //! Memory is O(C + P).
+//!
+//! Posture: Identity, config, and wiring status for a module. skye does not construct SkyeBase. This file does not sign and does not open a socket.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::error::Error;
@@ -26,15 +28,15 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: &str = "1.1-rust";
+#[doc = "SCHEMA VERSION."] pub const SCHEMA_VERSION: &str = "1.1-rust";
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum ConfigValue {
-    Bool(bool),
-    Integer(i64),
-    Unsigned(u64),
-    Float(f64),
-    Text(String),
+#[doc = "Config Value."] pub enum ConfigValue {
+    #[doc = "Bool."] Bool(bool),
+    #[doc = "Integer."] Integer(i64),
+    #[doc = "Unsigned."] Unsigned(u64),
+    #[doc = "Float."] Float(f64),
+    #[doc = "Text."] Text(String),
 }
 impl ConfigValue {
     fn validate(&self, max_text_len: usize) -> Result<(), BaseError> {
@@ -53,11 +55,11 @@ impl ConfigValue {
 }
 
 #[derive(Clone, Debug)]
-pub struct BaseLimits {
-    pub max_ports: usize,
-    pub max_config_keys: usize,
-    pub max_identifier_len: usize,
-    pub max_config_text_len: usize,
+#[doc = "Base Limits."] pub struct BaseLimits {
+    #[doc = "Max ports."] pub max_ports: usize,
+    #[doc = "Max config keys."] pub max_config_keys: usize,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
+    #[doc = "Max config text len."] pub max_config_text_len: usize,
 }
 impl Default for BaseLimits {
     fn default() -> Self {
@@ -76,24 +78,24 @@ impl BaseLimits {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput,
-    UnknownConfigKey,
-    MissingRequiredPort,
-    Capacity,
-    Timeout,
-    ShuttingDown,
-    Terminated,
-    Poisoned,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput,
+    #[doc = "Unknown Config Key."] UnknownConfigKey,
+    #[doc = "Missing Required Port."] MissingRequiredPort,
+    #[doc = "Capacity."] Capacity,
+    #[doc = "Timeout."] Timeout,
+    #[doc = "Shutting Down."] ShuttingDown,
+    #[doc = "Terminated."] Terminated,
+    #[doc = "Poisoned."] Poisoned,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct BaseError {
-    pub kind: ErrorKind,
-    pub message: String,
-    pub retryable: bool,
+#[doc = "Base Error."] pub struct BaseError {
+    #[doc = "Kind."] pub kind: ErrorKind,
+    #[doc = "Message."] pub message: String,
+    #[doc = "Retryable."] pub retryable: bool,
 }
 impl BaseError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -109,32 +111,32 @@ impl fmt::Display for BaseError {
 }
 impl Error for BaseError {}
 
-pub trait Port: Send + Sync + 'static {}
+#[doc = "Contract for port."] pub trait Port: Send + Sync + 'static {}
 impl<T: Send + Sync + 'static> Port for T {}
 
-pub trait ConfigSource: Send + Sync + 'static {
-    fn get(&self, key: &str) -> Result<Option<ConfigValue>, BaseError>;
+#[doc = "Contract for config source."] pub trait ConfigSource: Send + Sync + 'static {
+    #[doc = "Get."] fn get(&self, key: &str) -> Result<Option<ConfigValue>, BaseError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct WiringStatus {
-    pub required: BTreeMap<String, bool>,
-    pub optional: BTreeMap<String, bool>,
-    pub all_required: bool,
+#[doc = "Wiring Status."] pub struct WiringStatus {
+    #[doc = "Required."] pub required: BTreeMap<String, bool>,
+    #[doc = "Optional."] pub optional: BTreeMap<String, bool>,
+    #[doc = "All required."] pub all_required: bool,
 }
 #[derive(Clone, Debug)]
-pub struct SkyeStatus {
-    pub component: String,
-    pub version: String,
-    pub healthy: bool,
-    pub shutting_down: bool,
-    pub flushing: bool,
-    pub terminated: bool,
-    pub wiring: WiringStatus,
-    pub uptime_ms: u64,
-    pub wall_clock_ms: u64,
-    pub monotonic_ns: u64,
-    pub extras: BTreeMap<String, ConfigValue>,
+#[doc = "Skye Status."] pub struct SkyeStatus {
+    #[doc = "Component."] pub component: String,
+    #[doc = "Version."] pub version: String,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Flushing."] pub flushing: bool,
+    #[doc = "Terminated."] pub terminated: bool,
+    #[doc = "Wiring."] pub wiring: WiringStatus,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall clock ms."] pub wall_clock_ms: u64,
+    #[doc = "Monotonic ns."] pub monotonic_ns: u64,
+    #[doc = "Extras."] pub extras: BTreeMap<String, ConfigValue>,
 }
 
 struct Lifecycle {
@@ -144,7 +146,7 @@ struct Lifecycle {
     flush_result: Option<Result<(), BaseError>>,
 }
 
-pub struct SkyeBase<S: ConfigSource> {
+#[doc = "Skye Base."] pub struct SkyeBase<S: ConfigSource> {
     component: String,
     version: String,
     source: Arc<S>,
@@ -160,7 +162,7 @@ pub struct SkyeBase<S: ConfigSource> {
 }
 
 impl<S: ConfigSource> SkyeBase<S> {
-    pub fn new(
+    #[doc = "New."] pub fn new(
         component: impl Into<String>,
         version: impl Into<String>,
         source: Arc<S>,
@@ -230,7 +232,7 @@ impl<S: ConfigSource> SkyeBase<S> {
         })
     }
 
-    pub fn configure(&self, overrides: BTreeMap<String, ConfigValue>) -> Result<(), BaseError> {
+    #[doc = "Configure."] pub fn configure(&self, overrides: BTreeMap<String, ConfigValue>) -> Result<(), BaseError> {
         self.ensure_mutable()?;
         for (key, value) in &overrides {
             if !self.allowed_config_keys.contains(key) {
@@ -244,7 +246,7 @@ impl<S: ConfigSource> SkyeBase<S> {
         Ok(())
     }
 
-    pub fn refresh_from_source(&self) -> Result<(), BaseError> {
+    #[doc = "Refresh from source."] pub fn refresh_from_source(&self) -> Result<(), BaseError> {
         self.ensure_mutable()?;
         let mut updates = BTreeMap::new();
         for key in &self.allowed_config_keys {
@@ -256,11 +258,11 @@ impl<S: ConfigSource> SkyeBase<S> {
         self.configure(updates)
     }
 
-    pub fn config_snapshot(&self) -> BTreeMap<String, ConfigValue> {
+    #[doc = "Config snapshot."] pub fn config_snapshot(&self) -> BTreeMap<String, ConfigValue> {
         self.config.read().map(|value| value.clone()).unwrap_or_default()
     }
 
-    pub fn inject(&self, name: &str, dependency: Arc<dyn Port>) -> Result<(), BaseError> {
+    #[doc = "Inject."] pub fn inject(&self, name: &str, dependency: Arc<dyn Port>) -> Result<(), BaseError> {
         self.ensure_mutable()?;
         let name = validated_identifier(name, self.limits.max_identifier_len)?;
         let mut ports = self.ports.write().map_err(poison)?;
@@ -271,7 +273,7 @@ impl<S: ConfigSource> SkyeBase<S> {
         Ok(())
     }
 
-    pub fn remove_port(&self, name: &str, allow_required: bool) -> Result<bool, BaseError> {
+    #[doc = "Remove port."] pub fn remove_port(&self, name: &str, allow_required: bool) -> Result<bool, BaseError> {
         self.ensure_mutable()?;
         let name = validated_identifier(name, self.limits.max_identifier_len)?;
         if self.required.contains(&name) && !allow_required {
@@ -281,15 +283,15 @@ impl<S: ConfigSource> SkyeBase<S> {
         Ok(self.ports.write().map_err(poison)?.remove(&name).is_some())
     }
 
-    pub fn port(&self, name: &str) -> Option<Arc<dyn Port>> {
+    #[doc = "Port."] pub fn port(&self, name: &str) -> Option<Arc<dyn Port>> {
         self.ports.read().ok()?.get(name).cloned()
     }
 
-    pub fn is_wired(&self, name: &str) -> bool {
+    #[doc = "Is wired."] pub fn is_wired(&self, name: &str) -> bool {
         self.ports.read().map(|ports| ports.contains_key(name)).unwrap_or(false)
     }
 
-    pub fn wiring_status(&self) -> WiringStatus {
+    #[doc = "Wiring status."] pub fn wiring_status(&self) -> WiringStatus {
         let ports = match self.ports.read() { Ok(value) => value, Err(error) => error.into_inner() };
         let required: BTreeMap<_, _> = self.required.iter()
             .map(|name| (name.clone(), ports.contains_key(name))).collect();
@@ -299,7 +301,7 @@ impl<S: ConfigSource> SkyeBase<S> {
         WiringStatus { required, optional, all_required }
     }
 
-    pub fn status(&self, extras: BTreeMap<String, ConfigValue>) -> Result<SkyeStatus, BaseError> {
+    #[doc = "Status."] pub fn status(&self, extras: BTreeMap<String, ConfigValue>) -> Result<SkyeStatus, BaseError> {
         if extras.len() > self.limits.max_config_keys {
             return Err(BaseError::new(ErrorKind::Capacity, "too many status extras", false));
         }
@@ -325,7 +327,7 @@ impl<S: ConfigSource> SkyeBase<S> {
         })
     }
 
-    pub fn flush_once<F>(&self, cleanup: F) -> Result<(), BaseError>
+    #[doc = "Flush once."] pub fn flush_once<F>(&self, cleanup: F) -> Result<(), BaseError>
     where
         F: FnOnce() -> Result<(), BaseError>,
     {
@@ -349,13 +351,13 @@ impl<S: ConfigSource> SkyeBase<S> {
         result
     }
 
-    pub fn component(&self) -> &str { &self.component }
-    pub fn version(&self) -> &str { &self.version }
-    pub fn uptime_ms(&self) -> u64 { millis(self.started.elapsed()) }
-    pub fn is_flushing(&self) -> bool {
+    #[doc = "Component."] pub fn component(&self) -> &str { &self.component }
+    #[doc = "Version."] pub fn version(&self) -> &str { &self.version }
+    #[doc = "Uptime ms."] pub fn uptime_ms(&self) -> u64 { millis(self.started.elapsed()) }
+    #[doc = "Is flushing."] pub fn is_flushing(&self) -> bool {
         self.lifecycle.lock().map(|value| value.flushing).unwrap_or(false)
     }
-    pub fn is_shutting_down(&self) -> bool {
+    #[doc = "Is shutting down."] pub fn is_shutting_down(&self) -> bool {
         self.lifecycle.lock().map(|value| value.shutting_down).unwrap_or(true)
     }
 
@@ -370,17 +372,17 @@ impl<S: ConfigSource> SkyeBase<S> {
 }
 
 #[derive(Clone, Debug)]
-pub struct AdaptiveResult<T, E> {
-    pub stable: T,
-    pub enrichment: Option<E>,
-    pub enriched: bool,
+#[doc = "Adaptive Result."] pub struct AdaptiveResult<T, E> {
+    #[doc = "Stable."] pub stable: T,
+    #[doc = "Enrichment."] pub enrichment: Option<E>,
+    #[doc = "Enriched."] pub enriched: bool,
 }
 enum AdaptiveState<E> {
     Pending,
     Resolved(Option<E>),
     Rejected(BaseError),
 }
-pub struct AdaptiveAssessment<T, E> {
+#[doc = "Adaptive Assessment."] pub struct AdaptiveAssessment<T, E> {
     stable: Arc<T>,
     state: Mutex<AdaptiveState<E>>,
     cv: Condvar,
@@ -390,30 +392,30 @@ where
     T: Clone,
     E: Clone,
 {
-    pub fn new(stable: T) -> Self {
+    #[doc = "New."] pub fn new(stable: T) -> Self {
         Self { stable: Arc::new(stable), state: Mutex::new(AdaptiveState::Pending),
             cv: Condvar::new() }
     }
 
-    pub fn stable(&self) -> T { (*self.stable).clone() }
+    #[doc = "Stable."] pub fn stable(&self) -> T { (*self.stable).clone() }
 
-    pub fn resolve_adaptive(&self, enrichment: E) -> bool {
+    #[doc = "Resolve adaptive."] pub fn resolve_adaptive(&self, enrichment: E) -> bool {
         self.settle(AdaptiveState::Resolved(Some(enrichment)))
     }
 
-    pub fn settle_with_stable(&self) -> bool {
+    #[doc = "Settle with stable."] pub fn settle_with_stable(&self) -> bool {
         self.settle(AdaptiveState::Resolved(None))
     }
 
-    pub fn reject_adaptive(&self, error: BaseError) -> bool {
+    #[doc = "Reject adaptive."] pub fn reject_adaptive(&self, error: BaseError) -> bool {
         self.settle(AdaptiveState::Rejected(error))
     }
 
-    pub fn is_resolved(&self) -> bool {
+    #[doc = "Is resolved."] pub fn is_resolved(&self) -> bool {
         !matches!(self.state.lock().as_deref(), Ok(AdaptiveState::Pending))
     }
 
-    pub fn wait(&self, timeout: Duration) -> Result<AdaptiveResult<T, E>, BaseError> {
+    #[doc = "Wait."] pub fn wait(&self, timeout: Duration) -> Result<AdaptiveResult<T, E>, BaseError> {
         if timeout.is_zero() { return Err(BaseError::invalid("adaptive timeout must be positive")); }
         let state = self.state.lock().map_err(poison)?;
         let (state, timed) = self.cv.wait_timeout_while(state, timeout,
@@ -442,7 +444,7 @@ where
     }
 }
 
-pub fn resolve_config<S: ConfigSource>(
+#[doc = "Resolve config."] pub fn resolve_config<S: ConfigSource>(
     source: &S,
     key: &str,
     default_value: ConfigValue,

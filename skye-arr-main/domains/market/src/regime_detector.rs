@@ -4,6 +4,8 @@
 //! volatility. Uses bounded exponential smoothing, minimum sample requirements, and
 //! explicit transition confirmation to prevent flapping. State persistence and time
 //! are injected; no process-global singleton is exported.
+//!
+//! Posture: Classifies a regime from the samples it is given. skye does not call it. The label is not a trade and not a price.
 
 use std::collections::VecDeque;
 use std::error::Error;
@@ -11,31 +13,31 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "2.0-rust";
-pub const SCALE: i64 = 1_000_000;
+#[doc = "VERSION."] pub const VERSION: &str = "2.0-rust";
+#[doc = "SCALE."] pub const SCALE: i64 = 1_000_000;
 
 #[derive(Clone, Debug)]
-pub struct RegimeConfig {
-    pub min_trades: u64,
-    pub transition_confirmations: u32,
-    pub transition_history_capacity: usize,
-    pub pressure_alpha_ppm: i64,
-    pub volatility_dampen_threshold_ppm: i64,
-    pub volatility_pressure_multiplier_ppm: i64,
-    pub bull_win_rate_ppm: i64,
-    pub bear_win_rate_ppm: i64,
-    pub bull_pressure_ppm: i64,
-    pub bear_pressure_ppm: i64,
-    pub hot_win_rate_ppm: i64,
-    pub hot_pressure_ppm: i64,
-    pub cold_win_rate_ppm: i64,
-    pub cold_pressure_ppm: i64,
-    pub unstable_high_pressure_ppm: i64,
-    pub unstable_low_pressure_ppm: i64,
-    pub persistence_interval: Duration,
-    pub persistence_timeout: Duration,
-    pub journal_timeout: Duration,
-    pub emergency_capacity: usize,
+#[doc = "Regime Config."] pub struct RegimeConfig {
+    #[doc = "Min trades."] pub min_trades: u64,
+    #[doc = "Transition confirmations."] pub transition_confirmations: u32,
+    #[doc = "Transition history capacity."] pub transition_history_capacity: usize,
+    #[doc = "Pressure alpha ppm."] pub pressure_alpha_ppm: i64,
+    #[doc = "Volatility dampen threshold ppm."] pub volatility_dampen_threshold_ppm: i64,
+    #[doc = "Volatility pressure multiplier ppm."] pub volatility_pressure_multiplier_ppm: i64,
+    #[doc = "Bull win rate ppm."] pub bull_win_rate_ppm: i64,
+    #[doc = "Bear win rate ppm."] pub bear_win_rate_ppm: i64,
+    #[doc = "Bull pressure ppm."] pub bull_pressure_ppm: i64,
+    #[doc = "Bear pressure ppm."] pub bear_pressure_ppm: i64,
+    #[doc = "Hot win rate ppm."] pub hot_win_rate_ppm: i64,
+    #[doc = "Hot pressure ppm."] pub hot_pressure_ppm: i64,
+    #[doc = "Cold win rate ppm."] pub cold_win_rate_ppm: i64,
+    #[doc = "Cold pressure ppm."] pub cold_pressure_ppm: i64,
+    #[doc = "Unstable high pressure ppm."] pub unstable_high_pressure_ppm: i64,
+    #[doc = "Unstable low pressure ppm."] pub unstable_low_pressure_ppm: i64,
+    #[doc = "Persistence interval."] pub persistence_interval: Duration,
+    #[doc = "Persistence timeout."] pub persistence_timeout: Duration,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Emergency capacity."] pub emergency_capacity: usize,
 }
 impl Default for RegimeConfig {
     fn default() -> Self {
@@ -100,12 +102,12 @@ impl RegimeConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind { InvalidInput, Persistence, Capacity, Arithmetic,
-    ShuttingDown, Poisoned }
+#[doc = "Error Kind."] pub enum ErrorKind { #[doc = "Invalid Input."] InvalidInput, #[doc = "Persistence."] Persistence, #[doc = "Capacity."] Capacity, #[doc = "Arithmetic."] Arithmetic,
+    #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned }
 #[derive(Clone, Debug)]
-pub struct RegimeError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+#[doc = "Regime Error."] pub struct RegimeError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
 impl RegimeError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -122,74 +124,74 @@ impl fmt::Display for RegimeError {
 impl Error for RegimeError {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum Regime { Bull, Bear, Neutral, Hot, Cold }
+#[doc = "Regime."] pub enum Regime { #[doc = "Bull."] Bull, #[doc = "Bear."] Bear, #[doc = "Neutral."] Neutral, #[doc = "Hot."] Hot, #[doc = "Cold."] Cold }
 #[derive(Clone, Debug)]
-pub struct UpdateInput {
-    pub win: Option<bool>,
-    pub pressure_ppm: Option<i64>,
-    pub volatility_ppm: Option<i64>,
-    pub observed_wall_ms: Option<u64>,
+#[doc = "Update Input."] pub struct UpdateInput {
+    #[doc = "Win."] pub win: Option<bool>,
+    #[doc = "Pressure ppm."] pub pressure_ppm: Option<i64>,
+    #[doc = "Volatility ppm."] pub volatility_ppm: Option<i64>,
+    #[doc = "Observed wall ms."] pub observed_wall_ms: Option<u64>,
 }
 #[derive(Clone, Debug)]
-pub struct Transition {
-    pub from: Regime,
-    pub to: Regime,
-    pub wall_ms: u64,
+#[doc = "Transition."] pub struct Transition {
+    #[doc = "From."] pub from: Regime,
+    #[doc = "To."] pub to: Regime,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub struct StoredRegimeState {
-    pub version: &'static str,
-    pub regime: Regime,
-    pub pressure_ppm: i64,
-    pub win_rate_ppm: i64,
-    pub trade_count: u64,
-    pub transition_history: Vec<Transition>,
-    pub last_update_wall_ms: u64,
-    pub saved_wall_ms: u64,
+#[doc = "Stored Regime State."] pub struct StoredRegimeState {
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Regime."] pub regime: Regime,
+    #[doc = "Pressure ppm."] pub pressure_ppm: i64,
+    #[doc = "Win rate ppm."] pub win_rate_ppm: i64,
+    #[doc = "Trade count."] pub trade_count: u64,
+    #[doc = "Transition history."] pub transition_history: Vec<Transition>,
+    #[doc = "Last update wall ms."] pub last_update_wall_ms: u64,
+    #[doc = "Saved wall ms."] pub saved_wall_ms: u64,
 }
-pub trait StateStore: Send + Sync + 'static {
-    fn load_primary_or_backup(&self, timeout: Duration)
+#[doc = "Contract for state store."] pub trait StateStore: Send + Sync + 'static {
+    #[doc = "Load primary or backup."] fn load_primary_or_backup(&self, timeout: Duration)
         -> Result<Option<StoredRegimeState>, RegimeError>;
-    fn save_atomic(&self, state: &StoredRegimeState, timeout: Duration)
+    #[doc = "Save atomic."] fn save_atomic(&self, state: &StoredRegimeState, timeout: Duration)
         -> Result<(), RegimeError>;
 }
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    Initialized { regime: Regime, pressure_ppm: i64, win_rate_ppm: i64,
-        trade_count: u64, wall_ms: u64, mono_ms: u64 },
-    Transition { from: Regime, to: Regime, pressure_ppm: i64,
-        win_rate_ppm: i64, trade_count: u64, wall_ms: u64, mono_ms: u64 },
-    Flushed { regime: Regime, trade_count: u64, wall_ms: u64, mono_ms: u64 },
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Initialized."] Initialized { #[doc = "Regime."] regime: Regime, #[doc = "Pressure ppm."] pressure_ppm: i64, #[doc = "Win rate ppm."] win_rate_ppm: i64,
+        #[doc = "Trade count."] trade_count: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Transition."] Transition { #[doc = "From."] from: Regime, #[doc = "To."] to: Regime, #[doc = "Pressure ppm."] pressure_ppm: i64,
+        #[doc = "Win rate ppm."] win_rate_ppm: i64, #[doc = "Trade count."] trade_count: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Flushed."] Flushed { #[doc = "Regime."] regime: Regime, #[doc = "Trade count."] trade_count: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
 }
-pub trait Journal: Send + Sync + 'static {
-    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), RegimeError>;
-    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), RegimeError>;
+    #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
         -> Result<(), RegimeError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct RegimeContext {
-    pub regime: Regime,
-    pub pressure_ppm: i64,
-    pub win_rate_ppm: i64,
-    pub trade_count: u64,
-    pub is_unstable: bool,
-    pub pending_regime: Option<Regime>,
-    pub pending_confirmations: u32,
+#[doc = "Regime Context."] pub struct RegimeContext {
+    #[doc = "Regime."] pub regime: Regime,
+    #[doc = "Pressure ppm."] pub pressure_ppm: i64,
+    #[doc = "Win rate ppm."] pub win_rate_ppm: i64,
+    #[doc = "Trade count."] pub trade_count: u64,
+    #[doc = "Is unstable."] pub is_unstable: bool,
+    #[doc = "Pending regime."] pub pending_regime: Option<Regime>,
+    #[doc = "Pending confirmations."] pub pending_confirmations: u32,
 }
 #[derive(Clone, Debug)]
-pub struct RegimeStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub shutting_down: bool,
-    pub context: RegimeContext,
-    pub transition_history_len: usize,
-    pub emergency_depth: usize,
-    pub last_update_wall_ms: u64,
-    pub uptime_ms: u64,
-    pub wall_ms: u64,
-    pub monotonic_ns: u64,
+#[doc = "Regime Status."] pub struct RegimeStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Context."] pub context: RegimeContext,
+    #[doc = "Transition history len."] pub transition_history_len: usize,
+    #[doc = "Emergency depth."] pub emergency_depth: usize,
+    #[doc = "Last update wall ms."] pub last_update_wall_ms: u64,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
+    #[doc = "Monotonic ns."] pub monotonic_ns: u64,
 }
 
 struct State {
@@ -210,7 +212,7 @@ struct State {
     flush_result: Option<Result<(), RegimeError>>,
 }
 
-pub struct RegimeDetector<S: StateStore, J: Journal> {
+#[doc = "Regime Detector."] pub struct RegimeDetector<S: StateStore, J: Journal> {
     store: Arc<S>,
     journal: Arc<J>,
     config: RegimeConfig,
@@ -219,7 +221,7 @@ pub struct RegimeDetector<S: StateStore, J: Journal> {
     started: Instant,
 }
 impl<S: StateStore, J: Journal> RegimeDetector<S, J> {
-    pub fn new(store: Arc<S>, journal: Arc<J>, config: RegimeConfig)
+    #[doc = "New."] pub fn new(store: Arc<S>, journal: Arc<J>, config: RegimeConfig)
         -> Result<Self, RegimeError> {
         let config = config.validate()?;
         let mut state = State {
@@ -252,7 +254,7 @@ impl<S: StateStore, J: Journal> RegimeDetector<S, J> {
         Ok(detector)
     }
 
-    pub fn update(&self, input: UpdateInput) -> Result<Regime, RegimeError> {
+    #[doc = "Update."] pub fn update(&self, input: UpdateInput) -> Result<Regime, RegimeError> {
         self.ensure_running()?;
         if let Some(value) = input.pressure_ppm {
             validate_rate(value, "pressure")?;
@@ -314,9 +316,9 @@ impl<S: StateStore, J: Journal> RegimeDetector<S, J> {
         Ok(self.context().regime)
     }
 
-    pub fn regime(&self) -> Regime { self.context().regime }
+    #[doc = "Regime."] pub fn regime(&self) -> Regime { self.context().regime }
 
-    pub fn context(&self) -> RegimeContext {
+    #[doc = "Context."] pub fn context(&self) -> RegimeContext {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         RegimeContext {
             regime: state.regime,
@@ -330,7 +332,7 @@ impl<S: StateStore, J: Journal> RegimeDetector<S, J> {
         }
     }
 
-    pub fn status(&self) -> RegimeStatus {
+    #[doc = "Status."] pub fn status(&self) -> RegimeStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         RegimeStatus {
             component: "RegimeDetector",
@@ -356,7 +358,7 @@ impl<S: StateStore, J: Journal> RegimeDetector<S, J> {
         }
     }
 
-    pub fn flush(&self) -> Result<(), RegimeError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), RegimeError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {

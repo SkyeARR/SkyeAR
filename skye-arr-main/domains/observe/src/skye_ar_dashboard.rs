@@ -7,6 +7,8 @@
 //! Fail-closed contract (policies/post-quantum-mandate.md §3.1) is preserved:
 //! `overallHealth.status == RED` and `getExecutionReadiness().ready == false`
 //! whenever PQC verification fails or no verifier is injected.
+//!
+//! Posture: Not started by skye. PortPqcVerifier delegates to port_safety::PqcVerifier. verified + failed == 0 stays pending. A dashboard read is not a send.
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
@@ -20,16 +22,16 @@ use tracing::{error, warn};
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-pub const SCHEMA_VERSION: &str = "1.5";
+#[doc = "SCHEMA VERSION."] pub const SCHEMA_VERSION: &str = "1.5";
 const SNAPSHOT_TTL_MS: i64 = 500;
 const SHIFT_THRESHOLD: f64 = 9.49;
 const HEALTH_WEIGHT_SCALE: f64 = 100.0;
 const COUPLING_ALPHA: f64 = 0.3;
-pub const DEP_TIMEOUT_MS: u64 = 2_000;
+#[doc = "DEP TIMEOUT MS."] pub const DEP_TIMEOUT_MS: u64 = 2_000;
 const HISTORY_DEPTH: usize = 10;
 const TREND_WINDOW: usize = 3;
 const TREND_DELTA: f64 = 5.0;
-pub const AUTO_INVALIDATE_OFF: u64 = 0;
+#[doc = "AUTO INVALIDATE OFF."] pub const AUTO_INVALIDATE_OFF: u64 = 0;
 
 // ── Numeric / time helpers ───────────────────────────────────────────────────
 
@@ -48,8 +50,8 @@ fn round_to(value: f64, places: i32) -> f64 {
     if rounded == 0.0 { 0.0 } else { rounded }
 }
 
-pub trait Clock: Send + Sync {
-    fn now_ms(&self) -> i64;
+#[doc = "Contract for clock."] pub trait Clock: Send + Sync {
+    #[doc = "Now ms."] fn now_ms(&self) -> i64;
 }
 
 /// Replaces `marketClock.now?.() ?? Date.now()`.
@@ -77,7 +79,7 @@ impl std::fmt::Display for DepError {
 impl std::error::Error for DepError {}
 
 impl DepError {
-    pub fn new(msg: impl Into<String>) -> Self {
+    #[doc = "New."] pub fn new(msg: impl Into<String>) -> Self {
         Self(msg.into())
     }
 }
@@ -86,10 +88,10 @@ impl DepError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum ObserverStatus {
-    Approve,
-    Veto,
-    Pending,
+#[doc = "Observer Status."] pub enum ObserverStatus {
+    #[doc = "Approve."] Approve,
+    #[doc = "Veto."] Veto,
+    #[doc = "Pending."] Pending,
     /// Reserved for wire compatibility with the JS version. Never constructed
     /// today (the JS aggregator also never assigns it), but consumers may send
     /// it back over the wire.
@@ -114,59 +116,59 @@ pub enum PqcStatus {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum IntegrityStatus {
-    Valid,
-    Invalid,
+#[doc = "Integrity Status."] pub enum IntegrityStatus {
+    #[doc = "Valid."] Valid,
+    #[doc = "Invalid."] Invalid,
     #[default]
-    Unchecked,
-    Error,
+    #[doc = "Unchecked."] Unchecked,
+    #[doc = "Error."] Error,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum HealthRegime {
-    Stable,
-    Neutral,
-    Degraded,
-    Critical,
+#[doc = "Health Regime."] pub enum HealthRegime {
+    #[doc = "Stable."] Stable,
+    #[doc = "Neutral."] Neutral,
+    #[doc = "Degraded."] Degraded,
+    #[doc = "Critical."] Critical,
     /// Only produced by `get_health_summary()` when the section is unavailable.
     Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum MarketRegime {
-    Bull,
-    Neutral,
-    Cold,
-    Bear,
+#[doc = "Market Regime."] pub enum MarketRegime {
+    #[doc = "Bull."] Bull,
+    #[doc = "Neutral."] Neutral,
+    #[doc = "Cold."] Cold,
+    #[doc = "Bear."] Bear,
     /// Only produced when no market filter state exists (JS `'UNKNOWN'`).
     Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum SystemStatus {
-    Green,
-    Yellow,
-    Red,
+#[doc = "System Status."] pub enum SystemStatus {
+    #[doc = "Green."] Green,
+    #[doc = "Yellow."] Yellow,
+    #[doc = "Red."] Red,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum HealthTrend {
-    Improving,
-    Stable,
-    Degrading,
-    Unknown,
+#[doc = "Health Trend."] pub enum HealthTrend {
+    #[doc = "Improving."] Improving,
+    #[doc = "Stable."] Stable,
+    #[doc = "Degrading."] Degrading,
+    #[doc = "Unknown."] Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum AlertLevel {
-    Critical,
-    Warn,
-    Info,
+#[doc = "Alert Level."] pub enum AlertLevel {
+    #[doc = "Critical."] Critical,
+    #[doc = "Warn."] Warn,
+    #[doc = "Info."] Info,
 }
 
 impl AlertLevel {
@@ -181,7 +183,7 @@ impl AlertLevel {
 
 // ── Regime — single source of truth for thresholds ───────────────────────────
 
-pub fn health_regime(score: f64) -> HealthRegime {
+#[doc = "Health regime."] pub fn health_regime(score: f64) -> HealthRegime {
     if score > 0.70 {
         HealthRegime::Stable
     } else if score > 0.40 {
@@ -193,7 +195,7 @@ pub fn health_regime(score: f64) -> HealthRegime {
     }
 }
 
-pub fn market_regime(score: f64) -> MarketRegime {
+#[doc = "Market regime."] pub fn market_regime(score: f64) -> MarketRegime {
     if score > 0.70 {
         MarketRegime::Bull
     } else if score > 0.40 {
@@ -205,7 +207,7 @@ pub fn market_regime(score: f64) -> MarketRegime {
     }
 }
 
-pub fn system_status(agent_score: f64, market_score: f64) -> SystemStatus {
+#[doc = "System status."] pub fn system_status(agent_score: f64, market_score: f64) -> SystemStatus {
     let min = agent_score.min(market_score);
     if min > 0.60 {
         SystemStatus::Green
@@ -217,7 +219,7 @@ pub fn system_status(agent_score: f64, market_score: f64) -> SystemStatus {
 }
 
 impl HealthRegime {
-    pub fn severity(self) -> u8 {
+    #[doc = "Severity."] pub fn severity(self) -> u8 {
         match self {
             HealthRegime::Critical => 4,
             HealthRegime::Degraded => 3,
@@ -229,7 +231,7 @@ impl HealthRegime {
 }
 
 impl MarketRegime {
-    pub fn severity(self) -> u8 {
+    #[doc = "Severity."] pub fn severity(self) -> u8 {
         match self {
             MarketRegime::Bear => 4,
             MarketRegime::Cold => 3,
@@ -244,19 +246,19 @@ impl MarketRegime {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Alert {
-    pub level: AlertLevel,
-    pub msg: String,
-    pub section: &'static str,
+#[doc = "Alert."] pub struct Alert {
+    #[doc = "Level."] pub level: AlertLevel,
+    #[doc = "Msg."] pub msg: String,
+    #[doc = "Section."] pub section: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ts: Option<i64>,
+    #[doc = "Ts."] pub ts: Option<i64>,
 }
 
 impl Alert {
-    pub fn critical(section: &'static str, msg: impl Into<String>) -> Self {
+    #[doc = "Critical."] pub fn critical(section: &'static str, msg: impl Into<String>) -> Self {
         Self { level: AlertLevel::Critical, msg: msg.into(), section, ts: None }
     }
-    pub fn warn(section: &'static str, msg: impl Into<String>) -> Self {
+    #[doc = "Warn."] pub fn warn(section: &'static str, msg: impl Into<String>) -> Self {
         Self { level: AlertLevel::Warn, msg: msg.into(), section, ts: None }
     }
 }
@@ -274,28 +276,28 @@ fn dedupe_alerts(mut alerts: Vec<Alert>) -> Vec<Alert> {
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct FilterState {
-    pub price: f64,
-    pub momentum: f64,
-    pub volume_trend: f64,
-    pub regime_score: f64,
-    pub continuity_factor: f64,
-    pub converged: bool,
-    pub covariance_trace: f64,
-    pub observed_success: Option<f64>,
-    pub knowledge_growth: Option<f64>,
+#[doc = "Filter State."] pub struct FilterState {
+    #[doc = "Price."] pub price: f64,
+    #[doc = "Momentum."] pub momentum: f64,
+    #[doc = "Volume trend."] pub volume_trend: f64,
+    #[doc = "Regime score."] pub regime_score: f64,
+    #[doc = "Continuity factor."] pub continuity_factor: f64,
+    #[doc = "Converged."] pub converged: bool,
+    #[doc = "Covariance trace."] pub covariance_trace: f64,
+    #[doc = "Observed success."] pub observed_success: Option<f64>,
+    #[doc = "Knowledge growth."] pub knowledge_growth: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
-pub struct InnovationStat {
-    pub mean: f64,
-    pub variance: f64,
+#[doc = "Innovation Stat."] pub struct InnovationStat {
+    #[doc = "Mean."] pub mean: f64,
+    #[doc = "Variance."] pub variance: f64,
 }
 
-pub trait Filter: Send + Sync {
-    fn get_state(&self) -> FilterState;
-    fn get_filtered_confidence(&self) -> f64;
-    fn is_converged(&self) -> bool {
+#[doc = "Contract for filter."] pub trait Filter: Send + Sync {
+    #[doc = "Get state."] fn get_state(&self) -> FilterState;
+    #[doc = "Get filtered confidence."] fn get_filtered_confidence(&self) -> f64;
+    #[doc = "Is converged."] fn is_converged(&self) -> bool {
         self.get_state().converged
     }
     /// JS `getHistory?.(depth) ?? []`
@@ -310,101 +312,136 @@ pub trait Filter: Send + Sync {
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DualFilterStatus {
-    pub shift_events: u64,
+#[doc = "Dual Filter Status."] pub struct DualFilterStatus {
+    #[doc = "Shift events."] pub shift_events: u64,
 }
 
 /// Replaces the duck-typed `dualFilter` object.
 pub trait DualFilter: Send + Sync {
-    fn health(&self) -> Option<&dyn Filter>;
-    fn market(&self) -> Option<&dyn Filter>;
-    fn get_skye_status(&self) -> DualFilterStatus {
+    #[doc = "Health."] fn health(&self) -> Option<&dyn Filter>;
+    #[doc = "Market."] fn market(&self) -> Option<&dyn Filter>;
+    #[doc = "Get skye status."] fn get_skye_status(&self) -> DualFilterStatus {
         DualFilterStatus::default()
     }
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RegimeShiftRecord {
-    pub ts: Option<i64>,
-    pub d2: f64,
-    pub chain: Option<String>,
+#[doc = "Regime Shift Record."] pub struct RegimeShiftRecord {
+    #[doc = "Ts."] pub ts: Option<i64>,
+    #[doc = "D2."] pub d2: f64,
+    #[doc = "Chain."] pub chain: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ConsciousnessAssessment {
-    pub ts: Option<i64>,
-    pub score: f64,
-    pub veto_recommended: bool,
-    pub risk_flags: Vec<String>,
-    pub regime: Option<MarketRegime>,
+#[doc = "Consciousness Assessment."] pub struct ConsciousnessAssessment {
+    #[doc = "Ts."] pub ts: Option<i64>,
+    #[doc = "Score."] pub score: f64,
+    #[doc = "Veto recommended."] pub veto_recommended: bool,
+    #[doc = "Risk flags."] pub risk_flags: Vec<String>,
+    #[doc = "Regime."] pub regime: Option<MarketRegime>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TransmissionDecision {
-    pub pathway: String,
-    pub recommended_multiplier: f64,
-    pub chain: Option<String>,
-    pub ts: Option<i64>,
-    pub decision_ms: Option<f64>,
+#[doc = "Transmission Decision."] pub struct TransmissionDecision {
+    #[doc = "Pathway."] pub pathway: String,
+    #[doc = "Recommended multiplier."] pub recommended_multiplier: f64,
+    #[doc = "Chain."] pub chain: Option<String>,
+    #[doc = "Ts."] pub ts: Option<i64>,
+    #[doc = "Decision ms."] pub decision_ms: Option<f64>,
 }
 
 /// The JS journal is queried by string type (`getRecentByType('ssf_regime_shift', 10)`).
 /// In Rust that becomes one typed method per record kind — a typo is now a compile error
 /// instead of a silently empty result.
+/// Operator journal. Each method is one record kind. The default is an empty vec.
 #[async_trait]
 pub trait Journal: Send + Sync {
+    /// Recent regime shifts.
     async fn recent_regime_shifts(&self, _limit: usize) -> Result<Vec<RegimeShiftRecord>, DepError> {
         Ok(Vec::new())
     }
+    /// Recent assessments.
     async fn recent_assessments(&self, _limit: usize) -> Result<Vec<ConsciousnessAssessment>, DepError> {
         Ok(Vec::new())
     }
+    /// Recent transmission decisions.
     async fn recent_transmission_decisions(&self, _limit: usize) -> Result<Vec<TransmissionDecision>, DepError> {
         Ok(Vec::new())
     }
 }
 
 #[derive(Debug, Clone)]
-pub struct IntegrityReport {
-    pub overall: IntegrityStatus,
+#[doc = "Integrity Report."] pub struct IntegrityReport {
+    #[doc = "Overall."] pub overall: IntegrityStatus,
 }
 
 #[async_trait]
-pub trait Integrity: Send + Sync {
-    async fn verify(&self) -> Result<IntegrityReport, DepError>;
+#[doc = "Contract for integrity."] pub trait Integrity: Send + Sync {
+    #[doc = "Verify."] async fn verify(&self) -> Result<IntegrityReport, DepError>;
 }
 
-pub trait MetricsEngine: Send + Sync {
+#[doc = "Contract for metrics engine."] pub trait MetricsEngine: Send + Sync {
     /// Shape is consumer-defined, so it stays opaque JSON (as in JS).
     fn get_snapshot(&self) -> serde_json::Value;
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct PqcVerificationReport {
-    pub verified: u64,
-    pub failed: u64,
+#[doc = "Pqc Verification Report."] pub struct PqcVerificationReport {
+    #[doc = "Verified."] pub verified: u64,
+    #[doc = "Failed."] pub failed: u64,
     /// JS: `res.total ?? (verified + failed)` — optional on the wire.
     pub total: Option<u64>,
-    pub last_verified_at: Option<i64>,
+    #[doc = "Last verified at."] pub last_verified_at: Option<i64>,
 }
 
 /// Contract: returns `Err` (or hangs past `DEP_TIMEOUT_MS`) ⇒ status FAILED (fail-closed).
 #[async_trait]
 pub trait PqcVerifier: Send + Sync {
-    async fn verify_all(&self) -> Result<PqcVerificationReport, DepError>;
+    #[doc = "Verify all."] async fn verify_all(&self) -> Result<PqcVerificationReport, DepError>;
+}
+
+/// Dashboard side of the hybrid port.
+///
+/// Lineage: `adapters/observe/src/core_pq_adapter.rs` used to import this
+/// dashboard. That dependency is forbidden. The adapter now implements
+/// [`port_safety::PqcVerifier`]. This type is the only join, and it does not
+/// check a signature itself. `verified + failed == 0` stays pending.
+pub struct PortPqcVerifier {
+    inner: Arc<dyn port_safety::PqcVerifier>,
+}
+
+impl PortPqcVerifier {
+    #[doc = "New."] pub fn new(inner: Arc<dyn port_safety::PqcVerifier>) -> Self {
+        Self { inner }
+    }
+}
+
+#[async_trait]
+impl PqcVerifier for PortPqcVerifier {
+    async fn verify_all(&self) -> Result<PqcVerificationReport, DepError> {
+        match self.inner.verify_all() {
+            Ok(report) => Ok(PqcVerificationReport {
+                verified: report.verified,
+                failed: report.failed,
+                total: Some(report.verified.saturating_add(report.failed)),
+                last_verified_at: None,
+            }),
+            Err(message) => Err(DepError::new(message)),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
-pub struct SymbioteStatus {
-    pub healthy: bool,
-    pub version: Option<String>,
+#[doc = "Symbiote Status."] pub struct SymbioteStatus {
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Version."] pub version: Option<String>,
 }
 
-pub trait Symbiote: Send + Sync {
-    fn get_skye_status(&self) -> SymbioteStatus;
+#[doc = "Contract for symbiote."] pub trait Symbiote: Send + Sync {
+    #[doc = "Get skye status."] fn get_skye_status(&self) -> SymbioteStatus;
 }
 
 /// Currently unused by the aggregator (parity with the JS `setAuditor()` slot).
@@ -417,16 +454,16 @@ pub trait Auditor: Send + Sync {}
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SensorySection {
-    pub available: bool,
-    pub last_action: Option<String>,
-    pub last_symbol: Option<String>,
-    pub last_score_ppm: Option<u32>,
-    pub journal_ack: bool,
-    pub dual_signed: bool,
-    pub sensory_degraded: bool,
-    pub records_written: u64,
-    pub signer_key_id: Option<String>,
-    pub error: Option<String>,
+    #[doc = "Available."] pub available: bool,
+    #[doc = "Last action."] pub last_action: Option<String>,
+    #[doc = "Last symbol."] pub last_symbol: Option<String>,
+    #[doc = "Last score ppm."] pub last_score_ppm: Option<u32>,
+    #[doc = "Journal ack."] pub journal_ack: bool,
+    #[doc = "Dual signed."] pub dual_signed: bool,
+    #[doc = "Sensory degraded."] pub sensory_degraded: bool,
+    #[doc = "Records written."] pub records_written: u64,
+    #[doc = "Signer key id."] pub signer_key_id: Option<String>,
+    #[doc = "Error."] pub error: Option<String>,
 }
 
 impl SensorySection {
@@ -448,16 +485,16 @@ impl SensorySection {
 
 /// Contract: returns `Err` ⇒ section unavailable (never fails the snapshot).
 pub trait SensoryProbe: Send + Sync {
-    fn sensory_status(&self) -> Result<SensorySection, DepError>;
+    #[doc = "Sensory status."] fn sensory_status(&self) -> Result<SensorySection, DepError>;
 }
 
 // ── Section<T> — replaces `{ available: false, error }` objects ──────────────
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Unavailable {
-    pub available: bool,
-    pub error: String,
+#[doc = "Unavailable."] pub struct Unavailable {
+    #[doc = "Available."] pub available: bool,
+    #[doc = "Error."] pub error: String,
 }
 
 /// `#[serde(untagged)]` keeps the wire format byte-identical to JS:
@@ -466,24 +503,24 @@ pub struct Unavailable {
 #[derive(Debug, Clone, Serialize)]
 #[serde(untagged)]
 pub enum Section<T> {
-    Ready(Box<T>),
-    Unavailable(Unavailable),
+    #[doc = "Ready."] Ready(Box<T>),
+    #[doc = "Unavailable."] Unavailable(Unavailable),
 }
 
 impl<T> Section<T> {
-    pub fn ready(value: T) -> Self {
+    #[doc = "Ready."] pub fn ready(value: T) -> Self {
         Section::Ready(Box::new(value))
     }
-    pub fn unavailable(err: impl Into<String>) -> Self {
+    #[doc = "Unavailable."] pub fn unavailable(err: impl Into<String>) -> Self {
         Section::Unavailable(Unavailable { available: false, error: err.into() })
     }
-    pub fn as_ready(&self) -> Option<&T> {
+    #[doc = "As ready."] pub fn as_ready(&self) -> Option<&T> {
         match self {
             Section::Ready(v) => Some(v.as_ref()),
             Section::Unavailable(_) => None,
         }
     }
-    pub fn is_available(&self) -> bool {
+    #[doc = "Is available."] pub fn is_available(&self) -> bool {
         matches!(self, Section::Ready(_))
     }
 }
@@ -492,136 +529,136 @@ impl<T> Section<T> {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AgentHealth {
-    pub available: bool,
-    pub health_weight: i64,
-    pub health_confidence: f64,
-    pub continuity_factor: f64,
-    pub mission_success_rate: f64,
-    pub observer_approval_ratio: f64,
-    pub knowledge_throughput: f64,
-    pub regime_score: f64,
-    pub regime: HealthRegime,
-    pub converged: bool,
-    pub covariance_trace: f64,
-    pub recent_history: Vec<FilterState>,
-    pub alerts: Vec<Alert>,
+#[doc = "Agent Health."] pub struct AgentHealth {
+    #[doc = "Available."] pub available: bool,
+    #[doc = "Health weight."] pub health_weight: i64,
+    #[doc = "Health confidence."] pub health_confidence: f64,
+    #[doc = "Continuity factor."] pub continuity_factor: f64,
+    #[doc = "Mission success rate."] pub mission_success_rate: f64,
+    #[doc = "Observer approval ratio."] pub observer_approval_ratio: f64,
+    #[doc = "Knowledge throughput."] pub knowledge_throughput: f64,
+    #[doc = "Regime score."] pub regime_score: f64,
+    #[doc = "Regime."] pub regime: HealthRegime,
+    #[doc = "Converged."] pub converged: bool,
+    #[doc = "Covariance trace."] pub covariance_trace: f64,
+    #[doc = "Recent history."] pub recent_history: Vec<FilterState>,
+    #[doc = "Alerts."] pub alerts: Vec<Alert>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MarketIntelligence {
-    pub available: bool,
-    pub filtered_price: f64,
-    pub filtered_momentum: f64,
-    pub volume_trend: f64,
-    pub regime_score: f64,
-    pub regime: MarketRegime,
-    pub continuity_factor: f64,
-    pub raw_confidence: f64,
-    pub health_damped_conf: f64,
-    pub coupling_factor: f64,
-    pub converged: bool,
-    pub covariance_trace: f64,
-    pub innovation_stats: Vec<InnovationStat>,
-    pub recent_history: Vec<FilterState>,
+#[doc = "Market Intelligence."] pub struct MarketIntelligence {
+    #[doc = "Available."] pub available: bool,
+    #[doc = "Filtered price."] pub filtered_price: f64,
+    #[doc = "Filtered momentum."] pub filtered_momentum: f64,
+    #[doc = "Volume trend."] pub volume_trend: f64,
+    #[doc = "Regime score."] pub regime_score: f64,
+    #[doc = "Regime."] pub regime: MarketRegime,
+    #[doc = "Continuity factor."] pub continuity_factor: f64,
+    #[doc = "Raw confidence."] pub raw_confidence: f64,
+    #[doc = "Health damped conf."] pub health_damped_conf: f64,
+    #[doc = "Coupling factor."] pub coupling_factor: f64,
+    #[doc = "Converged."] pub converged: bool,
+    #[doc = "Covariance trace."] pub covariance_trace: f64,
+    #[doc = "Innovation stats."] pub innovation_stats: Vec<InnovationStat>,
+    #[doc = "Recent history."] pub recent_history: Vec<FilterState>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ActiveFilters {
-    pub market: bool,
-    pub health: bool,
+#[doc = "Active Filters."] pub struct ActiveFilters {
+    #[doc = "Market."] pub market: bool,
+    #[doc = "Health."] pub health: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RegimeShiftView {
-    pub ts: Option<i64>,
-    pub d2: f64,
-    pub chain: Option<String>,
+#[doc = "Regime Shift View."] pub struct RegimeShiftView {
+    #[doc = "Ts."] pub ts: Option<i64>,
+    #[doc = "D2."] pub d2: f64,
+    #[doc = "Chain."] pub chain: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CritiqueView {
-    pub ts: Option<i64>,
-    pub score: f64,
-    pub veto: bool,
-    pub flags: Vec<String>,
+#[doc = "Critique View."] pub struct CritiqueView {
+    #[doc = "Ts."] pub ts: Option<i64>,
+    #[doc = "Score."] pub score: f64,
+    #[doc = "Veto."] pub veto: bool,
+    #[doc = "Flags."] pub flags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SymbioteHealthView {
-    pub healthy: bool,
+#[doc = "Symbiote Health View."] pub struct SymbioteHealthView {
+    #[doc = "Healthy."] pub healthy: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub version: Option<String>,
+    #[doc = "Version."] pub version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    #[doc = "Error."] pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CyberneticOverview {
-    pub available: bool,
-    pub active_filters: ActiveFilters,
-    pub recent_regime_shifts: Vec<RegimeShiftView>,
-    pub shift_threshold: f64,
-    pub continuity_critiques: Vec<CritiqueView>,
-    pub integrity_status: IntegrityStatus,
-    pub coupling_alpha: f64,
-    pub coupling_factor: Option<f64>,
-    pub coupling_active: bool,
+#[doc = "Cybernetic Overview."] pub struct CyberneticOverview {
+    #[doc = "Available."] pub available: bool,
+    #[doc = "Active filters."] pub active_filters: ActiveFilters,
+    #[doc = "Recent regime shifts."] pub recent_regime_shifts: Vec<RegimeShiftView>,
+    #[doc = "Shift threshold."] pub shift_threshold: f64,
+    #[doc = "Continuity critiques."] pub continuity_critiques: Vec<CritiqueView>,
+    #[doc = "Integrity status."] pub integrity_status: IntegrityStatus,
+    #[doc = "Coupling alpha."] pub coupling_alpha: f64,
+    #[doc = "Coupling factor."] pub coupling_factor: Option<f64>,
+    #[doc = "Coupling active."] pub coupling_active: bool,
     /// `None` when `include_symbiotes == false` (JS: `null`).
     pub symbiote_health: Option<HashMap<String, SymbioteHealthView>>,
-    pub dual_filter_shifts: u64,
+    #[doc = "Dual filter shifts."] pub dual_filter_shifts: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct LastExecutorDecision {
-    pub pathway: String,
-    pub multiplier: f64,
-    pub chain: Option<String>,
-    pub ts: Option<i64>,
-    pub ms: Option<f64>,
+#[doc = "Last Executor Decision."] pub struct LastExecutorDecision {
+    #[doc = "Pathway."] pub pathway: String,
+    #[doc = "Multiplier."] pub multiplier: f64,
+    #[doc = "Chain."] pub chain: Option<String>,
+    #[doc = "Ts."] pub ts: Option<i64>,
+    #[doc = "Ms."] pub ms: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ObserverAction {
-    pub score: f64,
-    pub veto: bool,
-    pub regime: Option<MarketRegime>,
-    pub flags: Vec<String>,
-    pub ts: Option<i64>,
+#[doc = "Observer Action."] pub struct ObserverAction {
+    #[doc = "Score."] pub score: f64,
+    #[doc = "Veto."] pub veto: bool,
+    #[doc = "Regime."] pub regime: Option<MarketRegime>,
+    #[doc = "Flags."] pub flags: Vec<String>,
+    #[doc = "Ts."] pub ts: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ExecutionArbitration {
-    pub available: bool,
-    pub health_adjusted_risk_tolerance: f64,
-    pub market_filtered_conf: f64,
-    pub current_regime: MarketRegime,
-    pub observer_status: ObserverStatus,
-    pub last_executor_decision: Option<LastExecutorDecision>,
-    pub recent_observer_actions: Vec<ObserverAction>,
-    pub executor_observer_alignment: Option<f64>,
-    pub metrics: Option<serde_json::Value>,
+#[doc = "Execution Arbitration."] pub struct ExecutionArbitration {
+    #[doc = "Available."] pub available: bool,
+    #[doc = "Health adjusted risk tolerance."] pub health_adjusted_risk_tolerance: f64,
+    #[doc = "Market filtered conf."] pub market_filtered_conf: f64,
+    #[doc = "Current regime."] pub current_regime: MarketRegime,
+    #[doc = "Observer status."] pub observer_status: ObserverStatus,
+    #[doc = "Last executor decision."] pub last_executor_decision: Option<LastExecutorDecision>,
+    #[doc = "Recent observer actions."] pub recent_observer_actions: Vec<ObserverAction>,
+    #[doc = "Executor observer alignment."] pub executor_observer_alignment: Option<f64>,
+    #[doc = "Metrics."] pub metrics: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PqcStatusSection {
-    pub available: bool,
-    pub status: PqcStatus,
-    pub verified: u64,
-    pub failed: u64,
-    pub total: u64,
-    pub last_verified_at: Option<i64>,
-    pub error: Option<String>,
+#[doc = "Pqc Status Section."] pub struct PqcStatusSection {
+    #[doc = "Available."] pub available: bool,
+    #[doc = "Status."] pub status: PqcStatus,
+    #[doc = "Verified."] pub verified: u64,
+    #[doc = "Failed."] pub failed: u64,
+    #[doc = "Total."] pub total: u64,
+    #[doc = "Last verified at."] pub last_verified_at: Option<i64>,
+    #[doc = "Error."] pub error: Option<String>,
 }
 
 impl PqcStatusSection {
@@ -662,27 +699,27 @@ impl PqcStatusSection {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct OverallHealth {
-    pub score: i64,
-    pub trend: HealthTrend,
-    pub status: SystemStatus,
-    pub last_shift: Option<i64>,
+#[doc = "Overall Health."] pub struct OverallHealth {
+    #[doc = "Score."] pub score: i64,
+    #[doc = "Trend."] pub trend: HealthTrend,
+    #[doc = "Status."] pub status: SystemStatus,
+    #[doc = "Last shift."] pub last_shift: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Snapshot {
-    pub version: &'static str,
-    pub timestamp: Option<i64>,
-    pub degraded: bool,
-    pub agent_health: Section<AgentHealth>,
-    pub market_intelligence: Section<MarketIntelligence>,
-    pub cybernetic_overview: Section<CyberneticOverview>,
-    pub execution_arbitration: Section<ExecutionArbitration>,
-    pub pqc_status: PqcStatusSection,
-    pub sensory: SensorySection,
-    pub overall_health: OverallHealth,
-    pub alerts: Vec<Alert>,
+#[doc = "Snapshot."] pub struct Snapshot {
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Timestamp."] pub timestamp: Option<i64>,
+    #[doc = "Degraded."] pub degraded: bool,
+    #[doc = "Agent health."] pub agent_health: Section<AgentHealth>,
+    #[doc = "Market intelligence."] pub market_intelligence: Section<MarketIntelligence>,
+    #[doc = "Cybernetic overview."] pub cybernetic_overview: Section<CyberneticOverview>,
+    #[doc = "Execution arbitration."] pub execution_arbitration: Section<ExecutionArbitration>,
+    #[doc = "Pqc status."] pub pqc_status: PqcStatusSection,
+    #[doc = "Sensory."] pub sensory: SensorySection,
+    #[doc = "Overall health."] pub overall_health: OverallHealth,
+    #[doc = "Alerts."] pub alerts: Vec<Alert>,
 }
 
 /// Replaces `FALLBACK_SNAPSHOT`. It holds `String`s, so it is a function rather
@@ -712,58 +749,59 @@ pub fn fallback_snapshot() -> Snapshot {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct HealthSummary {
-    pub overall_health: OverallHealth,
-    pub agent_regime: HealthRegime,
-    pub market_regime: MarketRegime,
-    pub critical_alerts: Vec<Alert>,
-    pub pqc_status: PqcStatus,
-    pub timestamp: Option<i64>,
+#[doc = "Health Summary."] pub struct HealthSummary {
+    #[doc = "Overall health."] pub overall_health: OverallHealth,
+    #[doc = "Agent regime."] pub agent_regime: HealthRegime,
+    #[doc = "Market regime."] pub market_regime: MarketRegime,
+    #[doc = "Critical alerts."] pub critical_alerts: Vec<Alert>,
+    #[doc = "Pqc status."] pub pqc_status: PqcStatus,
+    #[doc = "Timestamp."] pub timestamp: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ExecutionReadiness {
-    pub ready: bool,
-    pub health_risk: f64,
-    pub observer_status: ObserverStatus,
-    pub alignment: Option<f64>,
-    pub current_regime: MarketRegime,
-    pub system_status: SystemStatus,
-    pub pqc_status: PqcStatus,
-    pub pqc_required: bool,
-    pub timestamp: Option<i64>,
+#[doc = "Execution Readiness."] pub struct ExecutionReadiness {
+    #[doc = "Ready."] pub ready: bool,
+    #[doc = "Health risk."] pub health_risk: f64,
+    #[doc = "Observer status."] pub observer_status: ObserverStatus,
+    #[doc = "Alignment."] pub alignment: Option<f64>,
+    #[doc = "Current regime."] pub current_regime: MarketRegime,
+    #[doc = "System status."] pub system_status: SystemStatus,
+    #[doc = "Pqc status."] pub pqc_status: PqcStatus,
+    #[doc = "Pqc required."] pub pqc_required: bool,
+    #[doc = "Timestamp."] pub timestamp: Option<i64>,
 }
 
 /// v1.5 `getSkyeStatus()` shape. `getSkyeStatus()`-compliant observers can consume this directly.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkyeStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub policy_compliant: bool,
-    pub building: bool,
-    pub cache_age_ms: i64,
-    pub last_snapshot_age_ms: Option<i64>,
-    pub failed_sections: Vec<&'static str>,
-    pub has_journal: bool,
-    pub has_integrity: bool,
-    pub has_dual_filter: bool,
-    pub coupling_active: bool,
-    pub pqc_active: bool,
-    pub pqc_healthy: Option<bool>,
-    pub pqc_status: PqcStatus,
-    pub symbiotes: usize,
-    pub uptime_ms: i64,
-    pub mock_active: bool,
-    pub timestamp: i64,
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Policy compliant."] pub policy_compliant: bool,
+    #[doc = "Building."] pub building: bool,
+    #[doc = "Cache age ms."] pub cache_age_ms: i64,
+    #[doc = "Last snapshot age ms."] pub last_snapshot_age_ms: Option<i64>,
+    #[doc = "Failed sections."] pub failed_sections: Vec<&'static str>,
+    #[doc = "Has journal."] pub has_journal: bool,
+    #[doc = "Has integrity."] pub has_integrity: bool,
+    #[doc = "Has auditor."] pub has_auditor: bool,
+    #[doc = "Has dual filter."] pub has_dual_filter: bool,
+    #[doc = "Coupling active."] pub coupling_active: bool,
+    #[doc = "Pqc active."] pub pqc_active: bool,
+    #[doc = "Pqc healthy."] pub pqc_healthy: Option<bool>,
+    #[doc = "Pqc status."] pub pqc_status: PqcStatus,
+    #[doc = "Symbiotes."] pub symbiotes: usize,
+    #[doc = "Uptime ms."] pub uptime_ms: i64,
+    #[doc = "Mock active."] pub mock_active: bool,
+    #[doc = "Timestamp."] pub timestamp: i64,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct SnapshotOpts {
-    pub force: bool,
-    pub include_symbiotes: bool,
+#[doc = "Snapshot Opts."] pub struct SnapshotOpts {
+    #[doc = "Force."] pub force: bool,
+    #[doc = "Include symbiotes."] pub include_symbiotes: bool,
 }
 
 impl Default for SnapshotOpts {
@@ -773,10 +811,10 @@ impl Default for SnapshotOpts {
 }
 
 impl SnapshotOpts {
-    pub fn forced() -> Self {
+    #[doc = "Forced."] pub fn forced() -> Self {
         Self { force: true, ..Default::default() }
     }
-    pub fn without_symbiotes() -> Self {
+    #[doc = "Without symbiotes."] pub fn without_symbiotes() -> Self {
         Self { force: false, include_symbiotes: false }
     }
 }
@@ -793,7 +831,7 @@ struct Cache {
 
 // ── Dashboard ────────────────────────────────────────────────────────────────
 
-pub struct SkyeArDashboard {
+#[doc = "Skye Ar Dashboard."] pub struct SkyeArDashboard {
     dual_filter: Option<Arc<dyn DualFilter>>,
     journal: Option<Arc<dyn Journal>>,
     integrity: Option<Arc<dyn Integrity>>,
@@ -829,7 +867,7 @@ pub struct SkyeArDashboardBuilder {
 }
 
 impl SkyeArDashboard {
-    pub fn builder() -> SkyeArDashboardBuilder {
+    #[doc = "Builder."] pub fn builder() -> SkyeArDashboardBuilder {
         SkyeArDashboardBuilder::default()
     }
 
@@ -846,7 +884,7 @@ impl SkyeArDashboard {
 
     // ── Primary snapshot ─────────────────────────────────────────────────────
 
-    pub async fn get_dashboard_snapshot(&self, opts: SnapshotOpts) -> Arc<Snapshot> {
+    #[doc = "Get dashboard snapshot."] pub async fn get_dashboard_snapshot(&self, opts: SnapshotOpts) -> Arc<Snapshot> {
         let now = self.now_ms();
 
         // Fast path (guard dropped before the await below).
@@ -887,7 +925,7 @@ impl SkyeArDashboard {
 
     // ── Convenience accessors ────────────────────────────────────────────────
 
-    pub async fn get_health_summary(&self) -> HealthSummary {
+    #[doc = "Get health summary."] pub async fn get_health_summary(&self) -> HealthSummary {
         let snap = self.get_dashboard_snapshot(SnapshotOpts::default()).await;
         HealthSummary {
             overall_health: snap.overall_health.clone(),
@@ -912,7 +950,7 @@ impl SkyeArDashboard {
         }
     }
 
-    pub async fn get_critical_alerts(&self, min_level: AlertLevel) -> Vec<Alert> {
+    #[doc = "Get critical alerts."] pub async fn get_critical_alerts(&self, min_level: AlertLevel) -> Vec<Alert> {
         let snap = self.get_dashboard_snapshot(SnapshotOpts::default()).await;
         let floor = min_level.rank();
         snap.alerts
@@ -951,13 +989,13 @@ impl SkyeArDashboard {
 
     // ── Cache control ────────────────────────────────────────────────────────
 
-    pub fn invalidate(&self) {
+    #[doc = "Invalidate."] pub fn invalidate(&self) {
         let mut cache = self.cache();
         cache.ts = 0;
         cache.snapshot = None;
     }
 
-    pub fn clear_cache(&self) {
+    #[doc = "Clear cache."] pub fn clear_cache(&self) {
         let mut cache = self.cache();
         cache.ts = 0;
         cache.snapshot = None;
@@ -1543,7 +1581,7 @@ impl SkyeArDashboard {
 
     // ── Observability ────────────────────────────────────────────────────────
 
-    pub fn get_skye_status(&self) -> SkyeStatus {
+    #[doc = "Get skye status."] pub fn get_skye_status(&self) -> SkyeStatus {
         // Acquire the cache lock *first*, then read the clock. If `now` were
         // captured before the lock, a concurrent build could advance `cache.ts`
         // past `now` and produce a negative `cache_age_ms`.
@@ -1583,6 +1621,7 @@ impl SkyeArDashboard {
             failed_sections: cache.failed_sections.clone(),
             has_journal: self.journal.is_some(),
             has_integrity: self.integrity.is_some(),
+            has_auditor: self.auditor.is_some(),
             has_dual_filter: self.dual_filter.is_some(),
             coupling_active,
             pqc_active: self.pqc_verifier.is_some(),
@@ -1597,7 +1636,7 @@ impl SkyeArDashboard {
 
     // ── Lifecycle ────────────────────────────────────────────────────────────
 
-    pub fn destroy(&self) {
+    #[doc = "Destroy."] pub fn destroy(&self) {
         if let Some(handle) = self
             .auto_invalidate
             .lock()
@@ -1655,7 +1694,7 @@ where
 // ── Builder ──────────────────────────────────────────────────────────────────
 
 impl SkyeArDashboardBuilder {
-    pub fn dual_filter(mut self, df: Arc<dyn DualFilter>) -> Self {
+    #[doc = "Dual filter."] pub fn dual_filter(mut self, df: Arc<dyn DualFilter>) -> Self {
         // The JS warns when `health.getState` is not a function; Rust guarantees the
         // method exists, so only *presence* of the sub-filters still needs checking.
         if df.health().is_none() {
@@ -1668,22 +1707,22 @@ impl SkyeArDashboardBuilder {
         self
     }
 
-    pub fn journal(mut self, journal: Arc<dyn Journal>) -> Self {
+    #[doc = "Journal."] pub fn journal(mut self, journal: Arc<dyn Journal>) -> Self {
         self.journal = Some(journal);
         self
     }
 
-    pub fn integrity(mut self, integrity: Arc<dyn Integrity>) -> Self {
+    #[doc = "Integrity."] pub fn integrity(mut self, integrity: Arc<dyn Integrity>) -> Self {
         self.integrity = Some(integrity);
         self
     }
 
-    pub fn metrics_engine(mut self, metrics: Arc<dyn MetricsEngine>) -> Self {
+    #[doc = "Metrics engine."] pub fn metrics_engine(mut self, metrics: Arc<dyn MetricsEngine>) -> Self {
         self.metrics_engine = Some(metrics);
         self
     }
 
-    pub fn auditor(mut self, auditor: Arc<dyn Auditor>) -> Self {
+    #[doc = "Auditor."] pub fn auditor(mut self, auditor: Arc<dyn Auditor>) -> Self {
         self.auditor = Some(auditor);
         self
     }
@@ -1694,12 +1733,12 @@ impl SkyeArDashboardBuilder {
         self
     }
 
-    pub fn symbiote(mut self, name: impl Into<String>, module: Arc<dyn Symbiote>) -> Self {
+    #[doc = "Symbiote."] pub fn symbiote(mut self, name: impl Into<String>, module: Arc<dyn Symbiote>) -> Self {
         self.symbiotes.insert(name.into(), module);
         self
     }
 
-    pub fn clock(mut self, clock: Arc<dyn Clock>) -> Self {
+    #[doc = "Clock."] pub fn clock(mut self, clock: Arc<dyn Clock>) -> Self {
         self.clock = Some(clock);
         self
     }
@@ -1721,7 +1760,7 @@ impl SkyeArDashboardBuilder {
         self
     }
 
-    pub fn build(self) -> SkyeArDashboard {
+    #[doc = "Build."] pub fn build(self) -> SkyeArDashboard {
         SkyeArDashboard {
             dual_filter: self.dual_filter,
             journal: self.journal,
@@ -1750,7 +1789,7 @@ pub fn init_global(dashboard: SkyeArDashboard) -> Arc<SkyeArDashboard> {
     Arc::clone(GLOBAL.get_or_init(|| Arc::new(dashboard)))
 }
 
-pub fn global() -> Option<&'static Arc<SkyeArDashboard>> {
+#[doc = "Global."] pub fn global() -> Option<&'static Arc<SkyeArDashboard>> {
     GLOBAL.get()
 }
 
@@ -1771,28 +1810,28 @@ pub async fn get_health_summary() -> Option<HealthSummary> {
     }
 }
 
-pub async fn get_critical_alerts(min_level: AlertLevel) -> Option<Vec<Alert>> {
+#[doc = "Get critical alerts."] pub async fn get_critical_alerts(min_level: AlertLevel) -> Option<Vec<Alert>> {
     match GLOBAL.get() {
         Some(dashboard) => Some(dashboard.get_critical_alerts(min_level).await),
         None => None,
     }
 }
 
-pub async fn get_execution_readiness() -> Option<ExecutionReadiness> {
+#[doc = "Get execution readiness."] pub async fn get_execution_readiness() -> Option<ExecutionReadiness> {
     match GLOBAL.get() {
         Some(dashboard) => Some(dashboard.get_execution_readiness().await),
         None => None,
     }
 }
 
-pub async fn get_pqc_status() -> Option<PqcStatusSection> {
+#[doc = "Get pqc status."] pub async fn get_pqc_status() -> Option<PqcStatusSection> {
     match GLOBAL.get() {
         Some(dashboard) => Some(dashboard.get_pqc_status().await),
         None => None,
     }
 }
 
-pub fn invalidate() -> bool {
+#[doc = "Invalidate."] pub fn invalidate() -> bool {
     match GLOBAL.get() {
         Some(dashboard) => {
             dashboard.invalidate();
@@ -1802,7 +1841,7 @@ pub fn invalidate() -> bool {
     }
 }
 
-pub fn clear_cache() -> bool {
+#[doc = "Clear cache."] pub fn clear_cache() -> bool {
     match GLOBAL.get() {
         Some(dashboard) => {
             dashboard.clear_cache();
@@ -1812,7 +1851,7 @@ pub fn clear_cache() -> bool {
     }
 }
 
-pub fn set_auto_invalidate(interval_ms: u64) -> bool {
+#[doc = "Set auto invalidate."] pub fn set_auto_invalidate(interval_ms: u64) -> bool {
     match GLOBAL.get() {
         Some(dashboard) => {
             dashboard.clone().set_auto_invalidate(interval_ms);
@@ -1822,11 +1861,11 @@ pub fn set_auto_invalidate(interval_ms: u64) -> bool {
     }
 }
 
-pub fn get_skye_status() -> Option<SkyeStatus> {
+#[doc = "Get skye status."] pub fn get_skye_status() -> Option<SkyeStatus> {
     GLOBAL.get().map(|dashboard| dashboard.get_skye_status())
 }
 
-pub fn destroy() -> bool {
+#[doc = "Destroy."] pub fn destroy() -> bool {
     match GLOBAL.get() {
         Some(dashboard) => {
             dashboard.destroy();
@@ -1969,6 +2008,26 @@ mod tests {
         let snap = dashboard.get_dashboard_snapshot(SnapshotOpts::default()).await;
         assert_eq!(snap.overall_health.status, SystemStatus::Red);
         assert!(snap.degraded);
+        assert!(!dashboard.get_execution_readiness().await.ready);
+    }
+
+    struct PortFail;
+    impl port_safety::PqcVerifier for PortFail {
+        fn verify_all(&self) -> Result<port_safety::PqcReport, &'static str> {
+            Ok(port_safety::PqcReport { verified: 0, failed: 1 })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_hybrid_port_join_fails_closed() {
+        let joined = PortPqcVerifier::new(Arc::new(PortFail));
+        let report = joined.verify_all().await.expect("report");
+        assert_eq!(report.failed, 1);
+        assert_eq!(report.total, Some(1));
+        let dashboard = SkyeArDashboard::builder()
+            .dual_filter(healthy_dual())
+            .pqc_verifier(Arc::new(joined))
+            .build();
         assert!(!dashboard.get_execution_readiness().await.ready);
     }
 

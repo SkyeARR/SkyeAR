@@ -1,3 +1,6 @@
+//! Drawdown, leverage, obligations, and the cash buffer. Risk constrains a proposal; it does not broadcast one.
+//!
+//! Posture: Risk constrains a proposal. It does not broadcast and it does not seal AuthorizedPlan. skye does not call this crate.
 #![forbid(unsafe_code)]
 
 pub mod risk_conductor;

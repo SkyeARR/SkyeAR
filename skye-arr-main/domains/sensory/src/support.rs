@@ -2,6 +2,8 @@
 //! replay, tests, and as reference wiring for the composition root. A
 //! recording journal/sink keeps every event so replay runs are inspectable;
 //! nothing is silently dropped.
+//!
+//! Posture: In-memory port fakes for replay and tests. They are not the composition root skye uses. A recording journal keeps events; it does not send.
 
 #![forbid(unsafe_code)]
 
@@ -48,7 +50,7 @@ impl StateStore for MemRegimeStore {
 /// Recording regime journal.
 #[derive(Default)]
 pub struct MemRegimeJournal {
-    pub events: Mutex<Vec<RegimeEvent>>,
+    #[doc = "Events."] pub events: Mutex<Vec<RegimeEvent>>,
 }
 
 impl RegimeJournal for MemRegimeJournal {
@@ -89,7 +91,7 @@ impl RiskStateStore for MemRiskStore {
 /// Recording risk journal.
 #[derive(Default)]
 pub struct MemRiskJournal {
-    pub events: Mutex<Vec<RiskEvent>>,
+    #[doc = "Events."] pub events: Mutex<Vec<RiskEvent>>,
 }
 
 impl RiskJournal for MemRiskJournal {
@@ -102,7 +104,7 @@ impl RiskJournal for MemRiskJournal {
 /// Records the global-halt flag instead of touching a live executor.
 #[derive(Default)]
 pub struct MemInvariant {
-    pub halted: Mutex<(bool, String)>,
+    #[doc = "Halted."] pub halted: Mutex<(bool, String)>,
 }
 
 impl TradeInvariantPort for MemInvariant {
@@ -116,12 +118,12 @@ impl TradeInvariantPort for MemInvariant {
 /// journal-before-accept failure path.
 #[derive(Default)]
 pub struct RecordingJournal {
-    pub proposals: Mutex<Vec<Proposal>>,
-    pub fail: Mutex<bool>,
+    #[doc = "Proposals."] pub proposals: Mutex<Vec<Proposal>>,
+    #[doc = "Fail."] pub fail: Mutex<bool>,
 }
 
 impl RecordingJournal {
-    pub fn set_fail(&self, fail: bool) {
+    #[doc = "Set fail."] pub fn set_fail(&self, fail: bool) {
         *lock(&self.fail) = fail;
     }
 }
@@ -140,12 +142,12 @@ impl ExecutionJournal for RecordingJournal {
 /// dual-signed-record failure path.
 #[derive(Default)]
 pub struct RecordingSink {
-    pub records: Mutex<Vec<Vec<u8>>>,
-    pub fail: Mutex<bool>,
+    #[doc = "Records."] pub records: Mutex<Vec<Vec<u8>>>,
+    #[doc = "Fail."] pub fail: Mutex<bool>,
 }
 
 impl RecordingSink {
-    pub fn set_fail(&self, fail: bool) {
+    #[doc = "Set fail."] pub fn set_fail(&self, fail: bool) {
         *lock(&self.fail) = fail;
     }
 }

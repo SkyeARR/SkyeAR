@@ -1,3 +1,6 @@
+//! UTXO routing. An empty transaction is not broadcast. A non-empty signed transaction still can be, if a caller supplies one.
+//!
+//! Posture: An empty or refused transaction is not broadcast. A caller that supplies a non-empty signed transaction can still broadcast. skye uses the memory factories, which refuse, and does not take that path.
 #![forbid(unsafe_code)]
 
 pub mod utxo_rpc_adapter;

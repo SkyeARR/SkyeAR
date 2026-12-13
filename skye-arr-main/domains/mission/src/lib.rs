@@ -1,3 +1,6 @@
+//! Mission runner. A dry run journals and returns. A live mission is refused until a runner is explicitly configured.
+//!
+//! Posture: The mission binary refuses a live run before this runner. A dry run journals and returns. This library does not open a sandbox by itself.
 #![forbid(unsafe_code)]
 
 pub mod mission_runner;

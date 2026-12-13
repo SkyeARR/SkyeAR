@@ -1,3 +1,6 @@
+//! Regime and short-trend observations. This crate does not submit an order.
+//!
+//! Posture: Regime and trend observations. This crate does not submit an order. skye does not call it. It cannot see a future bar unless the caller hands it one.
 #![forbid(unsafe_code)]
 
 pub mod regime_detector;

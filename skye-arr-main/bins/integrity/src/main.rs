@@ -25,6 +25,8 @@
 //! after confinement. Set `SKYE_HEARTBEAT_PATH` to a fifo the supervisor
 //! already has open for reading; absence of further writes is the liveness
 //! signal. This process does not signal the supervisor to claim it is alive.
+//!
+//! Posture: keygen, trap, and baseline are not Landlock-confined. check and watch ask the adapter to confine. This process does not trade. FS_APPEND_FL is not required at check time.
 
 #![forbid(unsafe_code)]
 #![deny(rust_2018_idioms)]

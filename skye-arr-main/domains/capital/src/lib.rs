@@ -1,3 +1,6 @@
+//! Positions, evaluations, and nonces held by the desk. Mutations are journaled and fail closed on overflow or capacity.
+//!
+//! Posture: Journaled positions and nonces. Overflow fails closed. skye does not load this tracker. Desk live capital is refused in desk.rs, which does not call this crate.
 #![forbid(unsafe_code)]
 
 pub mod runtime_state;

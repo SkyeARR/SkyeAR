@@ -22,6 +22,8 @@
 //! universal router. This rewrite uses chain-neutral names while retaining the
 //! optional staking and liquid-staking-token operations as explicit capabilities.
 //! No private key, mnemonic, or signing secret is accepted by this interface.
+//!
+//! Posture: Interface derived from the Bitcoin face document. Persisting an idempotency key is a requirement stated for a future broadcaster. This file does not broadcast, and skye does not call it.
 
 use std::error::Error;
 use std::fmt;
@@ -29,7 +31,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-pub type ChainFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ChainError>> + Send + 'a>>;
+#[doc = "Chain Future."] pub type ChainFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ChainError>> + Send + 'a>>;
 
 /// Non-negative amount in a token's smallest unit.
 ///
@@ -39,12 +41,12 @@ pub type ChainFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ChainError>>
 pub type AtomicAmount = u128;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub struct Address(String);
+#[doc = "Address."] pub struct Address(String);
 
 impl Address {
-    pub const MAX_LEN: usize = 256;
+    #[doc = "MAX LEN."] pub const MAX_LEN: usize = 256;
 
-    pub fn parse(value: impl Into<String>) -> Result<Self, ChainError> {
+    #[doc = "Parse."] pub fn parse(value: impl Into<String>) -> Result<Self, ChainError> {
         let value = value.into();
         let trimmed = value.trim();
         if trimmed.is_empty() || trimmed.len() > Self::MAX_LEN {
@@ -56,16 +58,16 @@ impl Address {
         Ok(Self(trimmed.to_owned()))
     }
 
-    pub fn as_str(&self) -> &str { &self.0 }
+    #[doc = "As str."] pub fn as_str(&self) -> &str { &self.0 }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub struct TransactionId(String);
+#[doc = "Transaction Id."] pub struct TransactionId(String);
 
 impl TransactionId {
-    pub const MAX_LEN: usize = 256;
+    #[doc = "MAX LEN."] pub const MAX_LEN: usize = 256;
 
-    pub fn parse(value: impl Into<String>) -> Result<Self, ChainError> {
+    #[doc = "Parse."] pub fn parse(value: impl Into<String>) -> Result<Self, ChainError> {
         let value = value.into();
         let trimmed = value.trim();
         if trimmed.is_empty() || trimmed.len() > Self::MAX_LEN {
@@ -77,45 +79,45 @@ impl TransactionId {
         Ok(Self(trimmed.to_owned()))
     }
 
-    pub fn as_str(&self) -> &str { &self.0 }
+    #[doc = "As str."] pub fn as_str(&self) -> &str { &self.0 }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub enum AssetId {
-    Native,
-    Token(Address),
+#[doc = "Asset Id."] pub enum AssetId {
+    #[doc = "Native."] Native,
+    #[doc = "Token."] Token(Address),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TradeSide { Buy, Sell }
+#[doc = "Trade Side."] pub enum TradeSide { #[doc = "Buy."] Buy, #[doc = "Sell."] Sell }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SlippageBps(u16);
+#[doc = "Slippage Bps."] pub struct SlippageBps(u16);
 
 impl SlippageBps {
     /// A deliberately conservative default ceiling. Applications may enforce a
     /// lower limit before constructing requests.
     pub const MAX: u16 = 5_000;
 
-    pub fn new(value: u16) -> Result<Self, ChainError> {
+    #[doc = "New."] pub fn new(value: u16) -> Result<Self, ChainError> {
         if value > Self::MAX {
             return Err(ChainError::invalid_input("slippage exceeds 5,000 basis points"));
         }
         Ok(Self(value))
     }
 
-    pub fn get(self) -> u16 { self.0 }
+    #[doc = "Get."] pub fn get(self) -> u16 { self.0 }
 }
 
 #[derive(Clone, Debug)]
-pub struct TokenMetadata {
-    pub symbol: String,
-    pub decimals: u8,
-    pub name: String,
+#[doc = "Token Metadata."] pub struct TokenMetadata {
+    #[doc = "Symbol."] pub symbol: String,
+    #[doc = "Decimals."] pub decimals: u8,
+    #[doc = "Name."] pub name: String,
 }
 
 impl TokenMetadata {
-    pub fn validate(self) -> Result<Self, ChainError> {
+    #[doc = "Validate."] pub fn validate(self) -> Result<Self, ChainError> {
         if self.symbol.trim().is_empty() || self.symbol.len() > 32 {
             return Err(ChainError::invalid_response("invalid token symbol"));
         }
@@ -127,15 +129,15 @@ impl TokenMetadata {
 }
 
 #[derive(Clone, Debug)]
-pub struct QuoteRequest {
-    pub token_in: AssetId,
-    pub token_out: AssetId,
-    pub amount_in: AtomicAmount,
-    pub slippage: SlippageBps,
+#[doc = "Quote Request."] pub struct QuoteRequest {
+    #[doc = "Token in."] pub token_in: AssetId,
+    #[doc = "Token out."] pub token_out: AssetId,
+    #[doc = "Amount in."] pub amount_in: AtomicAmount,
+    #[doc = "Slippage."] pub slippage: SlippageBps,
 }
 
 impl QuoteRequest {
-    pub fn validate(&self) -> Result<(), ChainError> {
+    #[doc = "Validate."] pub fn validate(&self) -> Result<(), ChainError> {
         if self.amount_in == 0 { return Err(ChainError::invalid_input("amount_in must be positive")); }
         if self.token_in == self.token_out { return Err(ChainError::invalid_input("input and output assets must differ")); }
         Ok(())
@@ -143,18 +145,18 @@ impl QuoteRequest {
 }
 
 #[derive(Clone, Debug)]
-pub struct Quote {
-    pub amount_out: AtomicAmount,
-    pub amount_out_min: AtomicAmount,
-    pub price_impact_bps: u32,
-    pub route: String,
+#[doc = "Quote."] pub struct Quote {
+    #[doc = "Amount out."] pub amount_out: AtomicAmount,
+    #[doc = "Amount out min."] pub amount_out_min: AtomicAmount,
+    #[doc = "Price impact bps."] pub price_impact_bps: u32,
+    #[doc = "Route."] pub route: String,
     /// Monotonic validity period supplied by the adapter. Callers must reject
     /// quotes after this duration; wall-clock timestamps are intentionally avoided.
     pub valid_for: Duration,
 }
 
 impl Quote {
-    pub fn validate(&self) -> Result<(), ChainError> {
+    #[doc = "Validate."] pub fn validate(&self) -> Result<(), ChainError> {
         if self.amount_out == 0 || self.amount_out_min == 0 || self.amount_out_min > self.amount_out {
             return Err(ChainError::invalid_response("invalid quote amounts"));
         }
@@ -167,19 +169,19 @@ impl Quote {
 }
 
 #[derive(Clone, Debug)]
-pub struct SwapRequest {
-    pub token_in: AssetId,
-    pub token_out: AssetId,
-    pub amount_in: AtomicAmount,
-    pub amount_out_min: AtomicAmount,
-    pub slippage: SlippageBps,
-    pub side: TradeSide,
+#[doc = "Swap Request."] pub struct SwapRequest {
+    #[doc = "Token in."] pub token_in: AssetId,
+    #[doc = "Token out."] pub token_out: AssetId,
+    #[doc = "Amount in."] pub amount_in: AtomicAmount,
+    #[doc = "Amount out min."] pub amount_out_min: AtomicAmount,
+    #[doc = "Slippage."] pub slippage: SlippageBps,
+    #[doc = "Side."] pub side: TradeSide,
     /// Optional idempotency key generated by the caller and persisted before use.
     pub idempotency_key: String,
 }
 
 impl SwapRequest {
-    pub fn validate(&self) -> Result<(), ChainError> {
+    #[doc = "Validate."] pub fn validate(&self) -> Result<(), ChainError> {
         if self.amount_in == 0 || self.amount_out_min == 0 {
             return Err(ChainError::invalid_input("swap amounts must be positive"));
         }
@@ -194,85 +196,85 @@ impl SwapRequest {
 }
 
 #[derive(Clone, Debug)]
-pub struct SwapReceipt {
-    pub transaction_id: TransactionId,
-    pub amount_in: AtomicAmount,
-    pub amount_out: AtomicAmount,
+#[doc = "Swap Receipt."] pub struct SwapReceipt {
+    #[doc = "Transaction id."] pub transaction_id: TransactionId,
+    #[doc = "Amount in."] pub amount_in: AtomicAmount,
+    #[doc = "Amount out."] pub amount_out: AtomicAmount,
     /// Estimated or observed fee expressed in native atomic units. Integer units
     /// avoid the precision loss present in the source's JavaScript `number`.
     pub fee_native_atomic: AtomicAmount,
 }
 
 #[derive(Clone, Debug)]
-pub struct FeeData {
-    pub fee_rate: AtomicAmount,
-    pub priority_rate: AtomicAmount,
+#[doc = "Fee Data."] pub struct FeeData {
+    #[doc = "Fee rate."] pub fee_rate: AtomicAmount,
+    #[doc = "Priority rate."] pub priority_rate: AtomicAmount,
 }
 
 #[derive(Clone, Debug)]
-pub struct Confirmation {
-    pub success: bool,
-    pub block_number: u64,
-    pub fee_units_used: AtomicAmount,
+#[doc = "Confirmation."] pub struct Confirmation {
+    #[doc = "Success."] pub success: bool,
+    #[doc = "Block number."] pub block_number: u64,
+    #[doc = "Fee units used."] pub fee_units_used: AtomicAmount,
 }
 
 #[derive(Clone, Debug)]
-pub enum ApprovalOutcome {
-    AlreadySufficient,
-    Submitted(TransactionId),
-    Unsupported,
+#[doc = "Approval Outcome."] pub enum ApprovalOutcome {
+    #[doc = "Already Sufficient."] AlreadySufficient,
+    #[doc = "Submitted."] Submitted(TransactionId),
+    #[doc = "Unsupported."] Unsupported,
 }
 
 #[derive(Clone, Debug)]
-pub struct StakeReceipt {
-    pub transaction_id: TransactionId,
-    pub amount_in: AtomicAmount,
+#[doc = "Stake Receipt."] pub struct StakeReceipt {
+    #[doc = "Transaction id."] pub transaction_id: TransactionId,
+    #[doc = "Amount in."] pub amount_in: AtomicAmount,
 }
 
 #[derive(Clone, Debug)]
-pub struct LiquidStakeSwapRequest {
-    pub token_address: Address,
-    pub amount_in: AtomicAmount,
-    pub amount_out_min: AtomicAmount,
-    pub idempotency_key: String,
+#[doc = "Liquid Stake Swap Request."] pub struct LiquidStakeSwapRequest {
+    #[doc = "Token address."] pub token_address: Address,
+    #[doc = "Amount in."] pub amount_in: AtomicAmount,
+    #[doc = "Amount out min."] pub amount_out_min: AtomicAmount,
+    #[doc = "Idempotency key."] pub idempotency_key: String,
 }
 
 #[derive(Clone, Debug)]
-pub struct LiquidStakeSwapReceipt {
-    pub transaction_id: TransactionId,
-    pub amount_in: AtomicAmount,
-    pub amount_out_min: AtomicAmount,
-    pub route: String,
+#[doc = "Liquid Stake Swap Receipt."] pub struct LiquidStakeSwapReceipt {
+    #[doc = "Transaction id."] pub transaction_id: TransactionId,
+    #[doc = "Amount in."] pub amount_in: AtomicAmount,
+    #[doc = "Amount out min."] pub amount_out_min: AtomicAmount,
+    #[doc = "Route."] pub route: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput,
-    InvalidResponse,
-    Misconfigured,
-    Unavailable,
-    Timeout,
-    Unsupported,
-    Rejected,
-    Internal,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput,
+    #[doc = "Invalid Response."] InvalidResponse,
+    #[doc = "Misconfigured."] Misconfigured,
+    #[doc = "Unavailable."] Unavailable,
+    #[doc = "Timeout."] Timeout,
+    #[doc = "Unsupported."] Unsupported,
+    #[doc = "Rejected."] Rejected,
+    #[doc = "Internal."] Internal,
 }
 
 #[derive(Clone, Debug)]
-pub struct ChainError {
-    pub kind: ErrorKind,
+#[doc = "Chain Error."] pub struct ChainError {
+    #[doc = "Kind."] pub kind: ErrorKind,
     /// Safe, bounded operational message. Never place secrets or signed payloads here.
     pub message: String,
-    pub retryable: bool,
+    #[doc = "Retryable."] pub retryable: bool,
 }
 
 impl ChainError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 1_024 { message.truncate(floor_char_boundary(&message, 1_024)); }
         Self { kind, message, retryable }
     }
-    pub fn invalid_input(message: impl Into<String>) -> Self { Self::new(ErrorKind::InvalidInput, message, false) }
-    pub fn invalid_response(message: impl Into<String>) -> Self { Self::new(ErrorKind::InvalidResponse, message, false) }
+    #[doc = "Invalid input."] pub fn invalid_input(message: impl Into<String>) -> Self { Self::new(ErrorKind::InvalidInput, message, false) }
+    #[doc = "Invalid response."] pub fn invalid_response(message: impl Into<String>) -> Self { Self::new(ErrorKind::InvalidResponse, message, false) }
 }
 
 impl fmt::Display for ChainError {
@@ -290,41 +292,41 @@ impl Error for ChainError {}
 /// - return `Unavailable` for transient balance/price failures rather than
 ///   conflating failure with a legitimate zero value.
 pub trait ChainAdapter: Send + Sync {
-    fn name(&self) -> &str;
-    fn account_address(&self) -> Option<&Address>;
+    #[doc = "Name."] fn name(&self) -> &str;
+    #[doc = "Account address."] fn account_address(&self) -> Option<&Address>;
 
-    fn boot(&self) -> ChainFuture<'_, ()>;
+    #[doc = "Boot."] fn boot(&self) -> ChainFuture<'_, ()>;
 
     /// Human-readable native balance. This is display-only and must not be used
     /// for settlement or transaction construction.
     fn native_balance_display(&self) -> ChainFuture<'_, Option<f64>>;
-    fn native_balance_atomic(&self) -> ChainFuture<'_, Option<AtomicAmount>>;
-    fn token_balance(&self, token: &Address) -> ChainFuture<'_, AtomicAmount>;
-    fn token_metadata(&self, token: &Address) -> ChainFuture<'_, TokenMetadata>;
+    #[doc = "Native balance atomic."] fn native_balance_atomic(&self) -> ChainFuture<'_, Option<AtomicAmount>>;
+    #[doc = "Token balance."] fn token_balance(&self, token: &Address) -> ChainFuture<'_, AtomicAmount>;
+    #[doc = "Token metadata."] fn token_metadata(&self, token: &Address) -> ChainFuture<'_, TokenMetadata>;
 
     /// USD price for display/risk estimation. `None` represents unavailable data;
     /// a legitimate zero is not overloaded as an error sentinel.
     fn native_price_usd(&self) -> ChainFuture<'_, Option<f64>>;
 
-    fn quote(&self, request: QuoteRequest) -> ChainFuture<'_, Quote>;
-    fn execute_swap(&self, request: SwapRequest) -> ChainFuture<'_, SwapReceipt>;
-    fn send_native(
+    #[doc = "Quote."] fn quote(&self, request: QuoteRequest) -> ChainFuture<'_, Quote>;
+    #[doc = "Execute swap."] fn execute_swap(&self, request: SwapRequest) -> ChainFuture<'_, SwapReceipt>;
+    #[doc = "Send native."] fn send_native(
         &self,
         to: Address,
         amount: AtomicAmount,
         idempotency_key: String,
     ) -> ChainFuture<'_, TransactionId>;
 
-    fn fee_data(&self) -> ChainFuture<'_, FeeData>;
-    fn estimate_swap_fee_native_atomic(&self) -> ChainFuture<'_, AtomicAmount>;
-    fn wait_for_confirmation(
+    #[doc = "Fee data."] fn fee_data(&self) -> ChainFuture<'_, FeeData>;
+    #[doc = "Estimate swap fee native atomic."] fn estimate_swap_fee_native_atomic(&self) -> ChainFuture<'_, AtomicAmount>;
+    #[doc = "Wait for confirmation."] fn wait_for_confirmation(
         &self,
         transaction_id: TransactionId,
         confirmations: u32,
         timeout: Duration,
     ) -> ChainFuture<'_, Confirmation>;
 
-    fn ensure_allowance(
+    #[doc = "Ensure allowance."] fn ensure_allowance(
         &self,
         token: Address,
         spender: Address,

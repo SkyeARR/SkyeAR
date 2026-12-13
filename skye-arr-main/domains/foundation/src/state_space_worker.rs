@@ -1,8 +1,14 @@
 //! Runtime-neutral linear state-space estimator worker.
 //!
+//! `lineage` runs one 1×1 tick and then `flush`. The tick is a numeric check.
+//! It is not a price and it does not authorize a trade. Numerical uncertainty
+//! fails closed.
+//!
 //! Performs Kalman prediction and Joseph-form covariance updates behind typed input
 //! and output structures. Thread signaling, shared-memory layout, and telemetry
 //! transport belong to adapters. Numerical uncertainty fails closed.
+//!
+//! Posture: lineage runs one 1x1 tick and then flush. The innovation must be finite. The tick is not a price and not an order.
 
 use std::collections::VecDeque;
 use std::error::Error;
@@ -10,16 +16,16 @@ use std::fmt;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "2.0-rust";
+#[doc = "VERSION."] pub const VERSION: &str = "2.0-rust";
 
 #[derive(Clone, Debug)]
-pub struct WorkerPolicy {
-    pub innovation_history_capacity: usize,
-    pub covariance_history_capacity: usize,
-    pub confidence_history_capacity: usize,
-    pub convergence_trace_threshold: f64,
-    pub decomposition_epsilon: f64,
-    pub maximum_dimension: usize,
+#[doc = "Worker Policy."] pub struct WorkerPolicy {
+    #[doc = "Innovation history capacity."] pub innovation_history_capacity: usize,
+    #[doc = "Covariance history capacity."] pub covariance_history_capacity: usize,
+    #[doc = "Confidence history capacity."] pub confidence_history_capacity: usize,
+    #[doc = "Convergence trace threshold."] pub convergence_trace_threshold: f64,
+    #[doc = "Decomposition epsilon."] pub decomposition_epsilon: f64,
+    #[doc = "Maximum dimension."] pub maximum_dimension: usize,
 }
 impl Default for WorkerPolicy {
     fn default() -> Self {
@@ -33,15 +39,15 @@ impl Default for WorkerPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WorkerStatus { Idle, Computing, Done, Failed, ShuttingDown }
+#[doc = "Worker Status."] pub enum WorkerStatus { #[doc = "Idle."] Idle, #[doc = "Computing."] Computing, #[doc = "Done."] Done, #[doc = "Failed."] Failed, #[doc = "Shutting Down."] ShuttingDown }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StateReadiness { Ready, Error }
+#[doc = "State Readiness."] pub enum StateReadiness { #[doc = "Ready."] Ready, #[doc = "Error."] Error }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind { InvalidInput, Dimension, Singular, NonFinite, ShuttingDown, Poisoned }
+#[doc = "Error Kind."] pub enum ErrorKind { #[doc = "Invalid Input."] InvalidInput, #[doc = "Dimension."] Dimension, #[doc = "Singular."] Singular, #[doc = "Non Finite."] NonFinite, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned }
 #[derive(Clone, Debug)]
-pub struct WorkerError { pub kind: ErrorKind, pub message: String }
+#[doc = "Worker Error."] pub struct WorkerError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String }
 impl WorkerError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self { kind, message: bounded(message.into(), 512) }
     }
 }
@@ -53,22 +59,22 @@ impl fmt::Display for WorkerError {
 impl Error for WorkerError {}
 
 #[derive(Clone, Debug)]
-pub struct Matrix { rows: usize, cols: usize, data: Vec<f64> }
+#[doc = "Matrix."] pub struct Matrix { rows: usize, cols: usize, data: Vec<f64> }
 impl Matrix {
-    pub fn new(rows: usize, cols: usize, data: Vec<f64>) -> Result<Self, WorkerError> {
+    #[doc = "New."] pub fn new(rows: usize, cols: usize, data: Vec<f64>) -> Result<Self, WorkerError> {
         if rows == 0 || cols == 0 || data.len() != rows.saturating_mul(cols)
             || data.iter().any(|value| !value.is_finite()) {
             return Err(WorkerError::new(ErrorKind::InvalidInput, "invalid matrix"));
         }
         Ok(Self { rows, cols, data })
     }
-    pub fn identity(size: usize) -> Self {
+    #[doc = "Identity."] pub fn identity(size: usize) -> Self {
         let mut value = Self { rows: size, cols: size, data: vec![0.0; size * size] };
         for index in 0..size { value[(index, index)] = 1.0; }
         value
     }
-    pub fn rows(&self) -> usize { self.rows }
-    pub fn cols(&self) -> usize { self.cols }
+    #[doc = "Rows."] pub fn rows(&self) -> usize { self.rows }
+    #[doc = "Cols."] pub fn cols(&self) -> usize { self.cols }
     fn transpose(&self) -> Self {
         let mut out = vec![0.0; self.data.len()];
         for row in 0..self.rows { for col in 0..self.cols {
@@ -103,33 +109,33 @@ impl std::ops::Index<(usize,usize)> for Matrix { type Output=f64; fn index(&self
 impl std::ops::IndexMut<(usize,usize)> for Matrix { fn index_mut(&mut self,i:(usize,usize))->&mut Self::Output{&mut self.data[i.0*self.cols+i.1]} }
 
 #[derive(Clone, Debug)]
-pub struct Model { pub a: Matrix, pub b: Matrix, pub c: Matrix, pub d: Matrix, pub q: Matrix, pub r: Matrix }
+#[doc = "Model."] pub struct Model { #[doc = "A."] pub a: Matrix, #[doc = "B."] pub b: Matrix, #[doc = "C."] pub c: Matrix, #[doc = "Model."] pub d: Matrix, #[doc = "Q."] pub q: Matrix, #[doc = "R."] pub r: Matrix }
 #[derive(Clone, Debug)]
-pub struct FilterState { pub estimate: Vec<f64>, pub covariance: Matrix }
+#[doc = "Filter State."] pub struct FilterState { #[doc = "Estimate."] pub estimate: Vec<f64>, #[doc = "Covariance."] pub covariance: Matrix }
 #[derive(Clone, Debug)]
-pub struct TickInput { pub tick_id: u64, pub control: Vec<f64>, pub observation: Vec<f64>, pub wall_ms: u64 }
+#[doc = "Tick Input."] pub struct TickInput { #[doc = "Tick id."] pub tick_id: u64, #[doc = "Control."] pub control: Vec<f64>, #[doc = "Observation."] pub observation: Vec<f64>, #[doc = "Wall ms."] pub wall_ms: u64 }
 #[derive(Clone, Debug)]
-pub struct TickOutput {
-    pub tick_id: u64, pub prior_estimate: Vec<f64>, pub prior_covariance: Matrix,
-    pub posterior: FilterState, pub innovation_norm: f64, pub covariance_trace: f64,
-    pub filtered_confidence: f64, pub converged: bool, pub readiness: StateReadiness,
-    pub status: WorkerStatus, pub latency_micros: u64, pub wall_ms: u64,
+#[doc = "Tick Output."] pub struct TickOutput {
+    #[doc = "Tick id."] pub tick_id: u64, #[doc = "Prior estimate."] pub prior_estimate: Vec<f64>, #[doc = "Prior covariance."] pub prior_covariance: Matrix,
+    #[doc = "Posterior."] pub posterior: FilterState, #[doc = "Innovation norm."] pub innovation_norm: f64, #[doc = "Covariance trace."] pub covariance_trace: f64,
+    #[doc = "Filtered confidence."] pub filtered_confidence: f64, #[doc = "Converged."] pub converged: bool, #[doc = "Readiness."] pub readiness: StateReadiness,
+    #[doc = "Status."] pub status: WorkerStatus, #[doc = "Latency micros."] pub latency_micros: u64, #[doc = "Wall ms."] pub wall_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub struct WorkerTelemetry { pub innovation: VecDeque<(u64,f64)>, pub covariance_trace: VecDeque<(u64,f64)>, pub confidence: VecDeque<(u64,f64)> }
+#[doc = "Worker Telemetry."] pub struct WorkerTelemetry { #[doc = "Innovation."] pub innovation: VecDeque<(u64,f64)>, #[doc = "Covariance trace."] pub covariance_trace: VecDeque<(u64,f64)>, #[doc = "Confidence."] pub confidence: VecDeque<(u64,f64)> }
 #[derive(Clone, Debug)]
-pub struct WorkerSnapshot { pub state: FilterState, pub status: WorkerStatus, pub readiness: StateReadiness, pub last_tick_wall_ms: Option<u64>, pub telemetry: WorkerTelemetry }
+#[doc = "Worker Snapshot."] pub struct WorkerSnapshot { #[doc = "State."] pub state: FilterState, #[doc = "Status."] pub status: WorkerStatus, #[doc = "Readiness."] pub readiness: StateReadiness, #[doc = "Last tick wall ms."] pub last_tick_wall_ms: Option<u64>, #[doc = "Telemetry."] pub telemetry: WorkerTelemetry }
 
 struct Inner { state: FilterState, status: WorkerStatus, readiness: StateReadiness, last_tick_wall_ms: Option<u64>, telemetry: WorkerTelemetry, shutting_down: bool }
-pub struct StateSpaceWorker { model: Model, policy: WorkerPolicy, inner: Mutex<Inner>, started: Instant }
+#[doc = "State Space Worker."] pub struct StateSpaceWorker { model: Model, policy: WorkerPolicy, inner: Mutex<Inner>, started: Instant }
 impl StateSpaceWorker {
-    pub fn new(model: Model, initial: FilterState, policy: WorkerPolicy) -> Result<Self, WorkerError> {
+    #[doc = "New."] pub fn new(model: Model, initial: FilterState, policy: WorkerPolicy) -> Result<Self, WorkerError> {
         validate_model(&model, &initial, &policy)?;
         Ok(Self { model, policy, inner: Mutex::new(Inner { state: initial,
             status: WorkerStatus::Idle, readiness: StateReadiness::Ready,
             last_tick_wall_ms: None, telemetry: WorkerTelemetry { innovation: VecDeque::new(), covariance_trace: VecDeque::new(), confidence: VecDeque::new() }, shutting_down: false }), started: Instant::now() })
     }
-    pub fn process_tick(&self, input: &TickInput) -> Result<TickOutput, WorkerError> {
+    #[doc = "Process tick."] pub fn process_tick(&self, input: &TickInput) -> Result<TickOutput, WorkerError> {
         let started = Instant::now();
         let mut inner = self.inner.lock().map_err(poison)?;
         if inner.shutting_down { return Err(WorkerError::new(ErrorKind::ShuttingDown, "worker is shut down")); }
@@ -160,10 +166,10 @@ impl StateSpaceWorker {
         let estimate=posterior_x.data.clone(); let confidence=confidence(&estimate); let innovation_norm=innovation.data.iter().map(|v|v*v).sum::<f64>().sqrt();
         Ok(TickOutput{tick_id:input.tick_id,prior_estimate:x_pred.data,prior_covariance:p_pred,posterior:FilterState{estimate,covariance:posterior_p},innovation_norm,covariance_trace:trace,filtered_confidence:confidence,converged:trace<self.policy.convergence_trace_threshold,readiness:StateReadiness::Ready,status:WorkerStatus::Done,latency_micros:micros(started.elapsed()),wall_ms:wall_ms()})
     }
-    pub fn reset(&self)->Result<(),WorkerError>{let mut inner=self.inner.lock().map_err(poison)?;if inner.shutting_down{return Err(WorkerError::new(ErrorKind::ShuttingDown,"worker is shut down"));}inner.state.estimate.fill(0.0);inner.state.covariance=Matrix::identity(inner.state.estimate.len());inner.telemetry.innovation.clear();inner.telemetry.covariance_trace.clear();inner.telemetry.confidence.clear();inner.status=WorkerStatus::Idle;inner.readiness=StateReadiness::Ready;inner.last_tick_wall_ms=Some(wall_ms());Ok(())}
-    pub fn snapshot(&self)->WorkerSnapshot{let inner=self.inner.lock().unwrap_or_else(|e|e.into_inner());WorkerSnapshot{state:inner.state.clone(),status:inner.status,readiness:inner.readiness,last_tick_wall_ms:inner.last_tick_wall_ms,telemetry:inner.telemetry.clone()}}
-    pub fn flush(&self)->Result<(),WorkerError>{let mut inner=self.inner.lock().map_err(poison)?;inner.shutting_down=true;inner.status=WorkerStatus::ShuttingDown;Ok(())}
-    pub fn uptime_ms(&self)->u64{millis(self.started.elapsed())}
+    #[doc = "Reset."] pub fn reset(&self)->Result<(),WorkerError>{let mut inner=self.inner.lock().map_err(poison)?;if inner.shutting_down{return Err(WorkerError::new(ErrorKind::ShuttingDown,"worker is shut down"));}inner.state.estimate.fill(0.0);inner.state.covariance=Matrix::identity(inner.state.estimate.len());inner.telemetry.innovation.clear();inner.telemetry.covariance_trace.clear();inner.telemetry.confidence.clear();inner.status=WorkerStatus::Idle;inner.readiness=StateReadiness::Ready;inner.last_tick_wall_ms=Some(wall_ms());Ok(())}
+    #[doc = "Snapshot."] pub fn snapshot(&self)->WorkerSnapshot{let inner=self.inner.lock().unwrap_or_else(|e|e.into_inner());WorkerSnapshot{state:inner.state.clone(),status:inner.status,readiness:inner.readiness,last_tick_wall_ms:inner.last_tick_wall_ms,telemetry:inner.telemetry.clone()}}
+    #[doc = "Flush."] pub fn flush(&self)->Result<(),WorkerError>{let mut inner=self.inner.lock().map_err(poison)?;inner.shutting_down=true;inner.status=WorkerStatus::ShuttingDown;Ok(())}
+    #[doc = "Uptime ms."] pub fn uptime_ms(&self)->u64{millis(self.started.elapsed())}
 }
 
 fn validate_model(m:&Model,s:&FilterState,p:&WorkerPolicy)->Result<(),WorkerError>{let n=s.estimate.len();if n==0||n>p.maximum_dimension||s.covariance.rows!=n||s.covariance.cols!=n||m.a.rows!=n||m.a.cols!=n||m.b.rows!=n||m.c.cols!=n||m.q.rows!=n||m.q.cols!=n||m.d.rows!=m.c.rows||m.d.cols!=m.b.cols||m.r.rows!=m.c.rows||m.r.cols!=m.c.rows{return Err(WorkerError::new(ErrorKind::Dimension,"inconsistent model dimensions"));}Ok(())}
