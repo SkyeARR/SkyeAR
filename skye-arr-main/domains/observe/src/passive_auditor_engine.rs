@@ -136,7 +136,7 @@ impl PassiveAuditorEngine {
             if s.shutting_down { return Err(AuditorError("auditor shutting down".into())); }
             if s.auditing { return Err(AuditorError("audit already running".into())); }
             s.auditing = true; s.audits += 1; s.adapters.values().cloned().collect::<Vec<_>>() };
-        let audit_id = self.state.lock().unwrap().audits;
+        let audit_id = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).audits;
         let profile = self.profiles.profile(&self.chain).unwrap_or(ChainProfile {
             minimum_capital_quote_atomic: 100, maximum_drawdown_ppm: 200_000 });
         let mut findings = Vec::new();
@@ -157,13 +157,13 @@ impl PassiveAuditorEngine {
             issues: summary.issues, critical_count: critical.len(), critical_hash: hash,
             audit_ms: latency, wall_ms: wall(), mono_ms: ms(self.started.elapsed()) };
         if self.journal.append(&event,self.policy.journal_timeout).is_err() {
-            let mut s=self.state.lock().unwrap();
+            let mut s=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             s.emergency.push_back(EmergencyEntry { critical_findings: critical, wall_ms: wall() });
             if s.emergency.len() > self.policy.maximum_emergency_entries {
                 while s.emergency.len() > self.policy.retained_after_overflow { s.emergency.pop_front(); }
             }
         }
-        let mut s=self.state.lock().unwrap(); s.latency.push(latency); s.auditing=false;
+        let mut s=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()); s.latency.push(latency); s.auditing=false;
         Ok(AuditReport { findings, summary, latency_ms: latency, audit_id })
     }
     fn audit_one(&self, adapter: &dyn AuditableAdapter, profile: &ChainProfile) -> Vec<Finding> {
@@ -184,9 +184,8 @@ impl PassiveAuditorEngine {
         }} out
     }
     #[doc = "Emergency buffer."] pub fn emergency_buffer(&self)->Vec<EmergencyEntry>{self.state.lock().map(|s|s.emergency.iter().cloned().collect()).unwrap_or_default()}
-    #[doc = "Status."] pub fn status(&self)->AuditorStatus{let s=self.state.lock().unwrap();AuditorStatus{component:"PassiveAuditorEngine",version:VERSION,healthy:s.healthy&&!s.shutting_down,active_chain:self.chain.clone(),registered_adapters:s.adapters.len(),total_audits:s.audits,average_audit_ms_milli:s.latency.mean_milli,emergency_buffer_size:s.emergency.len(),shutting_down:s.shutting_down,uptime_ms:ms(self.started.elapsed()),wall_ms:wall()}}
-    #[doc = "Flush."] pub fn flush(&self)->Result<(),AuditorError>{let adapters={let mut s=self.state.lock().unwrap();if let Some(r)=&s.flush{return r.clone()}s.shutting_down=true;s.adapters.values().cloned().collect::<Vec<_>>()};for a in adapters{let _=a.close(self.policy.audit_timeout);}let s=self.state.lock().unwrap();let event=JournalEvent::Flushed{total_audits:s.audits,emergency_buffer_size:s.emergency.len(),wall_ms:wall(),mono_ms:ms(self.started.elapsed())};drop(s);let r=self.journal.append(&event,self.policy.journal_timeout);self.state.lock().unwrap().flush=Some(r.clone());r}
-}
+    #[doc = "Status."] pub fn status(&self)->AuditorStatus{let s=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());AuditorStatus{component:"PassiveAuditorEngine",version:VERSION,healthy:s.healthy&&!s.shutting_down,active_chain:self.chain.clone(),registered_adapters:s.adapters.len(),total_audits:s.audits,average_audit_ms_milli:s.latency.mean_milli,emergency_buffer_size:s.emergency.len(),shutting_down:s.shutting_down,uptime_ms:ms(self.started.elapsed()),wall_ms:wall()}}
+    #[doc = "Flush."] pub fn flush(&self)->Result<(),AuditorError>{let adapters={let mut s=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());if let Some(r)=&s.flush{return r.clone()}s.shutting_down=true;s.adapters.values().cloned().collect::<Vec<_>>()};for a in adapters{let _=a.close(self.policy.audit_timeout);}let s=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());let event=JournalEvent::Flushed{total_audits:s.audits,emergency_buffer_size:s.emergency.len(),wall_ms:wall(),mono_ms:ms(self.started.elapsed())};drop(s);let r=self.journal.append(&event,self.policy.journal_timeout);self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).flush=Some(r.clone());r}}
 fn finding(adapter:&str,check:&str,severity:Severity,message:&str)->Finding{Finding{adapter:adapter.into(),check:check.into(),severity,message:message.into(),timestamp_wall_ms:wall()}}
 fn summarize(f:&[Finding])->AuditSummary{let mut map=BTreeMap::new();for v in f{*map.entry(format!("{:?}",v.severity)).or_insert(0)+=1;}AuditSummary{total:f.len(),issues:f.iter().filter(|v|v.severity!=Severity::Ok).count(),by_severity:map}}
 fn ms(d:Duration)->u64{d.as_millis().try_into().unwrap_or(u64::MAX)}fn wall()->u64{SystemTime::now().duration_since(UNIX_EPOCH).map(ms).unwrap_or(0)}

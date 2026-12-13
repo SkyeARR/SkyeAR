@@ -179,11 +179,16 @@ fn legacy() -> Result<(), String> {
     for name in adapter_observe::redteam_mcp_adapter::RedteamMcpAdapter::REQUIRED_DEPS {
         red_deps.insert((*name).to_owned(), red_dep.clone() as Arc<dyn adapter_observe::redteam_mcp_adapter::Dependency>);
     }
-    let red = adapter_observe::RedteamMcpAdapter::new(Arc::new(RedJournal { events: Mutex::new(Vec::new()) }))
+    let red_grant = "memory-redteam-grant-not-a-live-key!";
+    let red = adapter_observe::RedteamMcpAdapter::new(
+        Arc::new(RedJournal { events: Mutex::new(Vec::new()) }),
+        red_grant,
+    )
         .map_err(|error| error.0)?;
     red.wire(red_deps).map_err(|error| error.0)?;
-    red.enable_simulation().map_err(|error| error.0)?;
+    red.enable_simulation(red_grant).map_err(|error| error.0)?;
     let shadow = red.submit_shadow_signal(
+        None,
         adapter_observe::redteam_mcp_adapter::Value::Text("memory".into()),
         true,
         None,

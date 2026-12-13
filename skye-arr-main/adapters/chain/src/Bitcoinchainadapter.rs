@@ -22,14 +22,16 @@
 //! a real `TransactionPolicyVerifier` to parse and verify scripts, values, outputs,
 //! absolute/relative timelocks, sighash policy, and network before broadcast. It never
 //! broadcasts PSBT bytes as a raw transaction, never stores RPC credentials, validates
-//! RPC responses and transaction IDs, journals intent before broadcast, bounds all
-//! payloads and timeouts, reports HTLC support only when an injected builder exists,
-//! marks endpoint failures with typed causes, retains failed journal events in a
-//! bounded queue, and makes shutdown terminal and idempotent.
-//!
-//! Posture: When a caller supplies an RPC client and a verified raw transaction, broadcast sends it. skye does not construct this adapter. The historical module name stays. PSBT bytes are not broadcast as a raw transaction.
-
-use std::collections::VecDeque;
+//! RPC responses and transaction IDs, and sends only with a [`JournaledBroadcast`]
+//! token. That token is issued by the journal after a durable intent append, or by
+//! reconcile when the same idempotency key is already durable and not yet completed.
+//! `execute_raw`, `execute_psbt`, and the HTLC lock/redeem/refund paths all use it.
+//! A selector error aborts before any RPC send, including the fallback client.
+//! Payloads and timeouts are bounded. HTLC support is reported only when an injected
+//! builder exists. Endpoint failures are typed. Failed non-broadcast journal events
+//! stay in a bounded queue. Shutdown is terminal and idempotent.
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, VecDeque};
 use std::error::Error;
 use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
@@ -217,6 +219,38 @@ impl Psbt {
     #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), ChainError>;
     #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
         -> Result<(), ChainError>;
+    /// Look up a broadcast idempotency key before any retry. A lost journal
+    /// acknowledgement must resolve here, not by appending a second intent
+    /// and sending again.
+    fn reconcile(&self, key: &[u8; 32], timeout: Duration) -> Result<BroadcastReconcile, ChainError>;
+    /// Append the intent once. A second call for the same key returns the
+    /// existing token and does not write another record.
+    fn commit_intent(&self, key: &[u8; 32], event: &JournalEvent, timeout: Duration)
+        -> Result<JournaledBroadcast, ChainError>;
+    fn commit_completion(&self, key: &[u8; 32], txid: &str, event: &JournalEvent, timeout: Duration)
+        -> Result<(), ChainError>;
+}
+
+/// Proof that a broadcast intent for `key` is durable. `broadcast` will not
+/// send without one. Construct it only from [`Journal::commit_intent`] or
+/// [`Journal::reconcile`].
+#[derive(Clone, Debug)]
+pub struct JournaledBroadcast {
+    key: [u8; 32],
+}
+impl JournaledBroadcast {
+    pub fn issued(key: [u8; 32]) -> Self { Self { key } }
+    pub fn key(&self) -> &[u8; 32] { &self.key }
+}
+
+#[derive(Clone, Debug)]
+pub enum BroadcastReconcile {
+    /// Nothing durable for this key. The caller may append once.
+    Absent,
+    /// The intent is durable and no completion was recorded. Do not append again.
+    Ready(JournaledBroadcast),
+    /// A completion is already durable. Do not send again.
+    Completed { txid: String },
 }
 
 #[derive(Clone, Debug)]
@@ -254,6 +288,9 @@ struct State {
     flush_in_progress: bool,
     flushed: bool,
     emergency: VecDeque<JournalEvent>,
+    /// In-process completions. A retry after a successful send does not call RPC
+    /// again even if the completion journal acknowledgement was lost.
+    sent: HashMap<[u8; 32], Txid>,
 }
 
 #[doc = "Bitcoin Chain Adapter."] pub struct BitcoinChainAdapter<R, S, A, V, J>
@@ -281,7 +318,7 @@ where
         Ok(Self { fallback_rpc, selector, addresses, verifier, journal, htlc,
             config: config.validate()?, state: Mutex::new(State { healthy: true,
                 shutting_down: false, flush_in_progress: false, flushed: false,
-                emergency: VecDeque::new() }), flush_cv: Condvar::new(), started: Instant::now() })
+                emergency: VecDeque::new(), sent: HashMap::new() }), flush_cv: Condvar::new(), started: Instant::now() })
     }
 
     #[doc = "Chain id."] pub fn chain_id(&self) -> &'static str { "bitcoin" }
@@ -295,12 +332,10 @@ where
         self.addresses.normalize(address.trim(), self.config.network)
     }
 
-    #[doc = "Execute raw."] pub fn execute_raw(&self, tx: RawTransaction) -> Result<BroadcastReceipt, ChainError> {
-        self.ensure_running()?;
-        self.journal_first(JournalEvent::RawBroadcastIntent { bytes: tx.0.len(),
-            wall_ms: unix_ms(), monotonic_ms: millis(self.started.elapsed()) })?;
-        self.broadcast(tx)
-    }
+    pub fn execute_raw(&self, tx: RawTransaction) -> Result<BroadcastReceipt, ChainError> {
+        let intent = JournalEvent::RawBroadcastIntent { bytes: tx.0.len(),
+            wall_ms: unix_ms(), monotonic_ms: millis(self.started.elapsed()) };
+        self.send_journaled(tx, intent)    }
 
     #[doc = "Execute psbt."] pub fn execute_psbt(&self, psbt: Psbt, policy: SpendPolicy)
         -> Result<BroadcastReceipt, ChainError>
@@ -309,11 +344,11 @@ where
         validate_policy(&policy)?;
         let verified = self.verifier.verify_and_finalize(&psbt, &policy,
             self.config.network, self.config.broadcast_timeout)?;
-        self.journal_first(JournalEvent::PsbtBroadcastIntent {
+        let intent = JournalEvent::PsbtBroadcastIntent {
             bytes: psbt.0.len(), policy_digest_hex: verified.policy_digest_hex.clone(),
             fee_sat: verified.fee_sat, lock_time: verified.lock_time,
-            wall_ms: unix_ms(), monotonic_ms: millis(self.started.elapsed()) })?;
-        self.broadcast(verified.raw_transaction)
+            wall_ms: unix_ms(), monotonic_ms: millis(self.started.elapsed()) };
+        self.send_journaled(verified.raw_transaction, intent)
     }
 
     #[doc = "Lock funds."] pub fn lock_funds(&self, request: HtlcLockRequest) -> Result<BroadcastReceipt, ChainError> {
@@ -321,7 +356,9 @@ where
         let builder = self.htlc.as_ref().ok_or_else(||
             ChainError::new(ErrorKind::Unsupported, "HTLC builder is not configured", false))?;
         let verified = builder.lock(request, self.config.broadcast_timeout)?;
-        self.broadcast(verified.raw_transaction)
+        let intent = JournalEvent::RawBroadcastIntent { bytes: verified.raw_transaction.as_bytes().len(),
+            wall_ms: unix_ms(), monotonic_ms: millis(self.started.elapsed()) };
+        self.send_journaled(verified.raw_transaction, intent)
     }
     #[doc = "Redeem funds."] pub fn redeem_funds(&self, request: HtlcRedeemRequest) -> Result<BroadcastReceipt, ChainError> {
         if request.secret.is_empty() || request.secret.len() > 1024 {
@@ -330,33 +367,31 @@ where
         let builder = self.htlc.as_ref().ok_or_else(||
             ChainError::new(ErrorKind::Unsupported, "HTLC builder is not configured", false))?;
         let verified = builder.redeem(request, self.config.broadcast_timeout)?;
-        self.broadcast(verified.raw_transaction)
+        let intent = JournalEvent::RawBroadcastIntent { bytes: verified.raw_transaction.as_bytes().len(),
+            wall_ms: unix_ms(), monotonic_ms: millis(self.started.elapsed()) };
+        self.send_journaled(verified.raw_transaction, intent)
     }
     #[doc = "Refund funds."] pub fn refund_funds(&self, request: HtlcRefundRequest) -> Result<BroadcastReceipt, ChainError> {
         let builder = self.htlc.as_ref().ok_or_else(||
             ChainError::new(ErrorKind::Unsupported, "HTLC builder is not configured", false))?;
         let verified = builder.refund(request, self.config.broadcast_timeout)?;
-        self.broadcast(verified.raw_transaction)
+        let intent = JournalEvent::RawBroadcastIntent { bytes: verified.raw_transaction.as_bytes().len(),
+            wall_ms: unix_ms(), monotonic_ms: millis(self.started.elapsed()) };
+        self.send_journaled(verified.raw_transaction, intent)
     }
 
-    #[doc = "Estimate fee."] pub fn estimate_fee(&self) -> FeeEstimate {
-        let rpc = self.selector.select_for_execution("bitcoin").ok();
-        let result = rpc.as_ref().map(|client| client.estimate_smart_fee(
-            self.config.confirmation_target_blocks, self.config.rpc_timeout));
-        match result {
-            Some(Ok(value)) if value.sat_per_vb > 0 && value.sat_per_vb <= self.config.max_fee_sat_vb =>
-                FeeEstimate { sat_per_vb: value.sat_per_vb, confidence: "rpc", strategy: "estimatesmartfee" },
-            _ => FeeEstimate { sat_per_vb: self.config.fallback_fee_sat_vb,
-                confidence: "fallback", strategy: "static" },
-        }
+    pub fn estimate_fee(&self) -> Result<FeeEstimate, ChainError> {
+        let rpc = self.selector.select_for_execution("bitcoin")?;
+        let value = rpc.estimate_smart_fee(
+            self.config.confirmation_target_blocks, self.config.rpc_timeout)?;
+        if value.sat_per_vb == 0 || value.sat_per_vb > self.config.max_fee_sat_vb {
+            return Err(ChainError::new(ErrorKind::Rpc, "fee estimate is outside policy", false));        }
+        Ok(FeeEstimate { sat_per_vb: value.sat_per_vb, confidence: "rpc", strategy: "estimatesmartfee" })
     }
 
-    #[doc = "Health."] pub fn health(&self) -> bool {
-        let rpc = self.selector.select_for_execution("bitcoin").ok();
-        let result = rpc.as_ref().map(|client| client.blockchain_info(self.config.rpc_timeout))
-            .unwrap_or_else(|| self.fallback_rpc.blockchain_info(self.config.rpc_timeout));
-        result.is_ok()
-    }
+    pub fn health(&self) -> Result<(), ChainError> {
+        let rpc = self.selector.select_for_execution("bitcoin")?;
+        rpc.blockchain_info(self.config.rpc_timeout)    }
 
     #[doc = "Execute hop."] pub fn execute_hop(&self, action: &str, correlation_id: &str)
         -> Result<DeferredHop, ChainError>
@@ -402,15 +437,28 @@ where
         result
     }
 
-    fn broadcast(&self, transaction: RawTransaction) -> Result<BroadcastReceipt, ChainError> {
+    fn broadcast(&self, transaction: RawTransaction, proof: &JournaledBroadcast)
+        -> Result<BroadcastReceipt, ChainError>
+    {
         self.ensure_running()?;
+        let key = tx_key(transaction.as_bytes());
+        if proof.key() != &key {
+            return Err(ChainError::new(ErrorKind::PolicyViolation,
+                "broadcast token does not match the transaction", false));
+        }
+        if let Some(txid) = self.state.lock().map_err(poison)?.sent.get(&key).cloned() {
+            return Ok(receipt(txid, 0, "already-broadcast"));
+        }
         let started = Instant::now();
-        let selected = self.selector.select_for_execution("bitcoin");
-        let result = match selected {
-            Ok(client) => client.send_raw_transaction(&transaction, self.config.broadcast_timeout),
-            Err(_) => self.fallback_rpc.send_raw_transaction(&transaction, self.config.broadcast_timeout),
+        // A selector error aborts the send. The fallback client is not a
+        // substitute: calling it here used to broadcast anyway.
+        let _fallback_is_not_a_send_path = &self.fallback_rpc;
+        let _ = _fallback_is_not_a_send_path;
+        let client = match self.selector.select_for_execution("bitcoin") {
+            Ok(client) => client,
+            Err(error) => return Err(error),
         };
-        let txid = match result {
+        let txid = match client.send_raw_transaction(&transaction, self.config.broadcast_timeout) {
             Ok(value) => value,
             Err(error) => {
                 self.selector.mark_failure("bitcoin", if error.kind == ErrorKind::Timeout {
@@ -419,10 +467,38 @@ where
                 return Err(error);
             }
         };
+        self.remember_sent(key, txid.clone())?;
         let latency = millis(started.elapsed());
-        self.journal_first(JournalEvent::BroadcastCompleted { txid: txid.as_str().to_owned(),
-            latency_ms: latency, wall_ms: unix_ms(), monotonic_ms: millis(self.started.elapsed()) })?;
-        Ok(BroadcastReceipt { txid, chain: "bitcoin", status: "broadcast", latency_ms: latency })
+        let _ = self.journal.commit_completion(&key, txid.as_str(), &JournalEvent::BroadcastCompleted {
+            txid: txid.as_str().to_owned(), latency_ms: latency, wall_ms: unix_ms(),
+            monotonic_ms: millis(self.started.elapsed()) }, self.config.journal_timeout);
+        Ok(receipt(txid, latency, "broadcast"))
+    }
+
+    fn send_journaled(&self, transaction: RawTransaction, intent: JournalEvent)
+        -> Result<BroadcastReceipt, ChainError>
+    {
+        let key = tx_key(transaction.as_bytes());
+        if let Some(txid) = self.state.lock().map_err(poison)?.sent.get(&key).cloned() {
+            return Ok(receipt(txid, 0, "already-broadcast"));
+        }
+        let token = match self.journal.reconcile(&key, self.config.journal_timeout)? {
+            BroadcastReconcile::Completed { txid } => {
+                let txid = Txid::parse(txid)?;
+                self.remember_sent(key, txid.clone())?;
+                return Ok(receipt(txid, 0, "already-broadcast"));
+            }
+            BroadcastReconcile::Ready(token) => token,
+            BroadcastReconcile::Absent => {
+                self.journal.commit_intent(&key, &intent, self.config.journal_timeout)?
+            }
+        };
+        self.broadcast(transaction, &token)
+    }
+
+    fn remember_sent(&self, key: [u8; 32], txid: Txid) -> Result<(), ChainError> {
+        self.state.lock().map_err(poison)?.sent.insert(key, txid);
+        Ok(())
     }
 
     fn journal_first(&self, event: JournalEvent) -> Result<(), ChainError> {
@@ -465,6 +541,10 @@ fn validate_identifier(value: &str, max: usize) -> Result<(), ChainError> {
         Err(ChainError::invalid("identifier is empty, oversized, or contains controls"))
     } else { Ok(()) }
 }
+fn tx_key(bytes: &[u8]) -> [u8; 32] { Sha256::digest(bytes).into() }
+fn receipt(txid: Txid, latency_ms: u64, status: &'static str) -> BroadcastReceipt {
+    BroadcastReceipt { txid, chain: "bitcoin", status, latency_ms }
+}
 fn char_boundary(value: &str, max: usize) -> usize {
     let mut n = max.min(value.len()); while !value.is_char_boundary(n) { n -= 1; } n
 }
@@ -473,3 +553,175 @@ fn poison<T>(_e: std::sync::PoisonError<T>) -> ChainError {
 }
 fn millis(duration: Duration) -> u64 { u64::try_from(duration.as_millis()).unwrap_or(u64::MAX) }
 fn unix_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(millis).unwrap_or(0) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingRpc { calls: AtomicUsize }
+    impl CountingRpc { fn new() -> Self { Self { calls: AtomicUsize::new(0) } } fn calls(&self) -> usize { self.calls.load(Ordering::Relaxed) } }
+    impl BitcoinRpc for CountingRpc {
+        fn send_raw_transaction(&self, _: &RawTransaction, _: Duration) -> Result<Txid, ChainError> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            Txid::parse("ab".repeat(32))
+        }
+        fn estimate_smart_fee(&self, _: u16, _: Duration) -> Result<RpcFeeEstimate, ChainError> {
+            Ok(RpcFeeEstimate { sat_per_vb: 5 })
+        }
+        fn blockchain_info(&self, _: Duration) -> Result<(), ChainError> { Ok(()) }
+    }
+
+    struct FailSelect;
+    impl RpcSelector for FailSelect {
+        fn select_for_execution(&self, _: &str) -> Result<Arc<dyn BitcoinRpc>, ChainError> {
+            Err(ChainError::new(ErrorKind::Rpc, "selector unavailable", false))
+        }
+        fn mark_failure(&self, _: &str, _: EndpointFailure) {}
+    }
+    struct FixedSelect { rpc: Arc<CountingRpc> }
+    impl RpcSelector for FixedSelect {
+        fn select_for_execution(&self, _: &str) -> Result<Arc<dyn BitcoinRpc>, ChainError> {
+            Ok(self.rpc.clone())
+        }
+        fn mark_failure(&self, _: &str, _: EndpointFailure) {}
+    }
+
+    struct NoAddr;
+    impl AddressCodec for NoAddr {
+        fn normalize(&self, value: &str, _: BitcoinNetwork) -> Result<BitcoinAddress, ChainError> {
+            Ok(BitcoinAddress(value.to_owned()))
+        }
+    }
+    struct NoVerify;
+    impl TransactionPolicyVerifier for NoVerify {
+        fn verify_and_finalize(&self, _: &Psbt, _: &SpendPolicy, _: BitcoinNetwork, _: Duration)
+            -> Result<VerifiedTransaction, ChainError>
+        { Err(ChainError::invalid("unused")) }
+    }
+
+    struct MemJournal {
+        intents: Mutex<HashMap<[u8; 32], u32>>,
+        completions: Mutex<HashMap<[u8; 32], String>>,
+        drop_ack: Mutex<bool>,
+        fail_closed: Mutex<bool>,
+    }
+    impl MemJournal {
+        fn new() -> Self {
+            Self { intents: Mutex::new(HashMap::new()), completions: Mutex::new(HashMap::new()),
+                drop_ack: Mutex::new(false), fail_closed: Mutex::new(false) }
+        }
+        fn intent_writes(&self) -> u32 {
+            self.intents.lock().unwrap_or_else(|e| e.into_inner()).values().sum()
+        }
+    }
+    impl Journal for MemJournal {
+        fn log(&self, _: &JournalEvent, _: Duration) -> Result<(), ChainError> { Ok(()) }
+        fn persist_emergency_atomic(&self, _: &[JournalEvent], _: Duration) -> Result<(), ChainError> { Ok(()) }
+        fn reconcile(&self, key: &[u8; 32], _: Duration) -> Result<BroadcastReconcile, ChainError> {
+            let done = self.completions.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(txid) = done.get(key) {
+                return Ok(BroadcastReconcile::Completed { txid: txid.clone() });
+            }
+            drop(done);
+            let intents = self.intents.lock().unwrap_or_else(|e| e.into_inner());
+            if intents.contains_key(key) {
+                Ok(BroadcastReconcile::Ready(JournaledBroadcast::issued(*key)))
+            } else {
+                Ok(BroadcastReconcile::Absent)
+            }
+        }
+        fn commit_intent(&self, key: &[u8; 32], _: &JournalEvent, _: Duration)
+            -> Result<JournaledBroadcast, ChainError>
+        {
+            if *self.fail_closed.lock().unwrap_or_else(|e| e.into_inner()) {
+                return Err(ChainError::new(ErrorKind::Persistence, "journal down", true));
+            }
+            {
+                let mut intents = self.intents.lock().unwrap_or_else(|e| e.into_inner());
+                if intents.contains_key(key) {
+                    return Ok(JournaledBroadcast::issued(*key));
+                }
+                intents.insert(*key, 1);
+            }
+            if *self.drop_ack.lock().unwrap_or_else(|e| e.into_inner()) {
+                return Err(ChainError::new(ErrorKind::Persistence, "ack lost after durable intent", true));
+            }
+            Ok(JournaledBroadcast::issued(*key))
+        }
+        fn commit_completion(&self, key: &[u8; 32], txid: &str, _: &JournalEvent, _: Duration)
+            -> Result<(), ChainError>
+        {
+            self.completions.lock().unwrap_or_else(|e| e.into_inner()).insert(*key, txid.to_owned());
+            Ok(())
+        }
+    }
+
+    fn tx() -> RawTransaction {
+        match RawTransaction::new(vec![1, 2, 3, 4], 100) {
+            Ok(value) => value,
+            Err(_) => RawTransaction(vec![1, 2, 3, 4]),
+        }
+    }
+
+    fn adapter<S: RpcSelector>(fallback: Arc<CountingRpc>, selector: Arc<S>, journal: Arc<MemJournal>)
+        -> Result<BitcoinChainAdapter<CountingRpc, S, NoAddr, NoVerify, MemJournal>, ChainError>
+    {
+        BitcoinChainAdapter::new(fallback, selector, Arc::new(NoAddr), Arc::new(NoVerify),
+            journal, None, AdapterConfig::default())
+    }
+
+    #[test]
+    fn selector_error_aborts_before_any_rpc_send() {
+        let fallback = Arc::new(CountingRpc::new());
+        let journal = Arc::new(MemJournal::new());
+        let Ok(adapter) = adapter(fallback.clone(), Arc::new(FailSelect), journal.clone()) else {
+            assert_eq!(1, 0, "adapter");
+            return;
+        };
+        assert!(adapter.execute_raw(tx()).is_err());
+        assert_eq!(fallback.calls(), 0);
+        assert_eq!(journal.intent_writes(), 1);
+        assert!(adapter.health().is_err());
+        assert!(adapter.estimate_fee().is_err());
+        assert_eq!(fallback.calls(), 0);
+    }
+
+    #[test]
+    fn journal_error_does_not_send() {
+        let fallback = Arc::new(CountingRpc::new());
+        let selected = Arc::new(CountingRpc::new());
+        let journal = Arc::new(MemJournal::new());
+        *journal.fail_closed.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        let Ok(adapter) = adapter(fallback.clone(), Arc::new(FixedSelect { rpc: selected.clone() }), journal.clone()) else {
+            assert_eq!(1, 0, "adapter");
+            return;
+        };
+        assert!(adapter.execute_raw(tx()).is_err());
+        assert_eq!(fallback.calls(), 0);
+        assert_eq!(selected.calls(), 0);
+        assert_eq!(journal.intent_writes(), 0);
+    }
+
+    #[test]
+    fn retry_after_lost_journal_ack_does_not_append_or_send_twice() {
+        let fallback = Arc::new(CountingRpc::new());
+        let selected = Arc::new(CountingRpc::new());
+        let journal = Arc::new(MemJournal::new());
+        *journal.drop_ack.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        let Ok(adapter) = adapter(fallback.clone(), Arc::new(FixedSelect { rpc: selected.clone() }), journal.clone()) else {
+            assert_eq!(1, 0, "adapter");
+            return;
+        };
+        assert!(adapter.execute_raw(tx()).is_err());
+        assert_eq!(selected.calls(), 0);
+        assert_eq!(journal.intent_writes(), 1);
+        *journal.drop_ack.lock().unwrap_or_else(|e| e.into_inner()) = false;
+        assert!(adapter.execute_raw(tx()).is_ok());
+        assert_eq!(selected.calls(), 1);
+        assert_eq!(fallback.calls(), 0);
+        assert_eq!(journal.intent_writes(), 1);
+        assert!(adapter.execute_raw(tx()).is_ok());
+        assert_eq!(selected.calls(), 1);
+    }
+}

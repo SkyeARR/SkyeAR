@@ -26,6 +26,16 @@ impl DualSigner for TestSigner {
         assert!(msg.starts_with(port_sensory::SENSORY_RECORD_DOMAIN));
         Ok(HybridSignatureHex { ed25519: "ed".into(), ml_dsa_65: "ml".into() })
     }
+    fn verify(&self, msg: &[u8], sig: &HybridSignatureHex) -> Result<(), SensoryError> {
+        if msg.starts_with(port_sensory::SENSORY_RECORD_DOMAIN)
+            && sig.ed25519 == "ed"
+            && sig.ml_dsa_65 == "ml"
+        {
+            Ok(())
+        } else {
+            Err(SensoryError::Signature("test signature rejected".into()))
+        }
+    }
     fn key_id(&self) -> &str {
         "test-key"
     }

@@ -330,6 +330,7 @@ dependencies = [
  "port-chain",
  "port-driving",
  "port-journal",
+ "sha2",
 ]
 
 [[package]]

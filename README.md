@@ -14,6 +14,7 @@
 
 - [What is SkyeAR?](#what-is-skyear)
 - [Status at a glance](#status-at-a-glance)
+- [Closed in this pass](#closed-in-this-pass)
 - [Why SkyeAR?](#why-skyear)
 - [Key features](#key-features)
 - [Architecture](#architecture)
@@ -78,6 +79,28 @@ Research prototype. Crates are publish = false. Three of the five rows are inten
 </table>
 
 A binary that builds is not a live venue. `skye` exits 0 after one closed pass. `mission` exits 2 unless the dry-run files are present. Live order routing stays off.
+
+---
+
+## Closed in this pass
+
+These checks are in the tree. They do not turn the closed pass into live order routing. `skye` still exits 0 only after that closed pass. `mission` still exits 2 unless the dry-run files are present.
+
+**Bitcoin does not send without a durable intent.** [Bitcoinchainadapter.rs](skye-arr-main/adapters/chain/src/Bitcoinchainadapter.rs) broadcasts only with a `JournaledBroadcast` token from `commit_intent` or `reconcile`. `execute_raw`, `execute_psbt`, and the HTLC lock, redeem, and refund paths all use it. A retry after a lost journal acknowledgement does not append a second intent and does not send twice. A selector error returns before any RPC send, including the fallback client.
+
+**Solana does not fall back into a send.** [SolanaChainAdapter.rs](skye-arr-main/adapters/solana/src/SolanaChainAdapter.rs) treats selector failure as abort. The fallback client is not a send path.
+
+**Every API route says whether it needs the operator grant.** [skyear_api.rs](skye-arr-main/domains/gateway/src/skyear_api.rs) parses the method and path into `ApiRoute`, then `route_requires_operator` matches every variant. There is no wildcard. An unknown path is 404. A new handler does not compile until it is marked operator or not.
+
+**Reflector reasons are untrusted text.** [reflector.rs](skye-arr-main/domains/advisory/src/reflector.rs) normalizes a gate reason and keeps it only if it is `gas_fee_too_high` or `unknown`. Any other shape becomes `untrusted`. The proposal text never includes the raw reason.
+
+**An approved `EXECUTE:` section is not a shell.** [dual_persona_agent.rs](skye-arr-main/domains/advisory/src/dual_persona_agent.rs) records the refusal and continues the turn. Model output is not passed to a command.
+
+**A sensory hybrid seal is a token, not a flag the caller sets.** [domains/sensory](skye-arr-main/domains/sensory/src/lib.rs) sets `dual_signed` only with `VerifiedHybrid`. The only constructor calls `verify`.
+
+**The watchdog chain is append-only, and the descriptors are opened first.** [watchdog.rs](skye-arr-main/adapters/integrity/src/watchdog.rs) requires `FS_APPEND_FL` on the chain log before confinement. `check_once` and every `watch` pass fail closed if that flag is gone.
+
+Poisoned mutexes on status and flush paths recover with `into_inner` instead of panicking. That recovers the lock. It does not claim the data is uncorrupted.
 
 ---
 
@@ -656,7 +679,7 @@ Commands below are run from `skye-arr-main/`.
 
 Values are loaded into Zeroizing and nothing is hardcoded. They are still visible to anything that can read the process environment (/proc/<pid>/environ). Prefer a sealed store before any real key lives here. The sensory adapter does not call a chain method; loading these variables does not start a trade.
 
-The API dispatch core (domains/gateway) takes its key and operator grant as ApiPolicy fields, not environment variables. Routes that need the operator grant on top of a normal API key: /gate/resume, /oracle/unlock, /api/agent/mission, /api/evolution/propose, /sensory/alert, /sensory/halt. A normal API key on those routes is rejected.
+The API dispatch core (domains/gateway) takes its key and operator grant as ApiPolicy fields, not environment variables. Routes that need the operator grant on top of a normal API key: /gate/resume, /oracle/unlock, /api/agent/mission, /api/evolution/propose, /sensory/alert, /sensory/halt. A normal API key on those routes is rejected. Classification is exhaustive: `route_requires_operator` has an arm for every route, and an unknown path is 404.
 
 Risk limits, venue allowlists, and model routing are types in the domain crates (RiskPolicy, RunnerPolicy, AgentPolicy, GatePolicy). They are not a documented operator file yet.
 

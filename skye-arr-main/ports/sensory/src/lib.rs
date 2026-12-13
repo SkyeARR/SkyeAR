@@ -65,6 +65,9 @@ pub trait DualSigner: Send + Sync + 'static {
     /// Sign `msg`. The message must already carry the integrity domain
     /// separation prefix; the signer refuses anything else.
     fn sign(&self, msg: &[u8]) -> Result<HybridSignatureHex, SensoryError>;
+    /// Verify a hybrid signature over `msg`. Setting a signed flag is allowed
+    /// only after this returns `Ok`.
+    fn verify(&self, msg: &[u8], sig: &HybridSignatureHex) -> Result<(), SensoryError>;
     /// Identifier of the existing key bundle, for operator display.
     fn key_id(&self) -> &str;
 }
