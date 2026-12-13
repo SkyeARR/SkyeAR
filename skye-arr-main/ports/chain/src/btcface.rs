@@ -22,6 +22,8 @@
 //! universal router. This rewrite uses chain-neutral names while retaining the
 //! optional staking and liquid-staking-token operations as explicit capabilities.
 //! No private key, mnemonic, or signing secret is accepted by this interface.
+//!
+//! Posture: Interface derived from the Bitcoin face document. Persisting an idempotency key is a requirement stated for a future broadcaster. This file does not broadcast, and skye does not call it.
 
 use std::error::Error;
 use std::fmt;

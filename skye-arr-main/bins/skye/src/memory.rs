@@ -4,6 +4,8 @@
 //! `execute` refuse. The only chain call that succeeds is
 //! [`port_chain::ChainExecutor::execute_authorized`], and the safety pipeline
 //! is the only producer of that plan.
+//!
+//! Posture: This is the in-memory boot. send_transaction and execute on these factories must fail. The quality-report SHA-256 is signed with sign_sha256_hybrid before mark_hybrid. Live capital is refused.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};

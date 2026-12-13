@@ -12,6 +12,8 @@
 //! method. A fully journaled and dual-signed outcome may be handed to the
 //! composition root as a [`port_driving::ProposalSource`]; sealing happens
 //! only inside `domain_safety::safety_pipeline`.
+//!
+//! Posture: Regime and risk run before the policy threshold. The decision is journaled before it is visible. This domain does not call a chain method. skye does not evaluate it.
 
 #![forbid(unsafe_code)]
 

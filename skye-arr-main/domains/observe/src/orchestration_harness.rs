@@ -7,6 +7,8 @@
 //!
 //! The harness never exits the process or installs signal handlers. The application
 //! runtime owns scheduling and calls `tick()`, `handle_command()`, and `shutdown()`.
+//!
+//! Posture: Can restart a supervised worker the caller registered. skye does not start this harness. A restart is not a trade and not a broadcast.
 
 use std::collections::VecDeque;
 use std::error::Error;

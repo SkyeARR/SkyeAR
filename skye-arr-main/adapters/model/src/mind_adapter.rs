@@ -3,6 +3,8 @@
 //! All provider-specific endpoint checks, model names, response fields, and exports
 //! have been removed. The adapter depends only on `UniversalMindRouter` and reports
 //! neutral `model-enriched` results.
+//!
+//! Posture: Calls port_model::untrusted_reason before a provider. Matching text stays on the heuristic and is not invoked. skye does not call this adapter. It does not send.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

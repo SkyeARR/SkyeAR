@@ -25,6 +25,8 @@
 //! avoids holding the state lock during I/O, requires atomic durable append through
 //! injected stores, preserves emergency events unless persistence succeeds, uses
 //! monotonic time for live intervals, and makes shutdown terminal and idempotent.
+//!
+//! Posture: Collects bounded metrics. An unused unix_ms remains; it is a duplicate clock and was left in place. skye does not call this file. A metric is not a send.
 
 use std::collections::VecDeque;
 use std::error::Error;

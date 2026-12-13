@@ -4,6 +4,8 @@
 //! injected ports. It keeps secrets inside the signer, uses bounded unroutable-asset
 //! cooldowns, distinguishes structural failures from retryable transport failures,
 //! and records intent before external execution.
+//!
+//! Posture: Asks injected venues for a route. skye does not call it. A quoted route is not an executed swap and not a seal.
 
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;

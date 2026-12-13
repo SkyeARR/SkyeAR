@@ -26,6 +26,8 @@
 //! payloads and timeouts, reports HTLC support only when an injected builder exists,
 //! marks endpoint failures with typed causes, retains failed journal events in a
 //! bounded queue, and makes shutdown terminal and idempotent.
+//!
+//! Posture: When a caller supplies an RPC client and a verified raw transaction, broadcast sends it. skye does not construct this adapter. The historical module name stays. PSBT bytes are not broadcast as a raw transaction.
 
 use std::collections::VecDeque;
 use std::error::Error;

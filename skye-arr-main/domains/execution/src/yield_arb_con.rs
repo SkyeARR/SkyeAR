@@ -11,6 +11,8 @@
 //! excludes timestamps and latency; capital is released when paths terminate; state
 //! mutation and persistence are serialized; dependency timeouts are explicit; and
 //! shutdown is terminal with one shared result.
+//!
+//! Posture: Compares two yields the caller supplies. skye does not call it. A positive spread is not a trade and not live capital.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::error::Error;

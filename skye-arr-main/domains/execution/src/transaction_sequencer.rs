@@ -1,4 +1,6 @@
 //! Chain-agnostic sequential transaction-marker allocator.
+//!
+//! Posture: Allocates the next marker for an account the caller names. skye does not call it. A marker is not a signed transaction and not a broadcast.
 use std::collections::HashMap;use std::error::Error;use std::fmt;use std::sync::{Arc,Condvar,Mutex};use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 #[doc = "VERSION."] pub const VERSION:&str="3.0-rust";
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]#[doc = "Chain Model."] pub enum ChainModel{#[doc = "Account Sequence."] AccountSequence,#[doc = "Utxo Sequence."] UtxoSequence}

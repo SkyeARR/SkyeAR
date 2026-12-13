@@ -1,4 +1,6 @@
 //! CompoundSafetyGate v1.2-rust: fail-closed compound safety decision authority.
+//!
+//! Posture: Fail-closed compound decision. skye does not call it. A true result is not AuthorizedPlan. The pipeline's SafetyAuthority is a separate trait.
 use std::sync::{Arc,Condvar,Mutex};use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 #[doc = "VERSION."] pub const VERSION:&str="1.2-rust";#[doc = "PPM."] pub const PPM:u32=1_000_000;
 #[derive(Clone,Debug)]#[doc = "Gate Policy."] pub struct GatePolicy{#[doc = "Journal timeout."] pub journal_timeout:Duration,#[doc = "Evaluation timeout."] pub evaluation_timeout:Duration,#[doc = "Throttle factor ppm."] pub throttle_factor_ppm:u32}impl Default for GatePolicy{fn default()->Self{Self{journal_timeout:Duration::from_secs(2),evaluation_timeout:Duration::from_secs(5),throttle_factor_ppm:500_000}}}

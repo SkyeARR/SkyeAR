@@ -3,6 +3,8 @@
 //! and testdata/.watched.watchdog_chain. The chain is the tip `check`
 //! trusts. It is outside the watched tree and must be committed with the
 //! baseline. The private key is never written to disk.
+//!
+//! Posture: One-off writer for the committed dual-signed fixture. It is not called by skye. Do not treat a regenerated fixture as an operator baseline unless it is committed and verified.
 
 use adapter_integrity::crypto;
 use adapter_integrity::watchdog::Watchdog;

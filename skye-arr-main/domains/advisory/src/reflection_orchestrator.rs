@@ -12,6 +12,8 @@
 //! the cycle commitment excludes latency and timestamps; circuit state is typed;
 //! shutdown waits for active work and is terminal/idempotent; concurrent flush callers
 //! receive the same result; and there is no singleton global instance.
+//!
+//! Posture: Sequences reflection steps. It does not attest its own work and it does not broadcast. skye does not call it. Desk Reflect is a different path, in desk.rs.
 
 use std::collections::{HashSet, VecDeque};
 use std::error::Error;

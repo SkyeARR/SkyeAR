@@ -4,6 +4,8 @@
 //! `assess_signal` and `get_consciousness_status`. Those calls are not a send.
 //! The dependency implementations refuse method names that contain send,
 //! execute, or broadcast. This adapter does not hold a key.
+//!
+//! Posture: lineage wires the twelve required dependencies in memory and calls assess_signal. Dependencies used at boot refuse method names containing send, execute, or broadcast. This file does not hold a key.
 use std::collections::{BTreeMap,HashMap,VecDeque};use std::sync::{Arc,Mutex};use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 #[doc = "VERSION."] pub const VERSION:&str="1.4-rust";
 #[derive(Clone,Debug)]#[doc = "Value."] pub enum Value{#[doc = "Null."] Null,#[doc = "Bool."] Bool(bool),#[doc = "Integer."] Integer(i128),#[doc = "Text."] Text(String),#[doc = "Array."] Array(Vec<Value>),#[doc = "Object."] Object(BTreeMap<String,Value>)}

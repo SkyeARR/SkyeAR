@@ -3,6 +3,8 @@
 //! All monetary values use unsigned atomic units. Persistence and journaling are
 //! injected ports. Position, pending-evaluation, and nonce mutations use the same
 //! serialized path as capital mutations, preserving the zero-loss invariant.
+//!
+//! Posture: Single-writer, journal-first balances in atomic units. skye does not call it. A mutation here is not a broadcast and not a hybrid signature.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::error::Error;

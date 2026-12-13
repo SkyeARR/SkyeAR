@@ -8,6 +8,8 @@
 //!
 //! Authorities listed on a charter are existing SkyeAR modules. The charter
 //! does not replace them.
+//!
+//! Posture: signed means the SHA-256 digest exists. hybrid_signed is set only by mark_hybrid after the composition root verifies. LiveCapital always returns broadcast_refused. This store does not hold a key.
 
 use std::collections::BTreeMap;
 

@@ -1,4 +1,6 @@
 //! BotPort v2.4-rust: chain-agnostic abstract contract for trading and yield adapters.
+//!
+//! Posture: Abstract trading and yield contract. skye does not construct it. A method on this trait is not live capital.
 use std::collections::BTreeMap;use std::sync::{Arc,Mutex};use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 #[doc = "VERSION."] pub const VERSION:&str="2.4-rust";#[doc = "DEFAULT BOT NAME."] pub const DEFAULT_BOT_NAME:&str="UnknownAdapter";#[doc = "DEFAULT NATIVE SYMBOL."] pub const DEFAULT_NATIVE_SYMBOL:&str="NativeUnit";#[doc = "DEFAULT DECIMALS."] pub const DEFAULT_DECIMALS:u8=18;
 #[derive(Clone,Debug)]#[doc = "Chain Profile."] pub struct ChainProfile{#[doc = "Chain Profile."] pub chain:String,#[doc = "Native symbol."] pub native_symbol:String,#[doc = "Decimals."] pub decimals:u8}impl Default for ChainProfile{fn default()->Self{Self{chain:"unknown".into(),native_symbol:DEFAULT_NATIVE_SYMBOL.into(),decimals:DEFAULT_DECIMALS}}}

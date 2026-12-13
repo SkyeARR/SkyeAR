@@ -2,6 +2,8 @@
 //!
 //! Provides one deterministic formula for confidence-, reputation-, regime-, and
 //! loss-streak-adjusted leverage. Every decision requires a correlation identifier.
+//!
+//! Posture: Proposes a leverage figure from a chain profile the caller supplies. skye does not call it. The figure is not applied to an order here.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::error::Error;

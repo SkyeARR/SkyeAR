@@ -25,6 +25,8 @@
 //! the current observation, mint/action/IDs are validated and bounded, counters use
 //! saturating arithmetic, state capacity is bounded, event names are collision-free,
 //! and shutdown is terminal and idempotent.
+//!
+//! Posture: Can delay and tip a signed submission when a caller wires a submitter. skye does not call it. It does not mint AuthorizedPlan. A tip is not a hybrid signature.
 
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;

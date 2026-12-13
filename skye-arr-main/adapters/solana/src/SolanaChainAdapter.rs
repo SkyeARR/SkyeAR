@@ -26,6 +26,8 @@
 //! bounded emergency queue. The original slot anchor included local monotonic time,
 //! making it unreproducible; this rewrite anchors deterministic payload digest and
 //! slot while recording monotonic time separately. Shutdown is terminal/idempotent.
+//!
+//! Posture: A caller that supplies an RPC client can broadcast and can submit a Jito bundle. skye does not construct this adapter. deterministic_anchor is FNV-1a, a correlation id, not a signature. The historical module name stays.
 
 use std::collections::VecDeque;
 use std::error::Error;

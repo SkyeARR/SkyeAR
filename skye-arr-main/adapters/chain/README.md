@@ -14,3 +14,6 @@ Run from the workspace root (`skye-arr-main/`):
 cargo test -p chain-adapters
 cargo clippy -p chain-adapters --all-targets
 ```
+
+
+Posture: This package does not order a journal write before a chain call. Concrete adapters in this package can broadcast when a caller supplies a client and a transaction. skye does not construct those clients.

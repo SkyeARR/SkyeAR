@@ -25,6 +25,8 @@
 //! responses, fee caps, hold IDs, timestamps, and cache cardinality are validated.
 //! Stale fee fallback is bounded, endpoint credentials are not stored here, journal
 //! failures are retained in a bounded queue, and shutdown is terminal/idempotent.
+//!
+//! Posture: Ethereum identity, address checks, and fee estimates. It does not broadcast unless an injected executor is called, and skye does not inject one. The historical file name stays.
 
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;

@@ -12,6 +12,8 @@
 //! discarded; provider degradation is typed; external callers never receive mutable
 //! ring storage; lifecycle is terminal and idempotent; and UDP transport, hashing,
 //! reconstruction, evidence, and journaling are injected rather than hidden globals.
+//!
+//! Posture: Ingest only. One 1228-byte datagram, loopback by default, wildcard bind refused. Leader signatures are not checked. skye does not bind this socket. The historical module name stays.
 
 use std::collections::VecDeque;
 use std::error::Error;

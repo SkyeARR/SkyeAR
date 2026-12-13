@@ -2,6 +2,8 @@
 //!
 //! Simulates seeded attack scenarios for each proposed trade, gates on survival,
 //! journals learned defenses before applying them, and keeps bounded history/rules.
+//!
+//! Posture: Deterministic challenge of a proposal. It does not approve itself and it does not broadcast. skye does not call it.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::error::Error;

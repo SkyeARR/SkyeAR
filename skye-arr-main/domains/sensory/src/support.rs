@@ -2,6 +2,8 @@
 //! replay, tests, and as reference wiring for the composition root. A
 //! recording journal/sink keeps every event so replay runs are inspectable;
 //! nothing is silently dropped.
+//!
+//! Posture: In-memory port fakes for replay and tests. They are not the composition root skye uses. A recording journal keeps events; it does not send.
 
 #![forbid(unsafe_code)]
 

@@ -15,6 +15,8 @@
 //!
 //! Ed25519 randomness comes from `rand::rngs::OsRng`. ML-DSA-65 key
 //! generation uses the `fips204` crate's own RNG (`default-rng`).
+//!
+//! Posture: sign_sha256_hybrid signs DOMAIN_CTX, a fixed label, and the 32 digest bytes with Ed25519 and ML-DSA-65. The digest stays SHA-256. Private keys are zeroized on drop and are not logged.
 
 use anyhow::{anyhow, bail, Context, Result};
 use ed25519_dalek::{

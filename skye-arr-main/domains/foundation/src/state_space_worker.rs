@@ -7,6 +7,8 @@
 //! Performs Kalman prediction and Joseph-form covariance updates behind typed input
 //! and output structures. Thread signaling, shared-memory layout, and telemetry
 //! transport belong to adapters. Numerical uncertainty fails closed.
+//!
+//! Posture: lineage runs one 1x1 tick and then flush. The innovation must be finite. The tick is not a price and not an order.
 
 use std::collections::VecDeque;
 use std::error::Error;

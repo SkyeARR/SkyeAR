@@ -3,6 +3,8 @@
 //! Preserves the name and public API identity while moving HTTP transport, UUIDs,
 //! authentication secrets, module calls, backtesting, agent missions, exploration,
 //! evolution proposals, clocks, and logging behind explicit ports.
+//!
+//! Posture: REST dispatch. It does not run port_model::untrusted_reason on invoke bodies. skye does not bind this listener. A route that proposes a change does not apply capital by itself.
 
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};

@@ -13,6 +13,8 @@
 //! exhaustion durations; treats zero profit as neutral rather than a loss; makes
 //! transition priority explicit; bounds history and emergency evidence; removes
 //! process-global singleton state; and makes shutdown terminal and idempotent.
+//!
+//! Posture: lineage records one flat outcome and requires Neutral. The size multiplier is not applied to an order. This engine does not send.
 
 use std::collections::VecDeque;
 use std::error::Error;

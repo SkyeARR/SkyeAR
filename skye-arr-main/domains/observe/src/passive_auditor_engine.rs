@@ -2,6 +2,8 @@
 //!
 //! Audits registered adapters without mutating them. Critical findings are hashed
 //! and journaled; failed journal writes are retained in a bounded emergency buffer.
+//!
+//! Posture: Reads adapters and does not mutate them. Critical findings are hashed for the journal. That hash is not Ed25519 + ML-DSA-65. skye does not call it.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};

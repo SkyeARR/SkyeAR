@@ -1,4 +1,6 @@
 //! Account-sequence nonce manager with journal-backed issue and recovery.
+//!
+//! Posture: Issues and recovers an account nonce through a journal. skye does not call it. A nonce is not a signature and not a send.
 use std::collections::HashMap;use std::error::Error;use std::fmt;use std::sync::{Arc,Condvar,Mutex};use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 #[doc = "VERSION."] pub const VERSION:&str="3.0-rust";
 #[derive(Clone,Debug)]#[doc = "Nonce Policy."] pub struct NoncePolicy{#[doc = "Rpc stale after."] pub rpc_stale_after:Duration,#[doc = "Rpc timeout."] pub rpc_timeout:Duration,#[doc = "Pending timeout."] pub pending_timeout:Duration,#[doc = "Journal timeout."] pub journal_timeout:Duration,#[doc = "Max identifier len."] pub max_identifier_len:usize}impl Default for NoncePolicy{fn default()->Self{Self{rpc_stale_after:Duration::from_secs(60),rpc_timeout:Duration::from_secs(10),pending_timeout:Duration::from_secs(10),journal_timeout:Duration::from_secs(2),max_identifier_len:256}}}

@@ -4,6 +4,8 @@
 //! volatility. Uses bounded exponential smoothing, minimum sample requirements, and
 //! explicit transition confirmation to prevent flapping. State persistence and time
 //! are injected; no process-global singleton is exported.
+//!
+//! Posture: Classifies a regime from the samples it is given. skye does not call it. The label is not a trade and not a price.
 
 use std::collections::VecDeque;
 use std::error::Error;

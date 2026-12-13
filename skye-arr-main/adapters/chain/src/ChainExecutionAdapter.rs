@@ -28,6 +28,8 @@
 //! substituting a non-cryptographic standard-library hash. Shutdown remains terminal,
 //! errors are typed, identifiers/configuration are bounded, journal failures are
 //! buffered within strict capacity, and concurrent flush calls share one result.
+//!
+//! Posture: The default broadcast_transaction returns not implemented. A concrete adapter that overrides it can send. The 32-byte digest requirement is collision resistance, not hybrid authenticity. skye only names this type.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::error::Error;

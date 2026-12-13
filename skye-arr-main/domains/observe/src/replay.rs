@@ -25,6 +25,8 @@
 //! price ingestion, treats depth overflow as a mismatch instead of equality, compares
 //! object keys explicitly, rejects non-finite numeric results, bounds decision time,
 //! uses terminal idempotent shutdown, and avoids direct process exit or signal hooks.
+//!
+//! Posture: Replays a JSONL journal through a caller-supplied decision function. skye does not call it. Replay does not submit the original order and must not be treated as a live fill.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::error::Error;

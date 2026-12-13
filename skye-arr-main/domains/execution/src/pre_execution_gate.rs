@@ -3,6 +3,8 @@
 //! Evaluates signals through an ordered fail-closed pipeline. External judgments are
 //! injected as typed guard steps; the gate owns validation, freshness, deduplication,
 //! stage ordering, bounded statistics, journaling, and terminal shutdown.
+//!
+//! Posture: Fail-closed checks on a signal. A pass is not a seal and not a send. skye does not call it.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::error::Error;

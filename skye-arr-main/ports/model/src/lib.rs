@@ -1,4 +1,6 @@
 //! Model-provider contract. The desk does not bundle a live model.
+//!
+//! Posture: untrusted_reason refuses control bytes, injection needles, and secret shapes before a model is called. A paraphrase that avoids the needles is not matched. This port does not send and does not hold a key.
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;

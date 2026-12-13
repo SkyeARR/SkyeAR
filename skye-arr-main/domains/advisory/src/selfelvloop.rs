@@ -31,6 +31,8 @@
 //! with compare-and-set semantics, records application failure explicitly, advances
 //! the evaluation window on all terminal cycle outcomes, bounds dependency latency,
 //! uses monotonic scheduling, and makes shutdown terminal and idempotent.
+//!
+//! Posture: lineage calls run_cycle once and does not call start. Boot expects ProposalUnavailable. compare_and_set is frozen. An Applied disposition fails boot.
 
 use std::collections::{BTreeMap, HashMap};
 use std::error::Error;

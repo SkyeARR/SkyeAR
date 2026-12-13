@@ -2,6 +2,8 @@
 //!
 //! `lineage` boots the three memory chains through this file. They refuse
 //! broadcast. `allow(dead_code)` is unused methods, not an unused file.
+//!
+//! Posture: lineage boots solana, bitcoin, and ethereum as RefusingChain. Those adapters report equity 0 and do not broadcast. allow(dead_code) is unused methods.
 #![allow(dead_code)]
 use std::collections::BTreeMap;use std::sync::{Arc,Mutex};use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 pub(crate) const VERSION:&str="1.3-rust";

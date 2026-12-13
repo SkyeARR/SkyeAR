@@ -9,6 +9,8 @@
 //!
 //! This adapter never calls a chain method. It observes, and it hands
 //! snapshots to the domain; execution stays behind `safety_pipeline`.
+//!
+//! Posture: Exchange client over rustls. Signing uses the existing Ed25519 + ML-DSA-65 bundle. skye does not open this socket. Sensory must not call a chain send from the domain.
 
 #![forbid(unsafe_code)]
 

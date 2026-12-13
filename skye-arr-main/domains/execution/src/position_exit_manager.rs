@@ -4,6 +4,8 @@
 //! volatility and time exits, hard stops, creator risk, migration progress, and
 //! crowding signals. Execution, price discovery, balances, risk monitoring,
 //! persistence, and event delivery are injected ports.
+//!
+//! Posture: Decides an exit from the position it is given. skye does not call it. The decision does not broadcast by itself.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::error::Error;

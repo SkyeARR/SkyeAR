@@ -1,4 +1,6 @@
 //! Runtime-neutral dual-persona mission agent with bounded turn ledger.
+//!
+//! Posture: Untrusted objective, executor text, observer text, and EXECUTE text are not stored and not run. Reflect still requires the exact trimmed APPROVE. This agent is not the desk and skye does not start it.
 use std::collections::VecDeque; use std::sync::{Arc,Mutex}; use std::time::Duration;
 use port_model::untrusted_reason;
 #[doc = "VERSION."] pub const VERSION:&str="4.0-rust";

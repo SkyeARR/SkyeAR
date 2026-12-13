@@ -19,6 +19,8 @@
 //! Runtime characteristics: config and wiring snapshots are O(C + P), where C is the
 //! bounded config size and P is the bounded port count. Port lookup is expected O(1).
 //! Memory is O(C + P).
+//!
+//! Posture: Identity, config, and wiring status for a module. skye does not construct SkyeBase. This file does not sign and does not open a socket.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::error::Error;

@@ -5,6 +5,8 @@
 //! records a canonical transcript commitment, optionally performs a dry run, executes
 //! the mission, and returns a typed exit disposition. The application binary owns CLI
 //! parsing, signal handlers, stderr/stdout, and process termination.
+//!
+//! Posture: Validates a request and a manifest, checks the operator lock, and invokes bootstrap only when that lock passes. skye does not call this runner. It does not broadcast.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::error::Error;

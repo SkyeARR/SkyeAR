@@ -24,6 +24,8 @@
 //! receive deadlines, emergency records are retained until atomic persistence
 //! succeeds, fatal journal failure degrades health instead of calling process exit,
 //! and shutdown is terminal, concurrent-safe, and idempotent.
+//!
+//! Posture: Prepares a transmission. skye does not call it. An unused unix_ms remains and was left in place. This file does not seal a plan. Handing bytes to an injected sender can still send if that sender sends.
 
 use std::collections::VecDeque;
 use std::error::Error;

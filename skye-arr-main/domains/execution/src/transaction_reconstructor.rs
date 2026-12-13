@@ -1,4 +1,6 @@
 //! Chain-neutral serialized-transaction reconstructor.
+//!
+//! Posture: Rebuilds a serialized transaction from parts the caller supplies. skye does not call it. Reconstructing bytes is not broadcasting them.
 use std::sync::Arc;use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 #[doc = "VERSION."] pub const VERSION:&str="1.0-rust";
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]#[doc = "Encoding."] pub enum Encoding{#[doc = "Versioned."] Versioned,#[doc = "Legacy."] Legacy}

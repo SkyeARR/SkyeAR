@@ -1,4 +1,6 @@
 //! Injected high-quality chain connection with fail-closed read semantics.
+//!
+//! Posture: Read path fails closed. Status uses the shared redact_endpoint. A connection object is not a send authority. skye does not open it.
 use std::sync::{Arc,Mutex};use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 #[doc = "VERSION."] pub const VERSION:&str="1.0-rust";
 #[derive(Clone,Debug)]#[doc = "Connection Error."] pub struct ConnectionError(pub String);#[derive(Clone,Debug)]#[doc = "Block Reference."] pub struct BlockReference{#[doc = "Value."] pub value:String,#[doc = "Valid until."] pub valid_until:u64}#[derive(Clone,Debug)]#[doc = "Confirmation."] pub struct Confirmation{#[doc = "Confirmed."] pub confirmed:bool,#[doc = "Detail."] pub detail:String}#[derive(Clone,Debug)]#[doc = "Signature Status."] pub struct SignatureStatus{#[doc = "Confirmation status."] pub confirmation_status:Option<String>,#[doc = "Connection Error."] pub error:Option<String>}

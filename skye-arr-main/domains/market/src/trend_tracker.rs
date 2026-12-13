@@ -10,6 +10,8 @@
 //! uses monotonic time only for uptime. The source claimed Welford slope confidence,
 //! but its implementation used ordinary linear regression and exposed only R-squared;
 //! this rewrite documents and implements the actual behavior.
+//!
+//! Posture: Short-horizon trend from injected points. skye does not call it. It does not look ahead by itself and it does not send.
 
 use std::error::Error;
 use std::fmt;

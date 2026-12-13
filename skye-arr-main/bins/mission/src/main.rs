@@ -1,4 +1,6 @@
 //! Mission process. --dry-run verifies a dual-signed manifest, journals, and returns. Any other mode is a configuration error.
+//!
+//! Posture: Any invocation that is not dry-run with a manifest and a public key exits 2 before a sandbox or a chain client.
 #![forbid(unsafe_code)]
 
 mod dry_run;

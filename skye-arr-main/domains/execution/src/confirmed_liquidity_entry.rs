@@ -4,6 +4,8 @@
 //! for trusted liquidity confirmation, reserves bounded capital, runs metadata and
 //! transaction safety checks, builds an order through a routed execution port,
 //! records intent before broadcast, confirms execution, and registers the position.
+//!
+//! Posture: Waits on a confirmation the caller reports before treating an entry as confirmed. skye does not call it. Confirmation here is not a chain receipt unless the caller fetched one.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::error::Error;

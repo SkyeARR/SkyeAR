@@ -1,4 +1,6 @@
 //! Chain-neutral priority-lane broadcast and escalation strategy.
+//!
+//! Posture: submit calls LaneAdapter::broadcast when a caller supplies an adapter and a non-empty payload. skye does not construct this strategy. Empty payloads are refused. This is not the safety seal.
 use std::collections::{BTreeMap,HashMap};use std::sync::{Arc,Condvar,Mutex};use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 #[doc = "VERSION."] pub const VERSION:&str="2.0-rust";#[doc = "PPM."] pub const PPM:u128=1_000_000;
 #[derive(Clone,Copy,Debug,Eq,PartialEq,Ord,PartialOrd,Hash)]#[doc = "Lane."] pub enum Lane{#[doc = "Slow."] Slow,#[doc = "Normal."] Normal,#[doc = "Fast."] Fast,#[doc = "Urgent."] Urgent}

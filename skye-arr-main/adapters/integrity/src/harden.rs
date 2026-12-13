@@ -34,6 +34,8 @@
 //! that succeeds is `EX_SANDBOX_MISCONFIGURED`. `pidfd_send_signal` is not
 //! notified. It is the only outbound signal path, and Landlock still chooses
 //! the recipient.
+//!
+//! Posture: Landlock for check and watch only, after the ABI registry selects the lane. skye does not call this. MakeDir is handled and not granted.
 
 use crate::abi_registry::{
     self, EX_SANDBOX_MISCONFIGURED, EX_SANDBOX_TOO_OLD, EX_SANDBOX_UNAVAILABLE, Lane, Plan,

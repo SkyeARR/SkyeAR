@@ -137,3 +137,6 @@ Ed25519 + ML-DSA-65 self-test through `CorePqVerifier`, stores one quality
 report, proves live capital is refused, and exits. The self-test is not an
 operator baseline. No vault, no user PII, and no instruction override is
 written into memory.
+
+
+Posture: The five roles store artifacts. They do not chat and they do not send. hybrid_signed is set only after the composition root verifies Ed25519 + ML-DSA-65 over the SHA-256 digest. The desk does not hold that key.

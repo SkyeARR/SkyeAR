@@ -10,6 +10,8 @@
 //! suppressed; dates come from an injected calendar; evidence failures are retained
 //! in a bounded queue; mutation and persistence are serialized; no singleton is
 //! exported; and shutdown is terminal/idempotent with one shared result.
+//!
+//! Posture: Rewrites prompt text under a bound. It does not call a model by itself and it does not send. skye does not call it. Untrusted text is not a grant.
 
 use std::collections::{HashSet, VecDeque};
 use std::error::Error;

@@ -3,6 +3,8 @@
 //! Once triggered, the coordinator atomically blocks new work, journals the halt
 //! before cleanup, runs every registered cleanup handler, records failures, and
 //! returns a typed report. The application runtime owns process termination.
+//!
+//! Posture: Once triggered, new work is blocked and the halt is journaled before cleanup. skye does not construct it. The desk kill switch is desk.rs, which also cannot send.
 
 use std::collections::{HashSet, VecDeque};
 use std::error::Error;

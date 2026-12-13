@@ -12,6 +12,8 @@
 //! native threshold; duplicate trades are suppressed; emotion alerts are injected;
 //! journal failures are retained in a bounded queue; and shutdown is terminal and
 //! idempotent.
+//!
+//! Posture: Tracks obligations the caller records. skye does not call it. It does not pay an obligation and it does not broadcast.
 
 use std::collections::{HashSet, VecDeque};
 use std::error::Error;

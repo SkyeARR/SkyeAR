@@ -1,4 +1,6 @@
 //! Bot surface the desk can query. Methods that are not implemented return not_implemented.
+//!
+//! Posture: Query surface. Methods that are not implemented return not_implemented. This is not a running bot and it does not send.
 #![forbid(unsafe_code)]
 
 pub mod bot_port;

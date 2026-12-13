@@ -3,6 +3,8 @@
 //! Generates bounded causal explanations through an injected inference router.
 //! Hypotheses are journaled before becoming visible. The engine never authorizes
 //! execution and returns no hypotheses when inference, parsing, or journaling fails.
+//!
+//! Posture: Untrusted prompt text returns HypothesisError::invalid and does not call the model. A hypothesis is not a stored edge and not a send. skye does not call this engine.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::error::Error;

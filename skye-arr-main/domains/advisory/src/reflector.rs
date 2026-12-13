@@ -1,4 +1,6 @@
 //! Reflector v1.2-rust: forensic gate-evidence analyzer and temporary policy proposer.
+//!
+//! Posture: Proposes a temporary policy from gate evidence. It does not install that policy and it does not send. skye does not call it.
 use std::collections::{BTreeMap,HashMap};use std::sync::{Arc,Mutex};use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 #[doc = "VERSION."] pub const VERSION:&str="1.2-rust";#[doc = "PPM."] pub const PPM:u128=1_000_000;
 #[derive(Clone,Debug)]#[doc = "Reflector Policy."] pub struct ReflectorPolicy{#[doc = "Minimum samples."] pub minimum_samples:usize,#[doc = "Rejection threshold ppm."] pub rejection_threshold_ppm:u32,#[doc = "Proposal cooldown."] pub proposal_cooldown:Duration,#[doc = "Analysis window."] pub analysis_window:Duration,#[doc = "Minimum regime samples."] pub minimum_regime_samples:usize,#[doc = "Deep sleep duration."] pub deep_sleep_duration:Duration,#[doc = "Journal timeout."] pub journal_timeout:Duration}impl Default for ReflectorPolicy{fn default()->Self{Self{minimum_samples:50,rejection_threshold_ppm:900_000,proposal_cooldown:Duration::from_secs(600),analysis_window:Duration::from_secs(6*3600),minimum_regime_samples:10,deep_sleep_duration:Duration::from_secs(30*60),journal_timeout:Duration::from_secs(2)}}}

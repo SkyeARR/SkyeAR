@@ -3,6 +3,8 @@
 //! `memory::boot` calls `create_all_adapters`. The memory factories refuse
 //! `send_transaction` and `execute`. The dummy types in the unit tests do not
 //! refuse; they are not the boot path. `allow(dead_code)` is unused methods.
+//!
+//! Posture: memory::boot calls create_all_adapters. The unit-test dummies do not refuse send; the memory factories do. This file does not dial a network.
 #![allow(dead_code, unreachable_pub)]
 use std::collections::{BTreeMap,HashMap};use std::sync::{Arc,Mutex};use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 pub(crate) const VERSION:&str="2.3-rust";pub(crate) const DEFAULT_CHAIN:&str="solana";

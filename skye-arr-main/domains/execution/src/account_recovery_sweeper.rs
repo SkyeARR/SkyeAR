@@ -5,6 +5,8 @@
 //! executor, confirms results, and persists completed account identities.
 //!
 //! Scheduling belongs to the application runtime. Call `sweep_once()` periodically.
+//!
+//! Posture: Plans recovery of an empty account. skye does not call it. A plan is not a submitted transaction.
 
 use std::collections::{HashSet, VecDeque};
 use std::error::Error;

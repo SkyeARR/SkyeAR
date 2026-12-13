@@ -2,6 +2,8 @@
 //!
 //! `lineage` wires the hybrid self-test through this file. A skipped or
 //! failed `hybrid-pqc` step fails boot. This manager does not broadcast.
+//!
+//! Posture: lineage requires the hybrid-pqc step to wire. A skip or a failure fails boot. This manager does not broadcast.
 #![allow(dead_code)]
 //!
 //! Runs named integration steps after bootstrap. Each step is isolated, recorded,

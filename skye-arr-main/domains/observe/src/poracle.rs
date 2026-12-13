@@ -24,6 +24,8 @@
 //! symbols/feed values, bounds concurrency and caches, prevents retry storms,
 //! uses integer fixed-point prices, separates monotonic lock time from wall time,
 //! avoids returning zero for operational failures, and makes shutdown terminal.
+//!
+//! Posture: get_price admits the principal before a cache fill. A locked symbol does not read the cache. An unlocked call with no principal can still fall back. That fallback is not a desk lesson. skye does not call this oracle. A price is not a signature.
 
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;

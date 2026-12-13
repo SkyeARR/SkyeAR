@@ -4,6 +4,8 @@
 //! `core_pq` crate or the dashboard. See that file for the lineage note.
 //! The `core-pq` feature is retained so an old `--features core-pq` build
 //! does not fail, and it does not select a second implementation.
+//!
+//! Posture: core_pq_adapter is always compiled. The core-pq feature is an empty alias. This crate does not start the dashboard and does not broadcast.
 #![forbid(unsafe_code)]
 
 pub mod core_mcp_adapter;

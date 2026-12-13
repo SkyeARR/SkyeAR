@@ -8,6 +8,8 @@
 //! This rewrite intentionally separates signal generation from venue-specific swap
 //! construction. It never embeds asset addresses, RPC error strings, decimal scales,
 //! or protocol names.
+//!
+//! Posture: Produces a signal and an execution intent type. It does not seal AuthorizedPlan. skye does not call it. An intent here is not live capital.
 
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;

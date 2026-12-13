@@ -3,6 +3,8 @@
 //! This adapter does not import a domain crate. The `core-pq` feature on
 //! `adapter-observe` stays off: that module names the dashboard, which an
 //! adapter is not allowed to depend on.
+//!
+//! Posture: Verifies hybrid seals. The unit test a_sha256_digest_does_not_verify_under_another_digest checks that a different digest fails. This is not an operator baseline.
 
 use crate::crypto::{verify_hybrid, HybridSignature, PublicBundle};
 use port_safety::{PqcReport, PqcVerifier};

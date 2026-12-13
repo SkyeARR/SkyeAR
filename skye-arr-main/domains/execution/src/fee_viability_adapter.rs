@@ -3,6 +3,8 @@
 //! Evaluates whether an operation's estimated native fee fits both a proportional
 //! value ceiling and an absolute quote-currency ceiling. Estimation and conversion
 //! are delegated to injected ports. Errors fail closed for viability decisions.
+//!
+//! Posture: Compares an estimated fee with ceilings the caller supplies. skye does not call it. A viable fee is not permission to send.
 
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;

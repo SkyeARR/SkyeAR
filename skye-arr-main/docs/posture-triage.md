@@ -5,7 +5,14 @@ owns. It is not a claim that every historical alert is closed on the default
 branch: GitHub keeps an alert open until a scan of `main` no longer reproduces
 it.
 
-## Reorg
+## File posture
+
+Every Rust source and every policy or README in this tree now has a `Posture:`
+line. The line says whether `skye` calls the file and whether a caller who is
+not `skye` can still broadcast. Chain adapters can. The memory factories used
+at boot cannot. SHA-256 is named as a digest wherever a file was using it as
+if it were a signature. Clippy `-D warnings` is still not clean. This pass
+did not rewrite function bodies except the boot path already on this branch.
 
 135 Rust sources were reviewed. They were not moved.
 
@@ -27,8 +34,10 @@ it.
   hybrid signature, and the comment now says that.
 - `domains/observe/src/metrics_e.rs` and `domains/execution/src/transm.rs` each
   keep an unused `unix_ms`. Those are duplicate clocks, not logic worth
-  wiring. Left in place. The rest of the 135 sources were not rewritten in
-  this pass. Rewriting them for appearance would not make them called.
+  wiring. Left in place. Function bodies in the files `lineage` does not call
+  were not rewritten. Each of those files now states, in its own `Posture:`
+  line, that `skye` does not call it and whether some other caller can still
+  broadcast.
 - `desk.rs` stays the event store, the monotonic clock, and the artifact
   budget. The free-text policy that used to live only there is now
   `port_model::untrusted_reason`. The mind router, mind adapter, advisor,
@@ -75,3 +84,6 @@ it.
 | Paraphrase and encoded payloads | maybe | Not matched. Fail closed only when a needle, a secret shape, or a control byte is present. |
 
 Secrets and email-shaped tokens use the same function. They are not written into desk memory and not handed to a provider.
+
+
+Posture: This file is the record of what is still open. A line here is not a claim that GitHub has closed the alert on main.

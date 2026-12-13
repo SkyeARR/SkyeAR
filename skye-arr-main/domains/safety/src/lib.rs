@@ -1,4 +1,6 @@
 //! Stop rules for the desk. A plan is journaled here before it can be sealed, and only a sealed plan may be executed.
+//!
+//! Posture: A plan is journaled here before it can be sealed. memory::boot calls execute once. The other modules in this crate are not called by skye.
 #![forbid(unsafe_code)]
 
 pub mod integrity_verifier;

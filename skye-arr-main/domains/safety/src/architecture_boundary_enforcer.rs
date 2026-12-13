@@ -3,6 +3,8 @@
 //! Scans configured source units and rejects forbidden dependency directions using
 //! pattern-based path rules and forbidden imported symbols. Filesystem traversal,
 //! parsing, journaling, and process termination are external adapters.
+//!
+//! Posture: Rejects forbidden import directions in the sources it is given. skye does not run the scan. A passing scan is not a confinement proof and not a send.
 
 use std::collections::HashSet;
 use std::error::Error;

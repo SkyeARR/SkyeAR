@@ -1,4 +1,6 @@
 //! Pre-emptive chain-aware token-bucket RPC selector.
+//!
+//! Posture: Selects an endpoint with a token bucket. Status text goes through redact_endpoint. Selecting an endpoint is not a broadcast. skye does not call this selector.
 use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};use std::sync::Mutex;
 #[doc = "VERSION."] pub const VERSION:&str="4.0-rust";
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]#[doc = "Purpose."] pub enum Purpose{#[doc = "General."] General,#[doc = "Ingest."] Ingest,#[doc = "Execution."] Execution,#[doc = "Heavy."] Heavy}#[derive(Clone,Copy,Debug,Eq,PartialEq)]#[doc = "Transport Kind."] pub enum TransportKind{#[doc = "Http."] Http,#[doc = "Web Socket."] WebSocket,#[doc = "Shred Udp."] ShredUdp}

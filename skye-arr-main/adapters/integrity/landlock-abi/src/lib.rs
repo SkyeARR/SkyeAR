@@ -2,6 +2,8 @@
 //!
 //! `adapter-integrity` forbids `unsafe`. The version probe is one `syscall`
 //! with a null attribute pointer, which this crate isolates.
+//!
+//! Posture: The only unsafe syscall for the Landlock version probe. adapter-integrity forbids unsafe and calls this crate. A probe is not confinement and not a send.
 
 #![allow(unsafe_code)]
 

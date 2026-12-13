@@ -8,6 +8,8 @@
 //! Complexity: score lookup/update is expected O(1). Eviction is O(W), where W is
 //! bounded by `max_wallets`. Snapshot persistence is O(W). Memory is O(W + I + E),
 //! where I and E are bounded idempotency and emergency-journal capacities.
+//!
+//! Posture: Scores a counterparty from the events it is given. skye does not call it. The score is not an authorization to send.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::error::Error;

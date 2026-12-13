@@ -1,5 +1,7 @@
 //! Minimal execution coordinator: risk and safety authorization precede all writes
 //! and chain calls. An error or rejection at either boundary stops the pipeline.
+//!
+//! Posture: memory::boot calls execute once. seal_authorized is called only here. The memory chain records the plan and does not broadcast. An error at risk or safety stops the pipeline.
 
 pub use port_chain::{seal_authorized, AuthorizedPlan, ChainExecutor};
 pub use port_driving::{PipelineError, Proposal};

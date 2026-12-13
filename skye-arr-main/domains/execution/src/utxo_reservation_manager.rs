@@ -1,4 +1,6 @@
 //! UTXO selection and atomic reservation authority.
+//!
+//! Posture: Selects and reserves UTXOs in memory. skye does not call it. A reservation is not a broadcast. The chain adapter is a different crate.
 use std::collections::{HashMap,HashSet};use std::sync::Mutex;use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 #[doc = "VERSION."] pub const VERSION:&str="2.0-rust";
 #[derive(Clone,Debug)]#[doc = "Policy."] pub struct Policy{#[doc = "Dust threshold."] pub dust_threshold:u64,#[doc = "Minimum change."] pub minimum_change:u64,#[doc = "Reservation ttl."] pub reservation_ttl:Duration,#[doc = "Vbytes base."] pub vbytes_base:u64,#[doc = "Vbytes per input."] pub vbytes_per_input:u64,#[doc = "Vbytes per output."] pub vbytes_per_output:u64}impl Default for Policy{fn default()->Self{Self{dust_threshold:546,minimum_change:1_000,reservation_ttl:Duration::from_secs(300),vbytes_base:11,vbytes_per_input:68,vbytes_per_output:31}}}

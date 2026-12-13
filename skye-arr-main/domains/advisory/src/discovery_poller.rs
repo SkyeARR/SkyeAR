@@ -1,4 +1,6 @@
 //! Runtime-neutral bounded discovery poller for newly created assets/objects.
+//!
+//! Posture: Polls for new assets through an injected source. skye does not start the poll. A discovered object is not an order and not a price authority.
 use std::collections::{HashMap,VecDeque};use std::sync::{Arc,Mutex};use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 #[doc = "VERSION."] pub const VERSION:&str="2.0-rust";
 #[derive(Clone,Debug)]#[doc = "Poller Policy."] pub struct PollerPolicy{#[doc = "Poll interval."] pub poll_interval:Duration,#[doc = "Min poll."] pub min_poll:Duration,#[doc = "Max poll."] pub max_poll:Duration,#[doc = "Maximum buffer."] pub maximum_buffer:usize,#[doc = "Dedup window."] pub dedup_window:Duration,#[doc = "Circuit threshold."] pub circuit_threshold:u32,#[doc = "Circuit reset."] pub circuit_reset:Duration,#[doc = "Journal timeout."] pub journal_timeout:Duration}impl Default for PollerPolicy{fn default()->Self{Self{poll_interval:Duration::from_secs(5),min_poll:Duration::from_secs(1),max_poll:Duration::from_secs(300),maximum_buffer:500,dedup_window:Duration::from_secs(60),circuit_threshold:4,circuit_reset:Duration::from_secs(30),journal_timeout:Duration::from_secs(2)}}}

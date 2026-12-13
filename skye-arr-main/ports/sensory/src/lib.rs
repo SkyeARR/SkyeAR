@@ -3,6 +3,8 @@
 //! Domains depend only on these traits. Concrete exchange clients, signers,
 //! and record sinks live in adapters. This port carries no cryptography,
 //! no HTTP, and no chain execution types.
+//!
+//! Posture: Market-data port. Sensory must not call a chain method from this contract. skye does not open a venue through it.
 
 #![forbid(unsafe_code)]
 

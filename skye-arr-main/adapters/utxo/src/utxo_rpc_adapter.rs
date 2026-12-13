@@ -1,4 +1,6 @@
 //! Fail-closed UTXO-network RPC adapter with primary/fallback routing.
+//!
+//! Posture: broadcast sends when a caller supplies a signed payload and a transport. skye does not. Primary and fallback routing do not redact by themselves; status redaction lives in adapter-rpc. The historical name stays.
 use std::collections::HashMap;use std::sync::{Arc,Mutex};use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 #[doc = "VERSION."] pub const VERSION:&str="2.0-rust";
 #[derive(Clone,Debug)]#[doc = "Rpc Policy."] pub struct RpcPolicy{#[doc = "Timeout."] pub timeout:Duration,#[doc = "Balance cache ttl."] pub balance_cache_ttl:Duration,#[doc = "Stale cache ttl."] pub stale_cache_ttl:Duration,#[doc = "Cache capacity."] pub cache_capacity:usize}impl Default for RpcPolicy{fn default()->Self{Self{timeout:Duration::from_secs(8),balance_cache_ttl:Duration::from_secs(30),stale_cache_ttl:Duration::from_secs(300),cache_capacity:4096}}}

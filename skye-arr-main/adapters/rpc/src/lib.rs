@@ -1,4 +1,6 @@
 //! RPC selection and connection status. Endpoints shown in status are redacted.
+//!
+//! Posture: redact_endpoint strips userinfo, query strings, and secret-shaped path segments before a status string is shown. This crate does not sign and skye does not dial it.
 #![forbid(unsafe_code)]
 
 pub mod rpc_selector;

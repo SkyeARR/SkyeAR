@@ -2,6 +2,8 @@
 //!
 //! Converts a fixed quote-currency target to native atomic units using an injected
 //! price source, with per-asset request coalescing, fresh/stale caching, and fallback.
+//!
+//! Posture: Computes a reserve buffer in integer units. skye does not call it. The buffer is not cash on a chain and not a send.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};

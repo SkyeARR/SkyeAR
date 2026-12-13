@@ -3,6 +3,8 @@
 //! Aggregates fail-safe equity snapshots from registered execution ports, enforces
 //! global drawdown protection and per-domain exposure limits, journals before halt,
 //! broadcasts idempotent halt commands, and persists state atomically through ports.
+//!
+//! Posture: Global risk decision from injected inputs. A pass is not a send. skye does not call it. Failure should stop the caller, not guess.
 
 use std::collections::{BTreeMap, HashMap};
 use std::error::Error;

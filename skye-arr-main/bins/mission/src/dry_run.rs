@@ -4,6 +4,8 @@
 //! Ed25519 + ML-DSA-65 baseline, and two provider ids. A dry run journals and
 //! returns. It does not open a sandbox and it does not construct a chain client.
 //! Any other mode is a configuration error.
+//!
+//! Posture: Verifies an Ed25519 + ML-DSA-65 manifest and journals. The canonical manifest is mission-manifest/v2 and length-prefixed. It does not submit a transaction.
 
 use std::collections::BTreeMap;
 use std::fs::File;

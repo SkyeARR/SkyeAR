@@ -10,6 +10,8 @@
 //! currently open position can be closed; counters use checked/saturating arithmetic;
 //! journal failures are buffered within a fixed bound; mutable singleton exports are
 //! removed; and shutdown is terminal and idempotent.
+//!
+//! Posture: Size and hold modifiers from a courage state. lineage does not call it. The modifier is not applied to a live order by this file.
 
 use std::collections::{HashSet, VecDeque};
 use std::error::Error;

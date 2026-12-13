@@ -1,4 +1,6 @@
 //! Desk process. It boots in-memory Solana, Bitcoin, and Ethereum factories, runs one safety-pipeline pass, and refuses broadcast and execute on those adapters.
+//!
+//! Posture: compose calls lineage then memory::boot and exits. lineage runs the historical bootstrap and the named intelligence once. wire(None) still returns None. Nothing in this function stays up or broadcasts.
 mod adapter_registry;
 mod app;
 mod bootstrap;

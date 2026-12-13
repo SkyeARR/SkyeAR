@@ -3,6 +3,8 @@
 //! Evaluates authority controls, creator reputation, holder concentration, asset age,
 //! lifecycle progress, and social presence. All dependencies are injected ports. The
 //! filter is fail-closed and uses integer PPM scores instead of floating point.
+//!
+//! Posture: Accepts or rejects an asset description. skye does not call it. A pass is not a listing on a venue and not a broadcast.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::error::Error;

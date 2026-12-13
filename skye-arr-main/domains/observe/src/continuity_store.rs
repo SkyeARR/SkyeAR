@@ -1,4 +1,6 @@
 //! Durable, bounded continuity store with deduplication and serialized persistence.
+//!
+//! Posture: Bounded store with dedup. skye does not call it. Persistence here is not a hybrid signature and not a broadcast.
 use std::collections::VecDeque; use std::sync::{Arc,Condvar,Mutex}; use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 #[doc = "VERSION."] pub const VERSION:&str="2.0-rust";
 #[derive(Clone,Debug)] #[doc = "Continuity Policy."] pub struct ContinuityPolicy{#[doc = "Lessons."] pub lessons:usize,#[doc = "Flags."] pub flags:usize,#[doc = "Milestones."] pub milestones:usize,#[doc = "Critiques."] pub critiques:usize,#[doc = "Lesson dedup."] pub lesson_dedup:Duration,#[doc = "Critique dedup."] pub critique_dedup:Duration,#[doc = "Io timeout."] pub io_timeout:Duration}

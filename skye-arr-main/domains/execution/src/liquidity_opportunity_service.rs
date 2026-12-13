@@ -4,6 +4,8 @@
 //! with profit-target, stop-loss, trailing-stop and maximum-hold rules, then performs
 //! a confirmed exit. Discovery, balances, routing, execution, persistence and sleep
 //! behavior are injected ports. Monetary values use atomic integers.
+//!
+//! Posture: Scores a liquidity opportunity from injected books. skye does not call it. A score is not an order.
 
 use std::collections::{HashSet, VecDeque};
 use std::error::Error;

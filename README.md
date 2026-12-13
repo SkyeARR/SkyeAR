@@ -684,3 +684,6 @@ Live trading is not enabled by the binaries in this tree. A fork that injects tr
 
 > ## License
 Apache License 2.0. See LICENSE.
+
+
+Posture: skye exits 0 after an in-memory pass. It does not open a venue. SHA-256 on a stored desk artifact is the digest; Ed25519 + ML-DSA-65 over that digest is the boot signature. Clippy -D warnings is not clean. A self-test is not an operator baseline.

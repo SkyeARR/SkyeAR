@@ -2,6 +2,8 @@
 //!
 //! The advisor never names or addresses a model vendor. It consumes the universal
 //! `ReasoningRouter` interface and returns a fast baseline plus optional enrichment.
+//!
+//! Posture: The three assess paths stay on the baseline when the text is untrusted. The composed prompt is not sent. skye does not call this advisor. It does not authorize.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex};

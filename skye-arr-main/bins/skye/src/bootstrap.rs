@@ -2,6 +2,8 @@
 //!
 //! `lineage` in `main.rs` calls this. `allow(dead_code)` covers methods the
 //! boot path does not use. The file is not unused. It does not broadcast.
+//!
+//! Posture: lineage calls initialize_system with the hybrid-pqc module. allow(dead_code) is unused methods. This file does not broadcast.
 #![allow(dead_code)]
 use std::collections::{BTreeMap,HashMap};use std::sync::{Arc,Condvar,Mutex};use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 pub(crate) const BOOTSTRAP_VERSION:&str="7.2-rust";

@@ -7,6 +7,8 @@
 //! Fail-closed contract (policies/post-quantum-mandate.md §3.1) is preserved:
 //! `overallHealth.status == RED` and `getExecutionReadiness().ready == false`
 //! whenever PQC verification fails or no verifier is injected.
+//!
+//! Posture: Not started by skye. PortPqcVerifier delegates to port_safety::PqcVerifier. verified + failed == 0 stays pending. A dashboard read is not a send.
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;

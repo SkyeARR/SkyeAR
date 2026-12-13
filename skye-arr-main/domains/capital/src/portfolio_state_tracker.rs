@@ -4,6 +4,8 @@
 //! balances and prices use integer atomic units. State changes are journaled before
 //! publication to subscribers. Subscription transport, pricing, volatility analysis,
 //! persistence, and scheduling are injected ports.
+//!
+//! Posture: Consumes injected account and price events. It does not fetch a chain and it does not send. skye does not call it. Prices are integers, not a signature.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::error::Error;

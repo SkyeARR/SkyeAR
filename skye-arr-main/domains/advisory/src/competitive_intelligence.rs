@@ -9,6 +9,8 @@
 //! candidates, latency samples, tip samples, leaders, and histories all have explicit
 //! capacities. Monetary values are atomic native units rather than chain-specific
 //! names. Time-dependent eviction uses monotonic time only.
+//!
+//! Posture: Records rival observations. It does not submit an order and skye does not call it. A bait assessment is not a broadcast.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::error::Error;

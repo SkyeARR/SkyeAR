@@ -3,6 +3,8 @@
 //! This implementation keeps the original async API, bounded history,
 //! serialized writes, timeout-protected journaling, SHA-256 evidence digests,
 //! and POSIX-style temp-file + sync + rename persistence.
+//!
+//! Posture: SHA-256 in this history detects a changed record. It is not Ed25519 + ML-DSA-65. skye does not call this adapter. A continuity row is not an order.
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};

@@ -11,6 +11,8 @@
 //! restored snapshots, normalizes tiny negative floating-point residue in `M2`,
 //! avoids exposing mutable internal state, and reports typed errors instead of
 //! silently accepting malformed serialized data.
+//!
+//! Posture: lineage pushes 1.0 and 3.0 and requires a finite mean. Non-finite samples error. This accumulator does not sign and does not send.
 
 use std::error::Error;
 use std::fmt;

@@ -1,4 +1,6 @@
 //! Driving ports for a proposal, risk, safety, and the journal that must accept a plan before it is sealed.
+//!
+//! Posture: Contracts for propose, risk, safety, and the journal that must accept a plan before it is sealed. Implementing the trait is not a send.
 #![forbid(unsafe_code)]
 
 /// A plan offered to risk only after integrity evidence is clear.

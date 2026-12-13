@@ -1,4 +1,6 @@
 //! Fail-closed SHA-256 manifest verifier with in-flight request coalescing.
+//!
+//! Posture: SHA-256 checks manifest bytes for a change. It is not Ed25519 + ML-DSA-65, and this domain cannot call adapter-integrity. skye does not run this verifier. A matching digest is not a signature.
 use std::collections::{BTreeMap,HashMap};use std::sync::{Arc,Condvar,Mutex};use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 use subtle::ConstantTimeEq;
 #[doc = "VERSION."] pub const VERSION:&str="2.1-rust";

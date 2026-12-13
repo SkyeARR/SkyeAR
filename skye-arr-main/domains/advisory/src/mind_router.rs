@@ -4,6 +4,8 @@
 //! Providers implement `InferenceProvider`; intent policy and model identifiers are
 //! configuration data. The router owns bounded concurrency, cancellation, circuit
 //! state, response normalization, statistics, evidence, and terminal shutdown.
+//!
+//! Posture: port_model::untrusted_reason runs before queue and before generate. Matching provider text is dropped and not returned. skye does not call this router.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};

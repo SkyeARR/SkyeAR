@@ -3,6 +3,8 @@
 //! Selects HOT, YIELD_ARB, COOL, DEFENSIVE, or HOLD from regime,
 //! confidence, yield opportunity, and leverage. It performs no blocking I/O
 //! except a bounded best-effort journal write supplied through a port.
+//!
+//! Posture: Selects HOT, YIELD_ARB, COOL, DEFENSIVE, or HOLD. The selection does not broadcast. skye does not call it.
 
 use std::error::Error;
 use std::fmt;

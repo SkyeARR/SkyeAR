@@ -16,6 +16,8 @@
 //! cryptographic hashing, RPC transport, signing policy, and endpoint selection to
 //! injected traits; bounds payloads, identifiers, fees, and queues; marks endpoint
 //! failures; removes RPC URLs from status; and fails closed during shutdown.
+//!
+//! Posture: execute_raw broadcasts through the selected RPC when a caller invokes it. skye does not. A digest trait asking for Keccak-256 or SHA-256 is collision resistance for that payload, not an Ed25519 + ML-DSA-65 signature. The historical module name stays.
 
 use std::collections::VecDeque;
 use std::error::Error;

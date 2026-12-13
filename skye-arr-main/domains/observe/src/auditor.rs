@@ -24,6 +24,8 @@
 //! timing from wall-clock audit data, does not hold state locks during adapter I/O,
 //! retains emergency records until atomic persistence succeeds, reports adapter
 //! timeouts as findings, and makes shutdown terminal and idempotent.
+//!
+//! Posture: Audits injected health adapters. skye does not start it. A finding is not a halt of the desk and not a broadcast.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::error::Error;

@@ -11,6 +11,8 @@
 //! The signatures are the existing Ed25519 + ML-DSA-65 pair from
 //! `adapter-integrity`. This is not a second algorithm and not an operator
 //! baseline. An operator baseline is still the watchdog's dual-signed tree.
+//!
+//! Posture: lineage runs check as a self-test. A tampered seal increments failed and stays Ok. Empty seals are pending, not a failure. This is not an operator baseline and it does not send.
 
 #![forbid(unsafe_code)]
 

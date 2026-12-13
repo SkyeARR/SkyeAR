@@ -1,4 +1,6 @@
 //! Chain contract. execute_authorized accepts an AuthorizedPlan and nothing weaker.
+//!
+//! Posture: execute_authorized accepts AuthorizedPlan only. seal_authorized is crate-private and has one call site, domains/safety/src/safety_pipeline.rs. This port does not open a socket.
 #![forbid(unsafe_code)]
 
 pub mod btcface;
