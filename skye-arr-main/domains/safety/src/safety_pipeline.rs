@@ -1,22 +1,20 @@
 //! Minimal execution coordinator: risk and safety authorization precede all writes
 //! and chain calls. An error or rejection at either boundary stops the pipeline.
-//!
-//! Posture: memory::boot calls execute once. seal_authorized is called only here. The memory chain records the plan and does not broadcast. An error at risk or safety stops the pipeline.
 
 pub use port_chain::{seal_authorized, AuthorizedPlan, ChainExecutor};
 pub use port_driving::{PipelineError, Proposal};
 pub use port_journal::ExecutionJournal;
 
-#[doc = "Contract for proposal source."] pub trait ProposalSource {
-    #[doc = "Propose."] fn propose(&self) -> Result<Proposal, PipelineError>;
+pub trait ProposalSource {
+    fn propose(&self) -> Result<Proposal, PipelineError>;
 }
 
-#[doc = "Contract for risk evaluator."] pub trait RiskEvaluator {
-    #[doc = "Evaluate."] fn evaluate(&self, proposal: &Proposal) -> Result<bool, PipelineError>;
+pub trait RiskEvaluator {
+    fn evaluate(&self, proposal: &Proposal) -> Result<bool, PipelineError>;
 }
 
-#[doc = "Contract for safety authority."] pub trait SafetyAuthority {
-    #[doc = "Authorize."] fn authorize(&self, proposal: &Proposal) -> Result<bool, PipelineError>;
+pub trait SafetyAuthority {
+    fn authorize(&self, proposal: &Proposal) -> Result<bool, PipelineError>;
 }
 
 /// Proposes, checks risk, obtains safety authorization, durably records intent,

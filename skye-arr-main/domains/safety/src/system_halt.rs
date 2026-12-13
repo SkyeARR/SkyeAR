@@ -3,8 +3,6 @@
 //! Once triggered, the coordinator atomically blocks new work, journals the halt
 //! before cleanup, runs every registered cleanup handler, records failures, and
 //! returns a typed report. The application runtime owns process termination.
-//!
-//! Posture: Once triggered, new work is blocked and the halt is journaled before cleanup. skye does not construct it. The desk kill switch is desk.rs, which also cannot send.
 
 use std::collections::{HashSet, VecDeque};
 use std::error::Error;
@@ -13,15 +11,15 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[doc = "VERSION."] pub const VERSION: &str = "2.0-rust";
+pub const VERSION: &str = "2.0-rust";
 
 #[derive(Clone, Debug)]
-#[doc = "Halt Policy."] pub struct HaltPolicy {
-    #[doc = "Cleanup timeout."] pub cleanup_timeout: Duration,
-    #[doc = "Journal timeout."] pub journal_timeout: Duration,
-    #[doc = "Maximum handlers."] pub maximum_handlers: usize,
-    #[doc = "History capacity."] pub history_capacity: usize,
-    #[doc = "Max identifier len."] pub max_identifier_len: usize,
+pub struct HaltPolicy {
+    pub cleanup_timeout: Duration,
+    pub journal_timeout: Duration,
+    pub maximum_handlers: usize,
+    pub history_capacity: usize,
+    pub max_identifier_len: usize,
 }
 impl Default for HaltPolicy {
     fn default() -> Self {
@@ -44,13 +42,13 @@ impl HaltPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Error Kind."] pub enum ErrorKind {
-    #[doc = "Invalid Input."] InvalidInput, #[doc = "Capacity."] Capacity, #[doc = "Persistence."] Persistence, #[doc = "Cleanup."] Cleanup, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned,
+pub enum ErrorKind {
+    InvalidInput, Capacity, Persistence, Cleanup, ShuttingDown, Poisoned,
 }
 #[derive(Clone, Debug)]
-#[doc = "Halt Error."] pub struct HaltError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
+pub struct HaltError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
 impl HaltError {
-    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         Self { kind, message: bounded(message.into(), 512), retryable }
     }
     fn invalid(message: impl Into<String>) -> Self {
@@ -65,59 +63,59 @@ impl fmt::Display for HaltError {
 impl Error for HaltError {}
 
 #[derive(Clone, Debug)]
-#[doc = "Halt Request."] pub struct HaltRequest {
-    #[doc = "Reason."] pub reason: String,
-    #[doc = "Cumulative pnl atomic."] pub cumulative_pnl_atomic: i128,
-    #[doc = "Context."] pub context: Vec<(String, String)>,
+pub struct HaltRequest {
+    pub reason: String,
+    pub cumulative_pnl_atomic: i128,
+    pub context: Vec<(String, String)>,
 }
 #[derive(Clone, Debug)]
-#[doc = "Cleanup Result."] pub struct CleanupResult {
-    #[doc = "Name."] pub name: String,
-    #[doc = "Succeeded."] pub succeeded: bool,
-    #[doc = "Detail."] pub detail: String,
-    #[doc = "Elapsed ms."] pub elapsed_ms: u64,
+pub struct CleanupResult {
+    pub name: String,
+    pub succeeded: bool,
+    pub detail: String,
+    pub elapsed_ms: u64,
 }
 #[derive(Clone, Debug)]
-#[doc = "Halt Report."] pub struct HaltReport {
-    #[doc = "Reason."] pub reason: String,
-    #[doc = "First trigger."] pub first_trigger: bool,
-    #[doc = "Cleanup total."] pub cleanup_total: usize,
-    #[doc = "Cleanup failures."] pub cleanup_failures: usize,
-    #[doc = "Cleanup results."] pub cleanup_results: Vec<CleanupResult>,
-    #[doc = "Halted wall ms."] pub halted_wall_ms: u64,
-    #[doc = "Elapsed ms."] pub elapsed_ms: u64,
+pub struct HaltReport {
+    pub reason: String,
+    pub first_trigger: bool,
+    pub cleanup_total: usize,
+    pub cleanup_failures: usize,
+    pub cleanup_results: Vec<CleanupResult>,
+    pub halted_wall_ms: u64,
+    pub elapsed_ms: u64,
 }
 
-#[doc = "Contract for cleanup handler."] pub trait CleanupHandler: Send + Sync + 'static {
-    #[doc = "Name."] fn name(&self) -> &'static str;
-    #[doc = "Cleanup."] fn cleanup(&self, timeout: Duration) -> Result<(), HaltError>;
+pub trait CleanupHandler: Send + Sync + 'static {
+    fn name(&self) -> &'static str;
+    fn cleanup(&self, timeout: Duration) -> Result<(), HaltError>;
 }
 #[derive(Clone, Debug)]
-#[doc = "Journal Event."] pub enum JournalEvent {
-    #[doc = "Halt Triggered."] HaltTriggered { #[doc = "Reason."] reason: String, #[doc = "Cumulative pnl atomic."] cumulative_pnl_atomic: i128,
-        #[doc = "Context."] context: Vec<(String, String)>, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Cleanup Completed."] CleanupCompleted { #[doc = "Result."] result: CleanupResult, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Halt Completed."] HaltCompleted { #[doc = "Report."] report: HaltReport, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Flushed."] Flushed { #[doc = "Halted."] halted: bool, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+pub enum JournalEvent {
+    HaltTriggered { reason: String, cumulative_pnl_atomic: i128,
+        context: Vec<(String, String)>, wall_ms: u64, mono_ms: u64 },
+    CleanupCompleted { result: CleanupResult, wall_ms: u64, mono_ms: u64 },
+    HaltCompleted { report: HaltReport, wall_ms: u64, mono_ms: u64 },
+    Flushed { halted: bool, wall_ms: u64, mono_ms: u64 },
 }
-#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
-    #[doc = "Append."] fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), HaltError>;
-    #[doc = "Flush."] fn flush(&self, timeout: Duration) -> Result<(), HaltError>;
+pub trait Journal: Send + Sync + 'static {
+    fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), HaltError>;
+    fn flush(&self, timeout: Duration) -> Result<(), HaltError>;
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Halt Status."] pub struct HaltStatus {
-    #[doc = "Component."] pub component: &'static str,
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Ready."] pub ready: bool,
-    #[doc = "Halted."] pub halted: bool,
-    #[doc = "Halt reason."] pub halt_reason: Option<String>,
-    #[doc = "Halted wall ms."] pub halted_wall_ms: Option<u64>,
-    #[doc = "Cleanup handlers."] pub cleanup_handlers: usize,
-    #[doc = "Cleanup running."] pub cleanup_running: bool,
-    #[doc = "Cleanup failures."] pub cleanup_failures: usize,
-    #[doc = "Uptime ms."] pub uptime_ms: u64,
-    #[doc = "Wall ms."] pub wall_ms: u64,
+pub struct HaltStatus {
+    pub component: &'static str,
+    pub version: &'static str,
+    pub ready: bool,
+    pub halted: bool,
+    pub halt_reason: Option<String>,
+    pub halted_wall_ms: Option<u64>,
+    pub cleanup_handlers: usize,
+    pub cleanup_running: bool,
+    pub cleanup_failures: usize,
+    pub uptime_ms: u64,
+    pub wall_ms: u64,
 }
 
 struct State {
@@ -135,7 +133,7 @@ struct State {
     flush_result: Option<Result<(), HaltError>>,
 }
 
-#[doc = "System Halt."] pub struct SystemHalt {
+pub struct SystemHalt {
     journal: Arc<dyn Journal>,
     policy: HaltPolicy,
     state: Mutex<State>,
@@ -144,7 +142,7 @@ struct State {
     started: Instant,
 }
 impl SystemHalt {
-    #[doc = "New."] pub fn new(journal: Arc<dyn Journal>, policy: HaltPolicy)
+    pub fn new(journal: Arc<dyn Journal>, policy: HaltPolicy)
         -> Result<Self, HaltError> {
         let policy = policy.validate()?;
         Ok(Self { journal, policy: policy.clone(), state: Mutex::new(State {
@@ -158,7 +156,7 @@ impl SystemHalt {
             flush_cv: Condvar::new(), started: Instant::now() })
     }
 
-    #[doc = "Register cleanup."] pub fn register_cleanup(&self, handler: Arc<dyn CleanupHandler>)
+    pub fn register_cleanup(&self, handler: Arc<dyn CleanupHandler>)
         -> Result<(), HaltError> {
         let name = validated(handler.name(), self.policy.max_identifier_len)?;
         let mut state = self.state.lock().map_err(poison)?;
@@ -177,7 +175,7 @@ impl SystemHalt {
         Ok(())
     }
 
-    #[doc = "Trigger."] pub fn trigger(&self, request: HaltRequest) -> Result<HaltReport, HaltError> {
+    pub fn trigger(&self, request: HaltRequest) -> Result<HaltReport, HaltError> {
         let reason = validated(&request.reason, self.policy.max_identifier_len)?;
         let (handlers, halted_wall_ms) = {
             let mut state = self.state.lock().map_err(poison)?;
@@ -274,13 +272,13 @@ impl SystemHalt {
         self.state_cv.notify_all();
     }
 
-    #[doc = "Is halted."] pub fn is_halted(&self) -> bool {
+    pub fn is_halted(&self) -> bool {
         self.state.lock().map(|state| state.halted).unwrap_or(true)
     }
-    #[doc = "Halt reason."] pub fn halt_reason(&self) -> Option<String> {
+    pub fn halt_reason(&self) -> Option<String> {
         self.state.lock().ok().and_then(|state| state.halt_reason.clone())
     }
-    #[doc = "Status."] pub fn status(&self) -> HaltStatus {
+    pub fn status(&self) -> HaltStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         HaltStatus { component: "SystemHalt", version: VERSION,
             ready: !state.shutting_down, halted: state.halted,
@@ -290,7 +288,7 @@ impl SystemHalt {
             uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
     }
 
-    #[doc = "Flush."] pub fn flush(&self) -> Result<(), HaltError> {
+    pub fn flush(&self) -> Result<(), HaltError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {

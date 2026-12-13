@@ -1,6 +1,3 @@
-//! The operator API in front of status, risk, and proposed changes. Privileged routes require the operator grant.
-//!
-//! Posture: Operator API. Privileged routes require the operator grant. skye does not serve this API. An invoke body is not the model-text gate and is not a send authority.
 #![forbid(unsafe_code)]
 
 pub mod skyear_api;

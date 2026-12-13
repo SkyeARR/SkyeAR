@@ -4,8 +4,6 @@
 //! for trusted liquidity confirmation, reserves bounded capital, runs metadata and
 //! transaction safety checks, builds an order through a routed execution port,
 //! records intent before broadcast, confirms execution, and registers the position.
-//!
-//! Posture: Waits on a confirmation the caller reports before treating an entry as confirmed. skye does not call it. Confirmation here is not a chain receipt unless the caller fetched one.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::error::Error;
@@ -13,22 +11,22 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[doc = "VERSION."] pub const VERSION: &str = "2.0-rust";
-#[doc = "PPM SCALE."] pub const PPM_SCALE: i64 = 1_000_000;
+pub const VERSION: &str = "2.0-rust";
+pub const PPM_SCALE: i64 = 1_000_000;
 
 #[derive(Clone, Debug)]
-#[doc = "Entry Policy."] pub struct EntryPolicy {
-    #[doc = "Enabled."] pub enabled: bool,
-    #[doc = "Maximum confirmation positions."] pub maximum_confirmation_positions: u64,
-    #[doc = "Confirmation timeout."] pub confirmation_timeout: Duration,
-    #[doc = "Maximum position atomic."] pub maximum_position_atomic: u128,
-    #[doc = "Capital fraction ppm."] pub capital_fraction_ppm: i64,
-    #[doc = "Minimum position atomic."] pub minimum_position_atomic: u128,
-    #[doc = "Slippage bps."] pub slippage_bps: u16,
-    #[doc = "Processed capacity."] pub processed_capacity: usize,
-    #[doc = "History capacity."] pub history_capacity: usize,
-    #[doc = "Journal timeout."] pub journal_timeout: Duration,
-    #[doc = "Max identifier len."] pub max_identifier_len: usize,
+pub struct EntryPolicy {
+    pub enabled: bool,
+    pub maximum_confirmation_positions: u64,
+    pub confirmation_timeout: Duration,
+    pub maximum_position_atomic: u128,
+    pub capital_fraction_ppm: i64,
+    pub minimum_position_atomic: u128,
+    pub slippage_bps: u16,
+    pub processed_capacity: usize,
+    pub history_capacity: usize,
+    pub journal_timeout: Duration,
+    pub max_identifier_len: usize,
 }
 impl Default for EntryPolicy {
     fn default() -> Self {
@@ -58,14 +56,14 @@ impl EntryPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Error Kind."] pub enum ErrorKind {
-    #[doc = "Invalid Input."] InvalidInput, #[doc = "Confirmation."] Confirmation, #[doc = "Capital."] Capital, #[doc = "Filter."] Filter, #[doc = "Routing."] Routing, #[doc = "Safety."] Safety,
-    #[doc = "Broadcast."] Broadcast, #[doc = "Persistence."] Persistence, #[doc = "Capacity."] Capacity, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned,
+pub enum ErrorKind {
+    InvalidInput, Confirmation, Capital, Filter, Routing, Safety,
+    Broadcast, Persistence, Capacity, ShuttingDown, Poisoned,
 }
 #[derive(Clone, Debug)]
-#[doc = "Entry Error."] pub struct EntryError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
+pub struct EntryError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
 impl EntryError {
-    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         Self { kind, message: bounded(message.into(), 512), retryable }
     }
     fn invalid(message: impl Into<String>) -> Self {
@@ -80,142 +78,142 @@ impl fmt::Display for EntryError {
 impl Error for EntryError {}
 
 #[derive(Clone, Debug)]
-#[doc = "Promotion Event."] pub struct PromotionEvent {
-    #[doc = "Event id."] pub event_id: String,
-    #[doc = "Asset id."] pub asset_id: String,
-    #[doc = "Venue kind."] pub venue_kind: String,
-    #[doc = "Promotion position."] pub promotion_position: Option<u64>,
-    #[doc = "Promoted wall ms."] pub promoted_wall_ms: u64,
+pub struct PromotionEvent {
+    pub event_id: String,
+    pub asset_id: String,
+    pub venue_kind: String,
+    pub promotion_position: Option<u64>,
+    pub promoted_wall_ms: u64,
 }
 #[derive(Clone, Debug)]
-#[doc = "Confirmation Receipt."] pub struct ConfirmationReceipt {
-    #[doc = "Confirmed position."] pub confirmed_position: u64,
-    #[doc = "Positions elapsed."] pub positions_elapsed: u64,
+pub struct ConfirmationReceipt {
+    pub confirmed_position: u64,
+    pub positions_elapsed: u64,
 }
-#[doc = "Contract for liquidity confirmation."] pub trait LiquidityConfirmation: Send + Sync + 'static {
-    #[doc = "Wait for liquidity."] fn wait_for_liquidity(&self, event: &PromotionEvent, maximum_positions: u64,
+pub trait LiquidityConfirmation: Send + Sync + 'static {
+    fn wait_for_liquidity(&self, event: &PromotionEvent, maximum_positions: u64,
         timeout: Duration) -> Result<ConfirmationReceipt, EntryError>;
 }
 #[derive(Clone, Debug)]
-#[doc = "Capital Snapshot."] pub struct CapitalSnapshot { #[doc = "Available atomic."] pub available_atomic: u128 }
+pub struct CapitalSnapshot { pub available_atomic: u128 }
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-#[doc = "Reservation Id."] pub struct ReservationId(String);
-#[doc = "Contract for capital port."] pub trait CapitalPort: Send + Sync + 'static {
-    #[doc = "Snapshot."] fn snapshot(&self) -> Result<CapitalSnapshot, EntryError>;
-    #[doc = "Reserve."] fn reserve(&self, operation_id: &str, amount_atomic: u128)
+pub struct ReservationId(String);
+pub trait CapitalPort: Send + Sync + 'static {
+    fn snapshot(&self) -> Result<CapitalSnapshot, EntryError>;
+    fn reserve(&self, operation_id: &str, amount_atomic: u128)
         -> Result<ReservationId, EntryError>;
-    #[doc = "Commit."] fn commit(&self, reservation: &ReservationId, receipt: &ExecutionReceipt)
+    fn commit(&self, reservation: &ReservationId, receipt: &ExecutionReceipt)
         -> Result<(), EntryError>;
-    #[doc = "Release."] fn release(&self, reservation: &ReservationId) -> Result<(), EntryError>;
+    fn release(&self, reservation: &ReservationId) -> Result<(), EntryError>;
 }
 #[derive(Clone, Debug)]
-#[doc = "Asset Analysis."] pub struct AssetAnalysis {
-    #[doc = "Passed."] pub passed: bool,
-    #[doc = "Score ppm."] pub score_ppm: i64,
-    #[doc = "Flags."] pub flags: Vec<String>,
-    #[doc = "Metadata."] pub metadata: HashMap<String, String>,
+pub struct AssetAnalysis {
+    pub passed: bool,
+    pub score_ppm: i64,
+    pub flags: Vec<String>,
+    pub metadata: HashMap<String, String>,
 }
-#[doc = "Contract for asset filter."] pub trait AssetFilter: Send + Sync + 'static {
-    #[doc = "Analyze promoted."] fn analyze_promoted(&self, event: &PromotionEvent)
+pub trait AssetFilter: Send + Sync + 'static {
+    fn analyze_promoted(&self, event: &PromotionEvent)
         -> Result<AssetAnalysis, EntryError>;
 }
 #[derive(Clone, Debug)]
-#[doc = "Order Request."] pub struct OrderRequest {
-    #[doc = "Operation id."] pub operation_id: String,
-    #[doc = "Input asset id."] pub input_asset_id: String,
-    #[doc = "Output asset id."] pub output_asset_id: String,
-    #[doc = "Amount atomic."] pub amount_atomic: u128,
-    #[doc = "Slippage bps."] pub slippage_bps: u16,
+pub struct OrderRequest {
+    pub operation_id: String,
+    pub input_asset_id: String,
+    pub output_asset_id: String,
+    pub amount_atomic: u128,
+    pub slippage_bps: u16,
 }
 #[derive(Clone, Debug)]
-#[doc = "Prepared Order."] pub struct PreparedOrder {
-    #[doc = "Route id."] pub route_id: String,
-    #[doc = "Adapter id."] pub adapter_id: String,
-    #[doc = "Expected output atomic."] pub expected_output_atomic: u128,
-    #[doc = "Transaction."] pub transaction: Vec<u8>,
+pub struct PreparedOrder {
+    pub route_id: String,
+    pub adapter_id: String,
+    pub expected_output_atomic: u128,
+    pub transaction: Vec<u8>,
 }
-#[doc = "Contract for order router."] pub trait OrderRouter: Send + Sync + 'static {
-    #[doc = "Prepare."] fn prepare(&self, request: &OrderRequest) -> Result<PreparedOrder, EntryError>;
+pub trait OrderRouter: Send + Sync + 'static {
+    fn prepare(&self, request: &OrderRequest) -> Result<PreparedOrder, EntryError>;
 }
 #[derive(Clone, Debug)]
-#[doc = "Safety Assessment."] pub struct SafetyAssessment { #[doc = "Safety Assessment."] pub safe: bool, #[doc = "Reason."] pub reason: String }
-#[doc = "Contract for transaction safety."] pub trait TransactionSafety: Send + Sync + 'static {
-    #[doc = "Assess."] fn assess(&self, event: &PromotionEvent, amount_atomic: u128,
+pub struct SafetyAssessment { pub safe: bool, pub reason: String }
+pub trait TransactionSafety: Send + Sync + 'static {
+    fn assess(&self, event: &PromotionEvent, amount_atomic: u128,
         order: &PreparedOrder) -> Result<SafetyAssessment, EntryError>;
 }
 #[derive(Clone, Debug)]
-#[doc = "Execution Receipt."] pub struct ExecutionReceipt {
-    #[doc = "Transaction id."] pub transaction_id: String,
-    #[doc = "Output amount atomic."] pub output_amount_atomic: u128,
-    #[doc = "Fee atomic."] pub fee_atomic: u128,
-    #[doc = "Confirmed."] pub confirmed: bool,
+pub struct ExecutionReceipt {
+    pub transaction_id: String,
+    pub output_amount_atomic: u128,
+    pub fee_atomic: u128,
+    pub confirmed: bool,
 }
-#[doc = "Contract for transaction executor."] pub trait TransactionExecutor: Send + Sync + 'static {
-    #[doc = "Execute."] fn execute(&self, operation_id: &str, order: &PreparedOrder)
+pub trait TransactionExecutor: Send + Sync + 'static {
+    fn execute(&self, operation_id: &str, order: &PreparedOrder)
         -> Result<ExecutionReceipt, EntryError>;
 }
 #[derive(Clone, Debug)]
-#[doc = "Position Record."] pub struct PositionRecord {
-    #[doc = "Asset id."] pub asset_id: String,
-    #[doc = "Amount atomic."] pub amount_atomic: u128,
-    #[doc = "Output amount atomic."] pub output_amount_atomic: u128,
-    #[doc = "Transaction id."] pub transaction_id: String,
-    #[doc = "Source."] pub source: String,
-    #[doc = "Opened wall ms."] pub opened_wall_ms: u64,
+pub struct PositionRecord {
+    pub asset_id: String,
+    pub amount_atomic: u128,
+    pub output_amount_atomic: u128,
+    pub transaction_id: String,
+    pub source: String,
+    pub opened_wall_ms: u64,
 }
-#[doc = "Contract for position registry."] pub trait PositionRegistry: Send + Sync + 'static {
-    #[doc = "Register."] fn register(&self, record: &PositionRecord) -> Result<(), EntryError>;
+pub trait PositionRegistry: Send + Sync + 'static {
+    fn register(&self, record: &PositionRecord) -> Result<(), EntryError>;
 }
-#[doc = "Contract for trade ledger."] pub trait TradeLedger: Send + Sync + 'static {
-    #[doc = "Record buy."] fn record_buy(&self, record: &PositionRecord) -> Result<(), EntryError>;
+pub trait TradeLedger: Send + Sync + 'static {
+    fn record_buy(&self, record: &PositionRecord) -> Result<(), EntryError>;
 }
 
 #[derive(Clone, Debug, Default)]
-#[doc = "Entry Stats."] pub struct EntryStats {
-    #[doc = "Promotions."] pub promotions: u64,
-    #[doc = "Attempted."] pub attempted: u64,
-    #[doc = "Executed."] pub executed: u64,
-    #[doc = "Blocked."] pub blocked: u64,
-    #[doc = "Timed out."] pub timed_out: u64,
-    #[doc = "Errors."] pub errors: u64,
+pub struct EntryStats {
+    pub promotions: u64,
+    pub attempted: u64,
+    pub executed: u64,
+    pub blocked: u64,
+    pub timed_out: u64,
+    pub errors: u64,
 }
 #[derive(Clone, Debug)]
-#[doc = "Entry Outcome."] pub enum EntryOutcome {
-    #[doc = "Executed."] Executed(ExecutionReceipt),
-    #[doc = "Blocked."] Blocked(String),
-    #[doc = "Timed Out."] TimedOut,
-    #[doc = "Duplicate."] Duplicate,
-    #[doc = "Disabled."] Disabled,
+pub enum EntryOutcome {
+    Executed(ExecutionReceipt),
+    Blocked(String),
+    TimedOut,
+    Duplicate,
+    Disabled,
 }
 #[derive(Clone, Debug)]
-#[doc = "Journal Event."] pub enum JournalEvent {
-    #[doc = "Initialized."] Initialized { #[doc = "Enabled."] enabled: bool, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Decision."] Decision { #[doc = "Event id."] event_id: String, #[doc = "Asset id."] asset_id: String, #[doc = "Outcome."] outcome: String,
-        #[doc = "Detail."] detail: String, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Execution Intent."] ExecutionIntent { #[doc = "Operation id."] operation_id: String, #[doc = "Asset id."] asset_id: String,
-        #[doc = "Amount atomic."] amount_atomic: u128, #[doc = "Route id."] route_id: String, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Executed."] Executed { #[doc = "Operation id."] operation_id: String, #[doc = "Transaction id."] transaction_id: String,
-        #[doc = "Amount atomic."] amount_atomic: u128, #[doc = "Amount atomic."] output_amount_atomic: u128,
-        #[doc = "Latency ms."] latency_ms: u64, #[doc = "Time since promotion ms."] time_since_promotion_ms: u64,
-        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Flushed."] Flushed { #[doc = "Stats."] stats: EntryStats, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+pub enum JournalEvent {
+    Initialized { enabled: bool, wall_ms: u64, mono_ms: u64 },
+    Decision { event_id: String, asset_id: String, outcome: String,
+        detail: String, wall_ms: u64, mono_ms: u64 },
+    ExecutionIntent { operation_id: String, asset_id: String,
+        amount_atomic: u128, route_id: String, wall_ms: u64, mono_ms: u64 },
+    Executed { operation_id: String, transaction_id: String,
+        amount_atomic: u128, output_amount_atomic: u128,
+        latency_ms: u64, time_since_promotion_ms: u64,
+        wall_ms: u64, mono_ms: u64 },
+    Flushed { stats: EntryStats, wall_ms: u64, mono_ms: u64 },
 }
-#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
-    #[doc = "Append."] fn append(&self, event: &JournalEvent, timeout: Duration)
+pub trait Journal: Send + Sync + 'static {
+    fn append(&self, event: &JournalEvent, timeout: Duration)
         -> Result<(), EntryError>;
 }
 #[derive(Clone, Debug)]
-#[doc = "Entry Status."] pub struct EntryStatus {
-    #[doc = "Component."] pub component: &'static str,
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Healthy."] pub healthy: bool,
-    #[doc = "Enabled."] pub enabled: bool,
-    #[doc = "Shutting down."] pub shutting_down: bool,
-    #[doc = "Active."] pub active: usize,
-    #[doc = "Processed."] pub processed: usize,
-    #[doc = "Stats."] pub stats: EntryStats,
-    #[doc = "Uptime ms."] pub uptime_ms: u64,
-    #[doc = "Wall ms."] pub wall_ms: u64,
+pub struct EntryStatus {
+    pub component: &'static str,
+    pub version: &'static str,
+    pub healthy: bool,
+    pub enabled: bool,
+    pub shutting_down: bool,
+    pub active: usize,
+    pub processed: usize,
+    pub stats: EntryStats,
+    pub uptime_ms: u64,
+    pub wall_ms: u64,
 }
 
 struct State {
@@ -230,7 +228,7 @@ struct State {
     flush_result: Option<Result<(), EntryError>>,
 }
 
-#[doc = "Confirmed Liquidity Entry."] pub struct ConfirmedLiquidityEntry {
+pub struct ConfirmedLiquidityEntry {
     base_asset_id: String,
     confirmation: Arc<dyn LiquidityConfirmation>,
     capital: Arc<dyn CapitalPort>,
@@ -249,7 +247,7 @@ struct State {
 }
 impl ConfirmedLiquidityEntry {
     #[allow(clippy::too_many_arguments)]
-    #[doc = "New."] pub fn new(base_asset_id: impl Into<String>,
+    pub fn new(base_asset_id: impl Into<String>,
         confirmation: Arc<dyn LiquidityConfirmation>, capital: Arc<dyn CapitalPort>,
         filter: Arc<dyn AssetFilter>, router: Arc<dyn OrderRouter>,
         safety: Arc<dyn TransactionSafety>, executor: Arc<dyn TransactionExecutor>,
@@ -271,7 +269,7 @@ impl ConfirmedLiquidityEntry {
         Ok(service)
     }
 
-    #[doc = "On promotion."] pub fn on_promotion(&self, event: PromotionEvent) -> Result<EntryOutcome, EntryError> {
+    pub fn on_promotion(&self, event: PromotionEvent) -> Result<EntryOutcome, EntryError> {
         self.ensure_running()?;
         validate_event(&event, &self.policy)?;
         if !self.policy.enabled { return Ok(EntryOutcome::Disabled); }
@@ -403,7 +401,7 @@ impl ConfirmedLiquidityEntry {
         Ok(())
     }
 
-    #[doc = "Status."] pub fn status(&self) -> EntryStatus {
+    pub fn status(&self) -> EntryStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         EntryStatus { component: "ConfirmedLiquidityEntry", version: VERSION,
             healthy: state.healthy && !state.shutting_down,
@@ -412,7 +410,7 @@ impl ConfirmedLiquidityEntry {
             stats: state.stats.clone(), uptime_ms: millis(self.started.elapsed()),
             wall_ms: unix_ms() }
     }
-    #[doc = "Flush."] pub fn flush(&self) -> Result<(), EntryError> {
+    pub fn flush(&self) -> Result<(), EntryError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {

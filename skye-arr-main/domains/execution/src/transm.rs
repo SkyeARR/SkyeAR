@@ -24,8 +24,6 @@
 //! receive deadlines, emergency records are retained until atomic persistence
 //! succeeds, fatal journal failure degrades health instead of calling process exit,
 //! and shutdown is terminal, concurrent-safe, and idempotent.
-//!
-//! Posture: Prepares a transmission. skye does not call it. An unused unix_ms remains and was left in place. This file does not seal a plan. Handing bytes to an injected sender can still send if that sender sends.
 
 use std::collections::VecDeque;
 use std::error::Error;
@@ -34,22 +32,22 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[doc = "SCHEMA VERSION."] pub const SCHEMA_VERSION: &str = "3.0-rust";
-#[doc = "FIXED SCALE."] pub const FIXED_SCALE: u128 = 1_000_000;
-#[doc = "MIN LEVERAGE."] pub const MIN_LEVERAGE: u128 = 100_000;
-#[doc = "MAX LEVERAGE."] pub const MAX_LEVERAGE: u128 = 5_000_000;
+pub const SCHEMA_VERSION: &str = "3.0-rust";
+pub const FIXED_SCALE: u128 = 1_000_000;
+pub const MIN_LEVERAGE: u128 = 100_000;
+pub const MAX_LEVERAGE: u128 = 5_000_000;
 
 #[derive(Clone, Debug)]
-#[doc = "Transmission Config."] pub struct TransmissionConfig {
-    #[doc = "Dependency timeout."] pub dependency_timeout: Duration,
-    #[doc = "Mutex acquire timeout."] pub mutex_acquire_timeout: Duration,
-    #[doc = "Journal timeout."] pub journal_timeout: Duration,
-    #[doc = "Journal retry attempts."] pub journal_retry_attempts: u8,
-    #[doc = "Journal retry base."] pub journal_retry_base: Duration,
-    #[doc = "Max emergency buffer."] pub max_emergency_buffer: usize,
-    #[doc = "Emergency trim target."] pub emergency_trim_target: usize,
-    #[doc = "Journal failure unhealthy threshold."] pub journal_failure_unhealthy_threshold: u64,
-    #[doc = "Max identifier len."] pub max_identifier_len: usize,
+pub struct TransmissionConfig {
+    pub dependency_timeout: Duration,
+    pub mutex_acquire_timeout: Duration,
+    pub journal_timeout: Duration,
+    pub journal_retry_attempts: u8,
+    pub journal_retry_base: Duration,
+    pub max_emergency_buffer: usize,
+    pub emergency_trim_target: usize,
+    pub journal_failure_unhealthy_threshold: u64,
+    pub max_identifier_len: usize,
 }
 impl Default for TransmissionConfig {
     fn default() -> Self {
@@ -81,18 +79,18 @@ impl TransmissionConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Error Kind."] pub enum ErrorKind {
-    #[doc = "Invalid Input."] InvalidInput, #[doc = "Timeout."] Timeout, #[doc = "Busy."] Busy, #[doc = "Dependency."] Dependency, #[doc = "Schema Mismatch."] SchemaMismatch, #[doc = "Gate Rejected."] GateRejected,
-    #[doc = "Persistence."] Persistence, #[doc = "Capacity."] Capacity, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned, #[doc = "Arithmetic."] Arithmetic,
+pub enum ErrorKind {
+    InvalidInput, Timeout, Busy, Dependency, SchemaMismatch, GateRejected,
+    Persistence, Capacity, ShuttingDown, Poisoned, Arithmetic,
 }
 #[derive(Clone, Debug)]
-#[doc = "Transmission Error."] pub struct TransmissionError {
-    #[doc = "Kind."] pub kind: ErrorKind,
-    #[doc = "Message."] pub message: String,
-    #[doc = "Retryable."] pub retryable: bool,
+pub struct TransmissionError {
+    pub kind: ErrorKind,
+    pub message: String,
+    pub retryable: bool,
 }
 impl TransmissionError {
-    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(char_boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -109,24 +107,24 @@ impl fmt::Display for TransmissionError {
 impl Error for TransmissionError {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-#[doc = "Fixed."] pub struct Fixed(u128);
+pub struct Fixed(u128);
 impl Fixed {
-    #[doc = "ZERO."] pub const ZERO: Self = Self(0);
-    #[doc = "ONE."] pub const ONE: Self = Self(FIXED_SCALE);
+    pub const ZERO: Self = Self(0);
+    pub const ONE: Self = Self(FIXED_SCALE);
 
-    #[doc = "From scaled."] pub fn from_scaled(value: u128) -> Result<Self, TransmissionError> {
+    pub fn from_scaled(value: u128) -> Result<Self, TransmissionError> {
         if value > 100 * FIXED_SCALE {
             return Err(TransmissionError::invalid("fixed-point value exceeds safety bound"));
         }
         Ok(Self(value))
     }
-    #[doc = "Scaled."] pub fn scaled(self) -> u128 { self.0 }
-    #[doc = "Clamp."] pub fn clamp(self, min: Self, max: Self) -> Self { Self(self.0.clamp(min.0, max.0)) }
-    #[doc = "Checked mul."] pub fn checked_mul(self, rhs: Self) -> Result<Self, TransmissionError> {
+    pub fn scaled(self) -> u128 { self.0 }
+    pub fn clamp(self, min: Self, max: Self) -> Self { Self(self.0.clamp(min.0, max.0)) }
+    pub fn checked_mul(self, rhs: Self) -> Result<Self, TransmissionError> {
         self.0.checked_mul(rhs.0).map(|v| Self(v / FIXED_SCALE))
             .ok_or_else(|| TransmissionError::new(ErrorKind::Arithmetic, "fixed-point multiplication overflow", false))
     }
-    #[doc = "Pow ratio."] pub fn pow_ratio(self, exponent_milli: u32) -> Result<Self, TransmissionError> {
+    pub fn pow_ratio(self, exponent_milli: u32) -> Result<Self, TransmissionError> {
         if self.0 == 0 { return Ok(Self::ZERO); }
         if self.0 == FIXED_SCALE { return Ok(Self::ONE); }
         if self.0 > FIXED_SCALE || exponent_milli > 10_000 {
@@ -143,19 +141,19 @@ impl Fixed {
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Signal."] pub struct Signal {
-    #[doc = "Chain."] pub chain: String,
-    #[doc = "Id."] pub id: Option<String>,
-    #[doc = "Correlation id."] pub correlation_id: Option<String>,
-    #[doc = "Loss streak."] pub loss_streak: u32,
-    #[doc = "Opaque payload."] pub opaque_payload: Vec<u8>,
+pub struct Signal {
+    pub chain: String,
+    pub id: Option<String>,
+    pub correlation_id: Option<String>,
+    pub loss_streak: u32,
+    pub opaque_payload: Vec<u8>,
 }
 #[derive(Clone, Debug)]
-#[doc = "Strategy."] pub struct Strategy {
-    #[doc = "Default multiplier."] pub default_multiplier: Fixed,
-    #[doc = "Max leverage."] pub max_leverage: Fixed,
-    #[doc = "Max hold sec."] pub max_hold_sec: u32,
-    #[doc = "Confidence exponent milli."] pub confidence_exponent_milli: u32,
+pub struct Strategy {
+    pub default_multiplier: Fixed,
+    pub max_leverage: Fixed,
+    pub max_hold_sec: u32,
+    pub confidence_exponent_milli: u32,
 }
 impl Default for Strategy {
     fn default() -> Self {
@@ -173,110 +171,110 @@ impl Strategy {
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Opportunity."] pub struct Opportunity { #[doc = "Confidence."] pub confidence: Fixed, #[doc = "Opportunity."] pub opportunity: bool }
+pub struct Opportunity { pub confidence: Fixed, pub opportunity: bool }
 #[derive(Clone, Debug)]
-#[doc = "Decision Context."] pub struct DecisionContext {
-    #[doc = "Regime."] pub regime: String,
-    #[doc = "Confidence."] pub confidence: Fixed,
-    #[doc = "Yield opportunity."] pub yield_opportunity: bool,
-    #[doc = "Dynamic leverage."] pub dynamic_leverage: Fixed,
-    #[doc = "Correlation id."] pub correlation_id: String,
-    #[doc = "Lock wait ms."] pub lock_wait_ms: u64,
+pub struct DecisionContext {
+    pub regime: String,
+    pub confidence: Fixed,
+    pub yield_opportunity: bool,
+    pub dynamic_leverage: Fixed,
+    pub correlation_id: String,
+    pub lock_wait_ms: u64,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Pathway."] pub enum Pathway { #[doc = "Execute."] Execute, #[doc = "Hold."] Hold }
+pub enum Pathway { Execute, Hold }
 #[derive(Clone, Debug)]
-#[doc = "Clutch Decision."] pub struct ClutchDecision {
-    #[doc = "Recommended multiplier."] pub recommended_multiplier: Fixed,
-    #[doc = "Pathway."] pub pathway: Pathway,
-    #[doc = "Reason."] pub reason: Option<String>,
+pub struct ClutchDecision {
+    pub recommended_multiplier: Fixed,
+    pub pathway: Pathway,
+    pub reason: Option<String>,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Gate Verdict."] pub enum GateVerdict { #[doc = "Approved."] Approved, #[doc = "Rejected."] Rejected }
+pub enum GateVerdict { Approved, Rejected }
 #[derive(Clone, Debug)]
-#[doc = "Gate Result."] pub struct GateResult {
-    #[doc = "Version."] pub version: String,
-    #[doc = "Verdict."] pub verdict: GateVerdict,
-    #[doc = "Reason."] pub reason: Option<String>,
+pub struct GateResult {
+    pub version: String,
+    pub verdict: GateVerdict,
+    pub reason: Option<String>,
 }
 #[derive(Clone, Debug)]
-#[doc = "Decision Output."] pub struct DecisionOutput {
-    #[doc = "Pathway."] pub pathway: Pathway,
-    #[doc = "Recommended multiplier."] pub recommended_multiplier: Fixed,
-    #[doc = "Reason."] pub reason: Option<String>,
-    #[doc = "Decision ms."] pub decision_ms: u64,
-    #[doc = "Chain."] pub chain: String,
-    #[doc = "Timestamp ms."] pub timestamp_ms: u64,
-    #[doc = "Correlation id."] pub correlation_id: String,
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Lock wait ms."] pub lock_wait_ms: u64,
-    #[doc = "Leverage raw."] pub leverage_raw: Fixed,
+pub struct DecisionOutput {
+    pub pathway: Pathway,
+    pub recommended_multiplier: Fixed,
+    pub reason: Option<String>,
+    pub decision_ms: u64,
+    pub chain: String,
+    pub timestamp_ms: u64,
+    pub correlation_id: String,
+    pub version: &'static str,
+    pub lock_wait_ms: u64,
+    pub leverage_raw: Fixed,
 }
 
-#[doc = "Contract for market clock."] pub trait MarketClock: Send + Sync + 'static {
-    #[doc = "Now ms."] fn now_ms(&self) -> u64;
-    #[doc = "Regime."] fn regime(&self) -> Result<String, TransmissionError>;
+pub trait MarketClock: Send + Sync + 'static {
+    fn now_ms(&self) -> u64;
+    fn regime(&self) -> Result<String, TransmissionError>;
 }
-#[doc = "Contract for opportunity detector."] pub trait OpportunityDetector: Send + Sync + 'static {
-    #[doc = "Detect."] fn detect(&self, signal: &Signal, timeout: Duration) -> Result<Opportunity, TransmissionError>;
+pub trait OpportunityDetector: Send + Sync + 'static {
+    fn detect(&self, signal: &Signal, timeout: Duration) -> Result<Opportunity, TransmissionError>;
 }
-#[doc = "Contract for strategy provider."] pub trait StrategyProvider: Send + Sync + 'static {
-    #[doc = "Strategy."] fn strategy(&self, chain: &str, timeout: Duration) -> Result<Option<Strategy>, TransmissionError>;
+pub trait StrategyProvider: Send + Sync + 'static {
+    fn strategy(&self, chain: &str, timeout: Duration) -> Result<Option<Strategy>, TransmissionError>;
 }
-#[doc = "Contract for reputation engine."] pub trait ReputationEngine: Send + Sync + 'static {
-    #[doc = "Score."] fn score(&self, chain: &str, timeout: Duration) -> Result<Fixed, TransmissionError>;
-    #[doc = "Penalty."] fn penalty(&self, chain: &str, streak: u32, timeout: Duration) -> Result<Fixed, TransmissionError>;
+pub trait ReputationEngine: Send + Sync + 'static {
+    fn score(&self, chain: &str, timeout: Duration) -> Result<Fixed, TransmissionError>;
+    fn penalty(&self, chain: &str, streak: u32, timeout: Duration) -> Result<Fixed, TransmissionError>;
 }
-#[doc = "Contract for execution clutch."] pub trait ExecutionClutch: Send + Sync + 'static {
-    #[doc = "Engage."] fn engage(&self, signal: &Signal, context: &DecisionContext, timeout: Duration)
+pub trait ExecutionClutch: Send + Sync + 'static {
+    fn engage(&self, signal: &Signal, context: &DecisionContext, timeout: Duration)
         -> Result<ClutchDecision, TransmissionError>;
 }
-#[doc = "Contract for pre execution gate."] pub trait PreExecutionGate: Send + Sync + 'static {
-    #[doc = "Evaluate."] fn evaluate(&self, signal: &Signal, decision: &ClutchDecision,
+pub trait PreExecutionGate: Send + Sync + 'static {
+    fn evaluate(&self, signal: &Signal, decision: &ClutchDecision,
         context: &DecisionContext, timeout: Duration) -> Result<GateResult, TransmissionError>;
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Journal Event."] pub enum JournalEvent {
-    #[doc = "Decision."] Decision(DecisionOutput),
-    #[doc = "Flush."] Flush {
-        #[doc = "Total decisions."] total_decisions: u64,
-        #[doc = "Total rejections."] total_rejections: u64,
-        #[doc = "Total journal failures."] total_journal_failures: u64,
-        #[doc = "Emergency buffered."] emergency_buffered: usize,
-        #[doc = "Avg decision ms."] avg_decision_ms: f64,
-        #[doc = "Decision std dev ms."] decision_std_dev_ms: f64,
-        #[doc = "Avg lock wait ms."] avg_lock_wait_ms: f64,
-        #[doc = "Uptime ms."] uptime_ms: u64,
-        #[doc = "Timestamp ms."] timestamp_ms: u64,
+pub enum JournalEvent {
+    Decision(DecisionOutput),
+    Flush {
+        total_decisions: u64,
+        total_rejections: u64,
+        total_journal_failures: u64,
+        emergency_buffered: usize,
+        avg_decision_ms: f64,
+        decision_std_dev_ms: f64,
+        avg_lock_wait_ms: f64,
+        uptime_ms: u64,
+        timestamp_ms: u64,
     },
 }
-#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
-    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), TransmissionError>;
+pub trait Journal: Send + Sync + 'static {
+    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), TransmissionError>;
 }
 #[derive(Clone, Debug)]
-#[doc = "Emergency Record."] pub struct EmergencyRecord { #[doc = "Sequence."] pub sequence: u64, #[doc = "Event."] pub event: JournalEvent, #[doc = "Buffered at ms."] pub buffered_at_ms: u64 }
-#[doc = "Contract for emergency store."] pub trait EmergencyStore: Send + Sync + 'static {
-    #[doc = "Append atomic."] fn append_atomic(&self, records: &[EmergencyRecord], timeout: Duration)
+pub struct EmergencyRecord { pub sequence: u64, pub event: JournalEvent, pub buffered_at_ms: u64 }
+pub trait EmergencyStore: Send + Sync + 'static {
+    fn append_atomic(&self, records: &[EmergencyRecord], timeout: Duration)
         -> Result<(), TransmissionError>;
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Transmission Status."] pub struct TransmissionStatus {
-    #[doc = "Component."] pub component: &'static str,
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Healthy."] pub healthy: bool,
-    #[doc = "Shutting down."] pub shutting_down: bool,
-    #[doc = "Total decisions."] pub total_decisions: u64,
-    #[doc = "Total rejections."] pub total_rejections: u64,
-    #[doc = "Journal failures."] pub journal_failures: u64,
-    #[doc = "Emergency buffer depth."] pub emergency_buffer_depth: usize,
-    #[doc = "Dropped emergency records."] pub dropped_emergency_records: u64,
-    #[doc = "Avg decision ms."] pub avg_decision_ms: f64,
-    #[doc = "Decision std dev ms."] pub decision_std_dev_ms: f64,
-    #[doc = "Avg lock wait ms."] pub avg_lock_wait_ms: f64,
-    #[doc = "Uptime ms."] pub uptime_ms: u64,
-    #[doc = "Timestamp ms."] pub timestamp_ms: u64,
+pub struct TransmissionStatus {
+    pub component: &'static str,
+    pub version: &'static str,
+    pub healthy: bool,
+    pub shutting_down: bool,
+    pub total_decisions: u64,
+    pub total_rejections: u64,
+    pub journal_failures: u64,
+    pub emergency_buffer_depth: usize,
+    pub dropped_emergency_records: u64,
+    pub avg_decision_ms: f64,
+    pub decision_std_dev_ms: f64,
+    pub avg_lock_wait_ms: f64,
+    pub uptime_ms: u64,
+    pub timestamp_ms: u64,
 }
 
 #[derive(Default)]
@@ -310,7 +308,7 @@ struct State {
 }
 struct SerialGate { locked: bool }
 
-#[doc = "Strategy Transmission."] pub struct StrategyTransmission<M, O, S, R, X, G, J, E>
+pub struct StrategyTransmission<M, O, S, R, X, G, J, E>
 where
     M: MarketClock, O: OpportunityDetector, S: StrategyProvider,
     R: ReputationEngine, X: ExecutionClutch, G: PreExecutionGate,
@@ -332,7 +330,7 @@ where
     R: ReputationEngine, X: ExecutionClutch, G: PreExecutionGate,
     J: Journal, E: EmergencyStore,
 {
-    #[doc = "New."] pub fn new(clock: Arc<M>, detector: Arc<O>, strategies: Arc<S>, reputation: Arc<R>,
+    pub fn new(clock: Arc<M>, detector: Arc<O>, strategies: Arc<S>, reputation: Arc<R>,
         clutch: Arc<X>, gate: Arc<G>, journal: Arc<J>, emergency_store: Arc<E>,
         config: TransmissionConfig) -> Result<Self, TransmissionError>
     {
@@ -348,7 +346,7 @@ where
             flush_cv: Condvar::new(), started: Instant::now() })
     }
 
-    #[doc = "Decide."] pub fn decide(&self, signal: &Signal) -> Result<DecisionOutput, TransmissionError> {
+    pub fn decide(&self, signal: &Signal) -> Result<DecisionOutput, TransmissionError> {
         self.validate_signal(signal)?;
         { let state = self.state.lock().map_err(poison)?; if state.shutting_down {
             return Err(TransmissionError::new(ErrorKind::ShuttingDown, "transmission is shut down", false));
@@ -423,7 +421,7 @@ where
         Ok(output)
     }
 
-    #[doc = "Persist emergency."] pub fn persist_emergency(&self) -> Result<usize, TransmissionError> {
+    pub fn persist_emergency(&self) -> Result<usize, TransmissionError> {
         let batch: Vec<_> = self.state.lock().map_err(poison)?.emergency.iter().cloned().collect();
         if batch.is_empty() { return Ok(0); }
         self.emergency_store.append_atomic(&batch, self.config.journal_timeout)?;
@@ -435,7 +433,7 @@ where
         Ok(batch.len())
     }
 
-    #[doc = "Status."] pub fn status(&self) -> TransmissionStatus {
+    pub fn status(&self) -> TransmissionStatus {
         let state = match self.state.lock() { Ok(v) => v, Err(e) => e.into_inner() };
         TransmissionStatus { component: "StrategyTransmission", version: SCHEMA_VERSION,
             healthy: state.healthy && !state.shutting_down, shutting_down: state.shutting_down,
@@ -449,7 +447,7 @@ where
             uptime_ms: millis(self.started.elapsed()), timestamp_ms: self.clock.now_ms() }
     }
 
-    #[doc = "Flush."] pub fn flush(&self) -> Result<(), TransmissionError> {
+    pub fn flush(&self) -> Result<(), TransmissionError> {
         {
             let mut state = self.state.lock().map_err(poison)?;
             while state.flush_in_progress && !state.flushed {

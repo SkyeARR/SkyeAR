@@ -9,8 +9,6 @@
 //!
 //! This adapter never calls a chain method. It observes, and it hands
 //! snapshots to the domain; execution stays behind `safety_pipeline`.
-//!
-//! Posture: Exchange client over rustls. Signing uses the existing Ed25519 + ML-DSA-65 bundle. skye does not open this socket. Sensory must not call a chain send from the domain.
 
 #![forbid(unsafe_code)]
 
@@ -47,14 +45,14 @@ struct RateState {
 /// the environment are visible to the host process list; prefer injecting
 /// them from a sealed store (see `policy/sensory.md`).
 pub struct EnvConfig {
-    #[doc = "Api key."] pub api_key: Zeroizing<String>,
-    #[doc = "Api secret."] pub api_secret: Option<Zeroizing<String>>,
-    #[doc = "Exchange."] pub exchange: String,
-    #[doc = "Base url."] pub base_url: String,
+    pub api_key: Zeroizing<String>,
+    pub api_secret: Option<Zeroizing<String>>,
+    pub exchange: String,
+    pub base_url: String,
 }
 
 impl EnvConfig {
-    #[doc = "Load."] pub fn load() -> Result<Self, SensoryError> {
+    pub fn load() -> Result<Self, SensoryError> {
         let api_key = env::var("SKYE_API_KEY")
             .map(Zeroizing::new)
             .map_err(|_| SensoryError::Config("SKYE_API_KEY required".into()))?;
@@ -78,7 +76,7 @@ pub struct RateLimitedSource<S> {
 }
 
 impl<S: SensorySource> RateLimitedSource<S> {
-    #[doc = "New."] pub fn new(inner: S, min_interval: Duration) -> Self {
+    pub fn new(inner: S, min_interval: Duration) -> Self {
         Self {
             inner,
             min_interval,
@@ -203,7 +201,7 @@ pub struct RustlsExchangeClient {
 }
 
 impl RustlsExchangeClient {
-    #[doc = "New."] pub fn new(config: EnvConfig) -> Result<Self, SensoryError> {
+    pub fn new(config: EnvConfig) -> Result<Self, SensoryError> {
         let provider = rustls::crypto::aws_lc_rs::default_provider();
         let tls = rustls::ClientConfig::builder_with_provider(provider.into())
             .with_protocol_versions(&[&rustls::version::TLS13])
@@ -473,7 +471,7 @@ pub struct IntegrityDualSigner {
 }
 
 impl IntegrityDualSigner {
-    #[doc = "New."] pub fn new(bundle: PrivateBundle) -> Result<Self, SensoryError> {
+    pub fn new(bundle: PrivateBundle) -> Result<Self, SensoryError> {
         let key_id = bundle
             .to_public()
             .map_err(|e| SensoryError::Signature(format!("key bundle: {e}")))?
@@ -515,11 +513,11 @@ pub struct IntegrityArtifactVerifier {
 }
 
 impl IntegrityArtifactVerifier {
-    #[doc = "New."] pub fn new(public: PublicBundle) -> Self {
+    pub fn new(public: PublicBundle) -> Self {
         Self { public }
     }
 
-    #[doc = "From file."] pub fn from_file(path: &Path) -> Result<Self, SensoryError> {
+    pub fn from_file(path: &Path) -> Result<Self, SensoryError> {
         let public = load_public(path)
             .map_err(|e| SensoryError::Config(format!("public key: {e}")))?;
         Ok(Self::new(public))

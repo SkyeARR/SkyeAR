@@ -12,8 +12,6 @@
 //! discarded; provider degradation is typed; external callers never receive mutable
 //! ring storage; lifecycle is terminal and idempotent; and UDP transport, hashing,
 //! reconstruction, evidence, and journaling are injected rather than hidden globals.
-//!
-//! Posture: Ingest only. One 1228-byte datagram, loopback by default, wildcard bind refused. Leader signatures are not checked. skye does not bind this socket. The historical module name stays.
 
 use std::collections::VecDeque;
 use std::error::Error;
@@ -22,24 +20,24 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[doc = "VERSION."] pub const VERSION: &str = "0.1.0-rust";
-#[doc = "SHRED SIZE."] pub const SHRED_SIZE: usize = 1_228;
-#[doc = "PROGRAM ID SIZE."] pub const PROGRAM_ID_SIZE: usize = 32;
+pub const VERSION: &str = "0.1.0-rust";
+pub const SHRED_SIZE: usize = 1_228;
+pub const PROGRAM_ID_SIZE: usize = 32;
 const SLOT_OFFSET: usize = 72;
 const INDEX_OFFSET: usize = 76;
 
 #[derive(Clone, Debug)]
-#[doc = "Shred Config."] pub struct ShredConfig {
-    #[doc = "Host."] pub host: String,
-    #[doc = "Port."] pub port: u16,
-    #[doc = "Ring capacity."] pub ring_capacity: usize,
-    #[doc = "Loss threshold ppm."] pub loss_threshold_ppm: u32,
-    #[doc = "Lag threshold."] pub lag_threshold: Duration,
-    #[doc = "Sample every."] pub sample_every: u64,
-    #[doc = "Max watched programs."] pub max_watched_programs: usize,
-    #[doc = "Max hits per consume."] pub max_hits_per_consume: usize,
-    #[doc = "Emergency capacity."] pub emergency_capacity: usize,
-    #[doc = "Io timeout."] pub io_timeout: Duration,
+pub struct ShredConfig {
+    pub host: String,
+    pub port: u16,
+    pub ring_capacity: usize,
+    pub loss_threshold_ppm: u32,
+    pub lag_threshold: Duration,
+    pub sample_every: u64,
+    pub max_watched_programs: usize,
+    pub max_hits_per_consume: usize,
+    pub emergency_capacity: usize,
+    pub io_timeout: Duration,
 }
 impl Default for ShredConfig {
     fn default() -> Self {
@@ -74,11 +72,11 @@ impl ShredConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Error Kind."] pub enum ErrorKind { #[doc = "Invalid Input."] InvalidInput, #[doc = "Capacity."] Capacity, #[doc = "Transport."] Transport, #[doc = "Persistence."] Persistence, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned }
+pub enum ErrorKind { InvalidInput, Capacity, Transport, Persistence, ShuttingDown, Poisoned }
 #[derive(Clone, Debug)]
-#[doc = "Shred Error."] pub struct ShredError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
+pub struct ShredError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
 impl ShredError {
-    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -102,57 +100,57 @@ impl Default for SlotData {
 }
 struct RingSlot { data: Mutex<SlotData> }
 
-#[doc = "Contract for udp transport."] pub trait UdpTransport: Send + Sync + 'static {
-    #[doc = "Bind."] fn bind(&self, host: &str, port: u16) -> Result<(), ShredError>;
-    #[doc = "Close."] fn close(&self) -> Result<(), ShredError>;
+pub trait UdpTransport: Send + Sync + 'static {
+    fn bind(&self, host: &str, port: u16) -> Result<(), ShredError>;
+    fn close(&self) -> Result<(), ShredError>;
 }
-#[doc = "Contract for reconstructor."] pub trait Reconstructor: Send + Sync + 'static {
-    #[doc = "Reconstruct signature count."] fn reconstruct_signature_count(&self, shred: &[u8; SHRED_SIZE]) -> Option<u32>;
+pub trait Reconstructor: Send + Sync + 'static {
+    fn reconstruct_signature_count(&self, shred: &[u8; SHRED_SIZE]) -> Option<u32>;
 }
-#[doc = "Contract for evidence sink."] pub trait EvidenceSink: Send + Sync + 'static { #[doc = "Ingest."] fn ingest(&self, evidence: ProgramIntent) -> Result<(), ShredError>; }
-#[doc = "Contract for health sink."] pub trait HealthSink: Send + Sync + 'static {
-    #[doc = "Report."] fn report(&self, report: HealthReport);
-    #[doc = "Degrade."] fn degrade(&self, reason: DegradationReason);
+pub trait EvidenceSink: Send + Sync + 'static { fn ingest(&self, evidence: ProgramIntent) -> Result<(), ShredError>; }
+pub trait HealthSink: Send + Sync + 'static {
+    fn report(&self, report: HealthReport);
+    fn degrade(&self, reason: DegradationReason);
 }
-#[doc = "Contract for provenance hasher."] pub trait ProvenanceHasher: Send + Sync + 'static { #[doc = "Digest hex."] fn digest_hex(&self, bytes: &[u8]) -> Result<String, ShredError>; }
-#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
-    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), ShredError>;
-    #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration) -> Result<(), ShredError>;
+pub trait ProvenanceHasher: Send + Sync + 'static { fn digest_hex(&self, bytes: &[u8]) -> Result<String, ShredError>; }
+pub trait Journal: Send + Sync + 'static {
+    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), ShredError>;
+    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration) -> Result<(), ShredError>;
 }
 
 #[derive(Clone, Copy, Debug)]
-#[doc = "Degradation Reason."] pub enum DegradationReason { #[doc = "High Drop Rate."] HighDropRate, #[doc = "High Lag."] HighLag, #[doc = "Transport Error."] TransportError }
+pub enum DegradationReason { HighDropRate, HighLag, TransportError }
 #[derive(Clone, Debug)]
-#[doc = "Health Report."] pub struct HealthReport {
-    #[doc = "Drop rate ppm."] pub drop_rate_ppm: u32, #[doc = "Last slot."] pub last_slot: u64, #[doc = "Last index."] pub last_index: u32,
-    #[doc = "Lag ms."] pub lag_ms: u64, #[doc = "Total received."] pub total_received: u64, #[doc = "Total dropped."] pub total_dropped: u64,
+pub struct HealthReport {
+    pub drop_rate_ppm: u32, pub last_slot: u64, pub last_index: u32,
+    pub lag_ms: u64, pub total_received: u64, pub total_dropped: u64,
 }
 #[derive(Clone, Debug)]
-#[doc = "Program Intent."] pub struct ProgramIntent {
-    #[doc = "Program id."] pub program_id: [u8; 32], #[doc = "Position."] pub position: usize, #[doc = "Slot."] pub slot: u64,
-    #[doc = "Shred index."] pub shred_index: u32, #[doc = "Wall ms."] pub wall_ms: u64, #[doc = "Mono ns."] pub mono_ns: u64,
-    #[doc = "Reconstructed signatures."] pub reconstructed_signatures: Option<u32>, #[doc = "Correlation id."] pub correlation_id: String,
+pub struct ProgramIntent {
+    pub program_id: [u8; 32], pub position: usize, pub slot: u64,
+    pub shred_index: u32, pub wall_ms: u64, pub mono_ns: u64,
+    pub reconstructed_signatures: Option<u32>, pub correlation_id: String,
 }
 #[derive(Clone, Debug)]
-#[doc = "Shred Snapshot."] pub struct ShredSnapshot {
-    #[doc = "Bytes."] pub bytes: Box<[u8; SHRED_SIZE]>, #[doc = "Slot."] pub slot: u64, #[doc = "Shred index."] pub shred_index: u32,
-    #[doc = "Wall ms."] pub wall_ms: u64, #[doc = "Mono ns."] pub mono_ns: u64, #[doc = "Sequence."] pub sequence: u64,
+pub struct ShredSnapshot {
+    pub bytes: Box<[u8; SHRED_SIZE]>, pub slot: u64, pub shred_index: u32,
+    pub wall_ms: u64, pub mono_ns: u64, pub sequence: u64,
 }
 #[derive(Clone, Debug)]
-#[doc = "Journal Event."] pub enum JournalEvent {
-    #[doc = "Bound."] Bound { #[doc = "Host."] host: String, #[doc = "Port."] port: u16, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Gap."] Gap { #[doc = "Expected sequence."] expected_sequence: u64, #[doc = "Observed sequence."] observed_sequence: u64, #[doc = "Wall ms."] wall_ms: u64 },
-    #[doc = "Provenance."] Provenance { #[doc = "Sequence."] sequence: u64, #[doc = "Slot."] slot: u64, #[doc = "Digest hex."] digest_hex: String, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Flushed."] Flushed { #[doc = "Received."] received: u64, #[doc = "Dropped."] dropped: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+pub enum JournalEvent {
+    Bound { host: String, port: u16, wall_ms: u64, mono_ms: u64 },
+    Gap { expected_sequence: u64, observed_sequence: u64, wall_ms: u64 },
+    Provenance { sequence: u64, slot: u64, digest_hex: String, wall_ms: u64, mono_ms: u64 },
+    Flushed { received: u64, dropped: u64, wall_ms: u64, mono_ms: u64 },
 }
 #[derive(Clone, Debug)]
-#[doc = "Shred Status."] pub struct ShredStatus {
-    #[doc = "Component."] pub component: &'static str, #[doc = "Version."] pub version: &'static str, #[doc = "Chain."] pub chain: &'static str,
-    #[doc = "Healthy."] pub healthy: bool, #[doc = "Bound."] pub bound: bool, #[doc = "Host."] pub host: String, #[doc = "Port."] pub port: u16,
-    #[doc = "Last slot."] pub last_slot: u64, #[doc = "Last index."] pub last_index: u32, #[doc = "Total received."] pub total_received: u64,
-    #[doc = "Total dropped."] pub total_dropped: u64, #[doc = "Malformed dropped."] pub malformed_dropped: u64, #[doc = "Overwritten dropped."] pub overwritten_dropped: u64,
-    #[doc = "Drop rate ppm."] pub drop_rate_ppm: u32, #[doc = "Last ingest latency ms."] pub last_ingest_latency_ms: Option<u64>,
-    #[doc = "Emergency depth."] pub emergency_depth: usize, #[doc = "Uptime ms."] pub uptime_ms: u64, #[doc = "Wall ms."] pub wall_ms: u64,
+pub struct ShredStatus {
+    pub component: &'static str, pub version: &'static str, pub chain: &'static str,
+    pub healthy: bool, pub bound: bool, pub host: String, pub port: u16,
+    pub last_slot: u64, pub last_index: u32, pub total_received: u64,
+    pub total_dropped: u64, pub malformed_dropped: u64, pub overwritten_dropped: u64,
+    pub drop_rate_ppm: u32, pub last_ingest_latency_ms: Option<u64>,
+    pub emergency_depth: usize, pub uptime_ms: u64, pub wall_ms: u64,
 }
 
 struct State {
@@ -161,7 +159,7 @@ struct State {
     emergency: VecDeque<JournalEvent>,
 }
 
-#[doc = "Solana Shred Adapter."] pub struct SolanaShredAdapter<T, R, E, H, P, J>
+pub struct SolanaShredAdapter<T, R, E, H, P, J>
 where T: UdpTransport, R: Reconstructor, E: EvidenceSink, H: HealthSink,
       P: ProvenanceHasher, J: Journal
 {
@@ -177,7 +175,7 @@ impl<T, R, E, H, P, J> SolanaShredAdapter<T, R, E, H, P, J>
 where T: UdpTransport, R: Reconstructor, E: EvidenceSink, H: HealthSink,
       P: ProvenanceHasher, J: Journal
 {
-    #[doc = "New."] pub fn new(config: ShredConfig, transport: Arc<T>, reconstructor: Arc<R>, evidence: Arc<E>,
+    pub fn new(config: ShredConfig, transport: Arc<T>, reconstructor: Arc<R>, evidence: Arc<E>,
         health: Arc<H>, hasher: Arc<P>, journal: Arc<J>) -> Result<Self, ShredError> {
         let config = config.validate()?;
         let ring = (0..config.ring_capacity).map(|_| RingSlot { data: Mutex::new(SlotData::default()) })
@@ -193,7 +191,7 @@ where T: UdpTransport, R: Reconstructor, E: EvidenceSink, H: HealthSink,
             bound: AtomicBool::new(false) })
     }
 
-    #[doc = "Set watched programs."] pub fn set_watched_programs(&self, programs: Vec<[u8; 32]>) -> Result<(), ShredError> {
+    pub fn set_watched_programs(&self, programs: Vec<[u8; 32]>) -> Result<(), ShredError> {
         if programs.len() > self.config.max_watched_programs {
             return Err(ShredError::new(ErrorKind::Capacity, "too many watched programs", false));
         }
@@ -203,7 +201,7 @@ where T: UdpTransport, R: Reconstructor, E: EvidenceSink, H: HealthSink,
         Ok(())
     }
 
-    #[doc = "Start."] pub fn start(&self) -> Result<(), ShredError> {
+    pub fn start(&self) -> Result<(), ShredError> {
         let mut state = self.state.lock().map_err(poison)?;
         if state.shutting_down { return Err(ShredError::new(ErrorKind::ShuttingDown, "adapter is shut down", false)); }
         if self.config.port == 0 { state.healthy = false; return Ok(()); }
@@ -236,7 +234,7 @@ where T: UdpTransport, R: Reconstructor, E: EvidenceSink, H: HealthSink,
         }
     }
 
-    #[doc = "Consume new shreds."] pub fn consume_new_shreds(&self) -> Result<Vec<ProgramIntent>, ShredError> {
+    pub fn consume_new_shreds(&self) -> Result<Vec<ProgramIntent>, ShredError> {
         let target = self.total_received.load(Ordering::Acquire);
         let mut expected = self.consumer_sequence.load(Ordering::Acquire);
         let minimum = target.saturating_sub(self.config.ring_capacity as u64).saturating_add(1);
@@ -285,7 +283,7 @@ where T: UdpTransport, R: Reconstructor, E: EvidenceSink, H: HealthSink,
         Ok(hits)
     }
 
-    #[doc = "Recent shreds."] pub fn recent_shreds(&self, count: usize) -> Result<Vec<ShredSnapshot>, ShredError> {
+    pub fn recent_shreds(&self, count: usize) -> Result<Vec<ShredSnapshot>, ShredError> {
         let total = self.total_received.load(Ordering::Acquire);
         let count = count.min(self.config.ring_capacity).min(total as usize);
         let start = total.saturating_sub(count as u64).saturating_add(1);
@@ -301,16 +299,14 @@ where T: UdpTransport, R: Reconstructor, E: EvidenceSink, H: HealthSink,
         Ok(output)
     }
 
-    #[doc = "Status."] pub fn status(&self) -> ShredStatus {
+    pub fn status(&self) -> ShredStatus {
         let state = match self.state.lock() { Ok(v) => v, Err(e) => e.into_inner() };
         let received = self.total_received.load(Ordering::Relaxed);
         let malformed = self.malformed_dropped.load(Ordering::Relaxed);
         let overwritten = self.overwritten_dropped.load(Ordering::Relaxed);
         let dropped = malformed.saturating_add(overwritten);
-        let wall = unix_ms();
-        let clock_ok = wall >= self.started_wall_ms;
         ShredStatus { component: "SolanaShredAdapter", version: VERSION, chain: "solana",
-            healthy: state.healthy && state.bound && !state.shutting_down && clock_ok,
+            healthy: state.healthy && state.bound && !state.shutting_down,
             bound: state.bound, host: self.config.host.clone(), port: self.config.port,
             last_slot: state.last_slot, last_index: state.last_index,
             total_received: received, total_dropped: dropped,
@@ -318,15 +314,15 @@ where T: UdpTransport, R: Reconstructor, E: EvidenceSink, H: HealthSink,
             drop_rate_ppm: drop_rate_ppm(received, dropped),
             last_ingest_latency_ms: (state.last_wall_ms > 0).then(|| unix_ms().saturating_sub(state.last_wall_ms)),
             emergency_depth: state.emergency.len(), uptime_ms: millis(self.started.elapsed()),
-            wall_ms: wall }
+            wall_ms: unix_ms() }
     }
 
-    #[doc = "Report degradation."] pub fn report_degradation(&self, reason: DegradationReason) {
+    pub fn report_degradation(&self, reason: DegradationReason) {
         if let Ok(mut state) = self.state.lock() { state.healthy = false; }
         self.health.degrade(reason);
     }
 
-    #[doc = "Flush."] pub fn flush(&self) -> Result<(), ShredError> {
+    pub fn flush(&self) -> Result<(), ShredError> {
         let mut state = self.state.lock().map_err(poison)?;
         if state.flushed { return Ok(()); }
         state.shutting_down = true; state.healthy = false;

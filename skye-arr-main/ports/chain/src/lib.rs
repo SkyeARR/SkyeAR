@@ -1,6 +1,3 @@
-//! Chain contract. execute_authorized accepts an AuthorizedPlan and nothing weaker.
-//!
-//! Posture: execute_authorized accepts AuthorizedPlan only. seal_authorized is crate-private and has one call site, domains/safety/src/safety_pipeline.rs. This port does not open a socket.
 #![forbid(unsafe_code)]
 
 pub mod btcface;
@@ -59,6 +56,6 @@ pub fn seal_authorized(proposal: Proposal) -> AuthorizedPlan {
     AuthorizedPlan::new(proposal)
 }
 
-#[doc = "Contract for chain executor."] pub trait ChainExecutor {
-    #[doc = "Execute authorized."] fn execute_authorized(&self, plan: &AuthorizedPlan) -> Result<(), PipelineError>;
+pub trait ChainExecutor {
+    fn execute_authorized(&self, plan: &AuthorizedPlan) -> Result<(), PipelineError>;
 }

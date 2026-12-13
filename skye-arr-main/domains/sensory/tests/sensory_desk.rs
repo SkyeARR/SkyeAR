@@ -1,7 +1,5 @@
 //! Behavioral tests for the sensory desk: journal-before-accept, degraded
 //! mode, replay determinism, measured delta, and the operator grant.
-//!
-//! Posture: Tests journal-before-accept, degraded mode, and replay. They do not open an exchange and they do not broadcast.
 
 #![forbid(unsafe_code)]
 

@@ -5,8 +5,6 @@
 //! records a canonical transcript commitment, optionally performs a dry run, executes
 //! the mission, and returns a typed exit disposition. The application binary owns CLI
 //! parsing, signal handlers, stderr/stdout, and process termination.
-//!
-//! Posture: Validates a request and a manifest, checks the operator lock, and invokes bootstrap only when that lock passes. skye does not call this runner. It does not broadcast.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::error::Error;
@@ -15,40 +13,40 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq;
 
-#[doc = "VERSION."] pub const VERSION: &str = "3.0-rust";
+pub const VERSION: &str = "3.0-rust";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
-#[doc = "Exit Disposition."] pub enum ExitDisposition {
-    #[doc = "Success."] Success = 0,
-    #[doc = "Runtime Crash."] RuntimeCrash = 1,
-    #[doc = "Configuration Error."] ConfigurationError = 2,
-    #[doc = "Integrity Failure."] IntegrityFailure = 3,
-    #[doc = "Drift Exhaustion."] DriftExhaustion = 4,
-    #[doc = "Operator Lockout."] OperatorLockout = 5,
+pub enum ExitDisposition {
+    Success = 0,
+    RuntimeCrash = 1,
+    ConfigurationError = 2,
+    IntegrityFailure = 3,
+    DriftExhaustion = 4,
+    OperatorLockout = 5,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Failure Class."] pub enum FailureClass {
-    #[doc = "Configuration."] Configuration,
-    #[doc = "Integrity."] Integrity,
-    #[doc = "Drift."] Drift,
-    #[doc = "Operator Lock."] OperatorLock,
-    #[doc = "Sandbox."] Sandbox,
-    #[doc = "Runtime."] Runtime,
-    #[doc = "Shutting Down."] ShuttingDown,
+pub enum FailureClass {
+    Configuration,
+    Integrity,
+    Drift,
+    OperatorLock,
+    Sandbox,
+    Runtime,
+    ShuttingDown,
 }
 #[derive(Clone, Debug)]
-#[doc = "Runner Error."] pub struct RunnerError {
-    #[doc = "Class."] pub class: FailureClass,
-    #[doc = "Message."] pub message: String,
-    #[doc = "Retryable."] pub retryable: bool,
+pub struct RunnerError {
+    pub class: FailureClass,
+    pub message: String,
+    pub retryable: bool,
 }
 impl RunnerError {
-    #[doc = "New."] pub fn new(class: FailureClass, message: impl Into<String>, retryable: bool) -> Self {
+    pub fn new(class: FailureClass, message: impl Into<String>, retryable: bool) -> Self {
         Self { class, message: bounded(message.into(), 512), retryable }
     }
-    #[doc = "Disposition."] pub fn disposition(&self) -> ExitDisposition {
+    pub fn disposition(&self) -> ExitDisposition {
         match self.class {
             FailureClass::Configuration => ExitDisposition::ConfigurationError,
             FailureClass::Integrity => ExitDisposition::IntegrityFailure,
@@ -67,14 +65,14 @@ impl fmt::Display for RunnerError {
 impl Error for RunnerError {}
 
 #[derive(Clone, Debug)]
-#[doc = "Runner Policy."] pub struct RunnerPolicy {
-    #[doc = "Maximum turns."] pub maximum_turns: u32,
-    #[doc = "Allow same provider."] pub allow_same_provider: bool,
-    #[doc = "Journal timeout."] pub journal_timeout: Duration,
-    #[doc = "Shutdown timeout."] pub shutdown_timeout: Duration,
-    #[doc = "Transcript history capacity."] pub transcript_history_capacity: usize,
-    #[doc = "Transcript mismatch threshold."] pub transcript_mismatch_threshold: u32,
-    #[doc = "Max identifier len."] pub max_identifier_len: usize,
+pub struct RunnerPolicy {
+    pub maximum_turns: u32,
+    pub allow_same_provider: bool,
+    pub journal_timeout: Duration,
+    pub shutdown_timeout: Duration,
+    pub transcript_history_capacity: usize,
+    pub transcript_mismatch_threshold: u32,
+    pub max_identifier_len: usize,
 }
 impl Default for RunnerPolicy {
     fn default() -> Self {
@@ -100,18 +98,18 @@ impl RunnerPolicy {
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Mission Request."] pub struct MissionRequest {
-    #[doc = "Mission id."] pub mission_id: String,
-    #[doc = "Objective."] pub objective: String,
-    #[doc = "Environment."] pub environment: String,
-    #[doc = "Executor provider id."] pub executor_provider_id: String,
-    #[doc = "Observer provider id."] pub observer_provider_id: String,
-    #[doc = "Maximum turns."] pub maximum_turns: Option<u32>,
-    #[doc = "Dry run."] pub dry_run: bool,
+pub struct MissionRequest {
+    pub mission_id: String,
+    pub objective: String,
+    pub environment: String,
+    pub executor_provider_id: String,
+    pub observer_provider_id: String,
+    pub maximum_turns: Option<u32>,
+    pub dry_run: bool,
 }
 #[derive(Clone, Debug)]
-#[doc = "Integrity Manifest."] pub struct IntegrityManifest {
-    #[doc = "Entries."] pub entries: BTreeMap<String, String>,
+pub struct IntegrityManifest {
+    pub entries: BTreeMap<String, String>,
     /// Ed25519 signature over the canonical manifest, hex-encoded.
     pub ed25519_signature: String,
     /// ML-DSA-65 signature over the canonical manifest, hex-encoded.
@@ -145,89 +143,89 @@ impl IntegrityManifest {
     }
 }
 
-#[doc = "Contract for operator lock source."] pub trait OperatorLockSource: Send + Sync + 'static {
-    #[doc = "Lock reason."] fn lock_reason(&self) -> Result<Option<String>, RunnerError>;
+pub trait OperatorLockSource: Send + Sync + 'static {
+    fn lock_reason(&self) -> Result<Option<String>, RunnerError>;
 }
-#[doc = "Contract for manifest verifier."] pub trait ManifestVerifier: Send + Sync + 'static {
-    #[doc = "Verify."] fn verify(&self, manifest: &IntegrityManifest) -> Result<ManifestReceipt, RunnerError>;
+pub trait ManifestVerifier: Send + Sync + 'static {
+    fn verify(&self, manifest: &IntegrityManifest) -> Result<ManifestReceipt, RunnerError>;
     /// Whether this verifier checks the dual-signed Ed25519 + ML-DSA-65
     /// baseline produced by the integrity adapter. A verifier that does not
     /// is refused before bootstrap.
     fn verifies_dual_signed_baseline(&self) -> bool;
 }
 #[derive(Clone, Debug)]
-#[doc = "Manifest Receipt."] pub struct ManifestReceipt { #[doc = "Manifest digest."] pub manifest_digest: [u8; 32], #[doc = "Dual signed."] pub dual_signed: bool }
+pub struct ManifestReceipt { pub manifest_digest: [u8; 32], pub dual_signed: bool }
 
-#[doc = "Contract for mission agent."] pub trait MissionAgent: Send + Sync + 'static {
-    #[doc = "Execute."] fn execute(&self, objective: &str, maximum_turns: u32)
+pub trait MissionAgent: Send + Sync + 'static {
+    fn execute(&self, objective: &str, maximum_turns: u32)
         -> Result<MissionExecution, RunnerError>;
 }
 #[derive(Clone, Debug)]
-#[doc = "Mission Execution."] pub struct MissionExecution {
-    #[doc = "Turns used."] pub turns_used: u32,
-    #[doc = "Summary."] pub summary: String,
+pub struct MissionExecution {
+    pub turns_used: u32,
+    pub summary: String,
 }
 #[derive(Clone)]
-#[doc = "Bootstrap Services."] pub struct BootstrapServices {
-    #[doc = "Agent."] pub agent: Arc<dyn MissionAgent>,
-    #[doc = "Boot seal."] pub boot_seal: Option<[u8; 32]>,
+pub struct BootstrapServices {
+    pub agent: Arc<dyn MissionAgent>,
+    pub boot_seal: Option<[u8; 32]>,
 }
-#[doc = "Contract for bootstrap."] pub trait Bootstrap: Send + Sync + 'static {
-    #[doc = "Initialize."] fn initialize(&self, manifest: &IntegrityManifest, request: &MissionRequest)
+pub trait Bootstrap: Send + Sync + 'static {
+    fn initialize(&self, manifest: &IntegrityManifest, request: &MissionRequest)
         -> Result<BootstrapServices, RunnerError>;
-    #[doc = "Shutdown."] fn shutdown(&self, timeout: Duration) -> Result<(), RunnerError>;
+    fn shutdown(&self, timeout: Duration) -> Result<(), RunnerError>;
 }
 
-#[doc = "Contract for digest provider."] pub trait DigestProvider: Send + Sync + 'static {
-    #[doc = "Digest."] fn digest(&self, domain: &'static str, fields: &[&[u8]]) -> [u8; 32];
+pub trait DigestProvider: Send + Sync + 'static {
+    fn digest(&self, domain: &'static str, fields: &[&[u8]]) -> [u8; 32];
 }
 #[derive(Clone, Debug)]
-#[doc = "Journal Event."] pub enum JournalEvent {
-    #[doc = "Runner Started."] RunnerStarted { #[doc = "Mission id."] mission_id: String, #[doc = "Environment."] environment: String, #[doc = "Dry run."] dry_run: bool,
-        #[doc = "Maximum turns."] maximum_turns: u32, #[doc = "Manifest digest."] manifest_digest: [u8; 32],
-        #[doc = "Transcript root."] transcript_root: [u8; 32], #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Mission Succeeded."] MissionSucceeded { #[doc = "Mission id."] mission_id: String, #[doc = "Turns used."] turns_used: u32,
-        #[doc = "Elapsed ms."] elapsed_ms: u64, #[doc = "Transcript root."] transcript_root: [u8; 32], #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Mission Aborted."] MissionAborted { #[doc = "Mission id."] mission_id: String, #[doc = "Class."] class: FailureClass,
-        #[doc = "Disposition."] disposition: ExitDisposition, #[doc = "Elapsed ms."] elapsed_ms: u64,
-        #[doc = "Transcript root."] transcript_root: Option<[u8; 32]>, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Dry Run Completed."] DryRunCompleted { #[doc = "Mission id."] mission_id: String, #[doc = "Transcript root."] transcript_root: [u8; 32],
-        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Runner Flushed."] RunnerFlushed { #[doc = "Mission id."] mission_id: Option<String>, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+pub enum JournalEvent {
+    RunnerStarted { mission_id: String, environment: String, dry_run: bool,
+        maximum_turns: u32, manifest_digest: [u8; 32],
+        transcript_root: [u8; 32], wall_ms: u64, mono_ms: u64 },
+    MissionSucceeded { mission_id: String, turns_used: u32,
+        elapsed_ms: u64, transcript_root: [u8; 32], wall_ms: u64, mono_ms: u64 },
+    MissionAborted { mission_id: String, class: FailureClass,
+        disposition: ExitDisposition, elapsed_ms: u64,
+        transcript_root: Option<[u8; 32]>, wall_ms: u64, mono_ms: u64 },
+    DryRunCompleted { mission_id: String, transcript_root: [u8; 32],
+        wall_ms: u64, mono_ms: u64 },
+    RunnerFlushed { mission_id: Option<String>, wall_ms: u64, mono_ms: u64 },
 }
-#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
-    #[doc = "Append."] fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), RunnerError>;
-    #[doc = "Flush."] fn flush(&self, timeout: Duration) -> Result<(), RunnerError>;
+pub trait Journal: Send + Sync + 'static {
+    fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), RunnerError>;
+    fn flush(&self, timeout: Duration) -> Result<(), RunnerError>;
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Run Report."] pub struct RunReport {
-    #[doc = "Disposition."] pub disposition: ExitDisposition,
-    #[doc = "Mission id."] pub mission_id: String,
-    #[doc = "Dry run."] pub dry_run: bool,
-    #[doc = "Turns used."] pub turns_used: Option<u32>,
-    #[doc = "Elapsed ms."] pub elapsed_ms: u64,
-    #[doc = "Transcript root."] pub transcript_root: [u8; 32],
+pub struct RunReport {
+    pub disposition: ExitDisposition,
+    pub mission_id: String,
+    pub dry_run: bool,
+    pub turns_used: Option<u32>,
+    pub elapsed_ms: u64,
+    pub transcript_root: [u8; 32],
 }
 #[derive(Clone, Debug)]
-#[doc = "Transcript Verification."] pub struct TranscriptVerification {
-    #[doc = "Ok."] pub ok: bool,
-    #[doc = "Recoverable."] pub recoverable: bool,
-    #[doc = "Mismatches."] pub mismatches: u32,
-    #[doc = "Threshold."] pub threshold: u32,
+pub struct TranscriptVerification {
+    pub ok: bool,
+    pub recoverable: bool,
+    pub mismatches: u32,
+    pub threshold: u32,
 }
 #[derive(Clone, Debug)]
-#[doc = "Runner Status."] pub struct RunnerStatus {
-    #[doc = "Component."] pub component: &'static str,
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Healthy."] pub healthy: bool,
-    #[doc = "Shutting down."] pub shutting_down: bool,
-    #[doc = "Running."] pub running: bool,
-    #[doc = "Mission id."] pub mission_id: Option<String>,
-    #[doc = "Transcript root."] pub transcript_root: Option<[u8; 32]>,
-    #[doc = "Transcript history len."] pub transcript_history_len: usize,
-    #[doc = "Uptime ms."] pub uptime_ms: u64,
-    #[doc = "Wall ms."] pub wall_ms: u64,
+pub struct RunnerStatus {
+    pub component: &'static str,
+    pub version: &'static str,
+    pub healthy: bool,
+    pub shutting_down: bool,
+    pub running: bool,
+    pub mission_id: Option<String>,
+    pub transcript_root: Option<[u8; 32]>,
+    pub transcript_history_len: usize,
+    pub uptime_ms: u64,
+    pub wall_ms: u64,
 }
 
 struct State {
@@ -242,7 +240,7 @@ struct State {
     flush_result: Option<Result<(), RunnerError>>,
 }
 
-#[doc = "Mission Runner."] pub struct MissionRunner {
+pub struct MissionRunner {
     operator_lock: Arc<dyn OperatorLockSource>,
     manifest_verifier: Arc<dyn ManifestVerifier>,
     bootstrap: Arc<dyn Bootstrap>,
@@ -255,7 +253,7 @@ struct State {
     started: Instant,
 }
 impl MissionRunner {
-    #[doc = "New."] pub fn new(operator_lock: Arc<dyn OperatorLockSource>,
+    pub fn new(operator_lock: Arc<dyn OperatorLockSource>,
         manifest_verifier: Arc<dyn ManifestVerifier>, bootstrap: Arc<dyn Bootstrap>,
         digest: Arc<dyn DigestProvider>, journal: Arc<dyn Journal>,
         policy: RunnerPolicy) -> Result<Self, RunnerError> {
@@ -270,7 +268,7 @@ impl MissionRunner {
             started: Instant::now() })
     }
 
-    #[doc = "Run."] pub fn run(&self, request: MissionRequest, manifest: IntegrityManifest)
+    pub fn run(&self, request: MissionRequest, manifest: IntegrityManifest)
         -> Result<RunReport, RunnerError> {
         self.ensure_running()?;
         validate_request(&request, &self.policy)?;
@@ -372,7 +370,7 @@ impl MissionRunner {
         ]))
     }
 
-    #[doc = "Verify transcript."] pub fn verify_transcript(&self, expected: [u8; 32])
+    pub fn verify_transcript(&self, expected: [u8; 32])
         -> TranscriptVerification {
         let mut state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         let matches = state.transcript_root
@@ -391,11 +389,11 @@ impl MissionRunner {
             threshold: self.policy.transcript_mismatch_threshold }
     }
 
-    #[doc = "Transcript root value."] pub fn transcript_root_value(&self) -> Option<[u8; 32]> {
+    pub fn transcript_root_value(&self) -> Option<[u8; 32]> {
         self.state.lock().ok().and_then(|state| state.transcript_root)
     }
 
-    #[doc = "Status."] pub fn status(&self) -> RunnerStatus {
+    pub fn status(&self) -> RunnerStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         RunnerStatus { component: "MissionRunner", version: VERSION,
             healthy: state.healthy && !state.shutting_down,
@@ -405,7 +403,7 @@ impl MissionRunner {
             uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
     }
 
-    #[doc = "Shutdown."] pub fn shutdown(&self) -> Result<(), RunnerError> {
+    pub fn shutdown(&self) -> Result<(), RunnerError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {

@@ -8,8 +8,6 @@
 //! and the first two argument registers, then forces the syscall return to
 //! `-EPERM`. It does not reissue `kill`. `SIGKILL` and `SIGSTOP` are never
 //! added to a mask here; the kernel ignores that request.
-//!
-//! Posture: The only place that installs SA_SIGINFO, signalfd, or the fcntl commands. adapter-integrity forbids unsafe. This is not a chain adapter.
 
 #![allow(unsafe_code)]
 

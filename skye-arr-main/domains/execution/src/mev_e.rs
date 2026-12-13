@@ -25,8 +25,6 @@
 //! the current observation, mint/action/IDs are validated and bounded, counters use
 //! saturating arithmetic, state capacity is bounded, event names are collision-free,
 //! and shutdown is terminal and idempotent.
-//!
-//! Posture: Can delay and tip a signed submission when a caller wires a submitter. skye does not call it. It does not mint AuthorizedPlan. A tip is not a hybrid signature.
 
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;
@@ -35,27 +33,27 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[doc = "SCHEMA VERSION."] pub const SCHEMA_VERSION: &str = "11.2-rust";
+pub const SCHEMA_VERSION: &str = "11.2-rust";
 
 #[derive(Clone, Debug)]
-#[doc = "Mev Config."] pub struct MevConfig {
-    #[doc = "Base tip units."] pub base_tip_units: u128,
-    #[doc = "Max tip multiplier pct."] pub max_tip_multiplier_pct: u128,
-    #[doc = "Fat tip multiplier pct."] pub fat_tip_multiplier_pct: u128,
-    #[doc = "Fat tip probability pct."] pub fat_tip_probability_pct: u8,
-    #[doc = "Min jitter."] pub min_jitter: Duration,
-    #[doc = "Max jitter."] pub max_jitter: Duration,
-    #[doc = "Max bundle retries."] pub max_bundle_retries: u8,
-    #[doc = "Retry base."] pub retry_base: Duration,
-    #[doc = "Bundle timeout."] pub bundle_timeout: Duration,
-    #[doc = "Anomaly sigma milli."] pub anomaly_sigma_milli: i128,
-    #[doc = "Min anomaly samples."] pub min_anomaly_samples: u64,
-    #[doc = "Cooldown base."] pub cooldown_base: Duration,
-    #[doc = "Cooldown max."] pub cooldown_max: Duration,
-    #[doc = "New mint protection bps."] pub new_mint_protection_bps: i128,
-    #[doc = "Recent bundle capacity."] pub recent_bundle_capacity: usize,
-    #[doc = "Max mints."] pub max_mints: usize,
-    #[doc = "Max identifier len."] pub max_identifier_len: usize,
+pub struct MevConfig {
+    pub base_tip_units: u128,
+    pub max_tip_multiplier_pct: u128,
+    pub fat_tip_multiplier_pct: u128,
+    pub fat_tip_probability_pct: u8,
+    pub min_jitter: Duration,
+    pub max_jitter: Duration,
+    pub max_bundle_retries: u8,
+    pub retry_base: Duration,
+    pub bundle_timeout: Duration,
+    pub anomaly_sigma_milli: i128,
+    pub min_anomaly_samples: u64,
+    pub cooldown_base: Duration,
+    pub cooldown_max: Duration,
+    pub new_mint_protection_bps: i128,
+    pub recent_bundle_capacity: usize,
+    pub max_mints: usize,
+    pub max_identifier_len: usize,
 }
 impl Default for MevConfig {
     fn default() -> Self {
@@ -101,28 +99,28 @@ impl MevConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Trade Error Code."] pub enum TradeErrorCode {
-    #[doc = "Slippage Exceeded."] SlippageExceeded,
-    #[doc = "Insufficient Funds."] InsufficientFunds,
-    #[doc = "Blockhash Expired."] BlockhashExpired,
-    #[doc = "Timeout."] Timeout,
-    #[doc = "Cooldown."] Cooldown,
-    #[doc = "Invalid Input."] InvalidInput,
-    #[doc = "Provider."] Provider,
-    #[doc = "Persistence."] Persistence,
-    #[doc = "Shutting Down."] ShuttingDown,
-    #[doc = "Capacity."] Capacity,
-    #[doc = "Internal."] Internal,
+pub enum TradeErrorCode {
+    SlippageExceeded,
+    InsufficientFunds,
+    BlockhashExpired,
+    Timeout,
+    Cooldown,
+    InvalidInput,
+    Provider,
+    Persistence,
+    ShuttingDown,
+    Capacity,
+    Internal,
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Mev Error."] pub struct MevError {
-    #[doc = "Code."] pub code: TradeErrorCode,
-    #[doc = "Message."] pub message: String,
-    #[doc = "Retryable."] pub retryable: bool,
+pub struct MevError {
+    pub code: TradeErrorCode,
+    pub message: String,
+    pub retryable: bool,
 }
 impl MevError {
-    #[doc = "New."] pub fn new(code: TradeErrorCode, message: impl Into<String>, retryable: bool) -> Self {
+    pub fn new(code: TradeErrorCode, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(char_boundary(&message, 512)); }
         Self { code, message, retryable }
@@ -139,21 +137,21 @@ impl fmt::Display for MevError {
 impl Error for MevError {}
 
 #[derive(Clone, Debug)]
-#[doc = "Signed Transaction."] pub struct SignedTransaction(Vec<u8>);
+pub struct SignedTransaction(Vec<u8>);
 impl SignedTransaction {
-    #[doc = "New."] pub fn new(bytes: Vec<u8>) -> Result<Self, MevError> {
+    pub fn new(bytes: Vec<u8>) -> Result<Self, MevError> {
         if bytes.is_empty() || bytes.len() > 2 * 1024 * 1024 {
             return Err(MevError::invalid("signed transaction size is invalid"));
         }
         Ok(Self(bytes))
     }
-    #[doc = "As bytes."] pub fn as_bytes(&self) -> &[u8] { &self.0 }
+    pub fn as_bytes(&self) -> &[u8] { &self.0 }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-#[doc = "Identifier."] pub struct Identifier(String);
+pub struct Identifier(String);
 impl Identifier {
-    #[doc = "Parse."] pub fn parse(value: impl Into<String>, max_len: usize) -> Result<Self, MevError> {
+    pub fn parse(value: impl Into<String>, max_len: usize) -> Result<Self, MevError> {
         let value = value.into();
         let trimmed = value.trim();
         if trimmed.is_empty() || trimmed.len() > max_len
@@ -161,29 +159,29 @@ impl Identifier {
         { return Err(MevError::invalid("identifier is empty, oversized, or contains controls")); }
         Ok(Self(trimmed.to_owned()))
     }
-    #[doc = "As str."] pub fn as_str(&self) -> &str { &self.0 }
+    pub fn as_str(&self) -> &str { &self.0 }
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Bundle Submission."] pub struct BundleSubmission { #[doc = "Bundle id."] pub bundle_id: Identifier }
+pub struct BundleSubmission { pub bundle_id: Identifier }
 #[derive(Clone, Debug)]
-#[doc = "Bundle Confirmation."] pub struct BundleConfirmation {
-    #[doc = "Landed."] pub landed: bool,
-    #[doc = "Realized slippage bps."] pub realized_slippage_bps: Option<i128>,
+pub struct BundleConfirmation {
+    pub landed: bool,
+    pub realized_slippage_bps: Option<i128>,
 }
 
-#[doc = "Contract for mev bundle provider."] pub trait MevBundleProvider: Send + Sync + 'static {
-    #[doc = "Submit bundle."] fn submit_bundle(
+pub trait MevBundleProvider: Send + Sync + 'static {
+    fn submit_bundle(
         &self,
         transaction: &SignedTransaction,
         tip_units: u128,
         timeout: Duration,
     ) -> Result<BundleSubmission, MevError>;
 
-    #[doc = "Get balance."] fn get_balance(&self, public_key: &Identifier, timeout: Duration)
+    fn get_balance(&self, public_key: &Identifier, timeout: Duration)
         -> Result<u128, MevError>;
 
-    #[doc = "Confirm bundle."] fn confirm_bundle(
+    fn confirm_bundle(
         &self,
         bundle_id: &Identifier,
         mint: &Identifier,
@@ -192,104 +190,104 @@ impl Identifier {
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Audit Event."] pub enum AuditEvent {
-    #[doc = "Init."] Init { #[doc = "Wall ms."] wall_ms: u64 },
-    #[doc = "Trade Attempted."] TradeAttempted {
-        #[doc = "Request id."] request_id: u64,
-        #[doc = "Mint."] mint: String,
-        #[doc = "Action."] action: String,
-        #[doc = "Slippage bps."] slippage_bps: i128,
-        #[doc = "Wall ms."] wall_ms: u64,
+pub enum AuditEvent {
+    Init { wall_ms: u64 },
+    TradeAttempted {
+        request_id: u64,
+        mint: String,
+        action: String,
+        slippage_bps: i128,
+        wall_ms: u64,
     },
-    #[doc = "Bundle Submitted."] BundleSubmitted {
-        #[doc = "Request id."] request_id: u64,
-        #[doc = "Bundle id prefix."] bundle_id_prefix: String,
-        #[doc = "Attempt."] attempt: u8,
-        #[doc = "Wall ms."] wall_ms: u64,
+    BundleSubmitted {
+        request_id: u64,
+        bundle_id_prefix: String,
+        attempt: u8,
+        wall_ms: u64,
     },
-    #[doc = "Bundle Landed."] BundleLanded {
-        #[doc = "Request id."] request_id: u64,
-        #[doc = "Bundle id prefix."] bundle_id_prefix: String,
-        #[doc = "Attempt."] attempt: u8,
-        #[doc = "Wall ms."] wall_ms: u64,
+    BundleLanded {
+        request_id: u64,
+        bundle_id_prefix: String,
+        attempt: u8,
+        wall_ms: u64,
     },
-    #[doc = "Bundle Failed."] BundleFailed {
-        #[doc = "Request id."] request_id: u64,
-        #[doc = "Attempt."] attempt: u8,
-        #[doc = "Code."] code: TradeErrorCode,
-        #[doc = "Wall ms."] wall_ms: u64,
+    BundleFailed {
+        request_id: u64,
+        attempt: u8,
+        code: TradeErrorCode,
+        wall_ms: u64,
     },
-    #[doc = "Sandwich Anomaly."] SandwichAnomaly {
-        #[doc = "Request id."] request_id: u64,
-        #[doc = "Mint."] mint: String,
-        #[doc = "Action."] action: String,
-        #[doc = "Cooldown ms."] cooldown_ms: u64,
-        #[doc = "Wall ms."] wall_ms: u64,
+    SandwichAnomaly {
+        request_id: u64,
+        mint: String,
+        action: String,
+        cooldown_ms: u64,
+        wall_ms: u64,
     },
-    #[doc = "Flush."] Flush {
-        #[doc = "Bundles sent."] bundles_sent: u64,
-        #[doc = "Bundles landed."] bundles_landed: u64,
-        #[doc = "Anomalies detected."] anomalies_detected: u64,
-        #[doc = "Wall ms."] wall_ms: u64,
+    Flush {
+        bundles_sent: u64,
+        bundles_landed: u64,
+        anomalies_detected: u64,
+        wall_ms: u64,
     },
 }
 
-#[doc = "Contract for event store."] pub trait EventStore: Send + Sync + 'static {
+pub trait EventStore: Send + Sync + 'static {
     /// Must durably and atomically append or replace a uniquely keyed event.
     fn write_atomic(&self, event_id: &str, event: &AuditEvent) -> Result<(), MevError>;
 }
 
-#[doc = "Contract for random source."] pub trait RandomSource: Send + Sync + 'static {
-    #[doc = "Uniform u64."] fn uniform_u64(&self, upper_exclusive: u64) -> Result<u64, MevError>;
+pub trait RandomSource: Send + Sync + 'static {
+    fn uniform_u64(&self, upper_exclusive: u64) -> Result<u64, MevError>;
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Protected Trade Request."] pub struct ProtectedTradeRequest {
-    #[doc = "Mint."] pub mint: Identifier,
-    #[doc = "Action."] pub action: Identifier,
-    #[doc = "Wallet public key."] pub wallet_public_key: Identifier,
-    #[doc = "Slippage delta bps."] pub slippage_delta_bps: i128,
+pub struct ProtectedTradeRequest {
+    pub mint: Identifier,
+    pub action: Identifier,
+    pub wallet_public_key: Identifier,
+    pub slippage_delta_bps: i128,
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Trade Receipt."] pub struct TradeReceipt {
-    #[doc = "Request id."] pub request_id: u64,
-    #[doc = "Bundle id."] pub bundle_id: Identifier,
-    #[doc = "Landed."] pub landed: bool,
-    #[doc = "Anomaly detected."] pub anomaly_detected: bool,
-    #[doc = "Tip units."] pub tip_units: u128,
-    #[doc = "Attempts."] pub attempts: u8,
+pub struct TradeReceipt {
+    pub request_id: u64,
+    pub bundle_id: Identifier,
+    pub landed: bool,
+    pub anomaly_detected: bool,
+    pub tip_units: u128,
+    pub attempts: u8,
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Recent Bundle."] pub struct RecentBundle {
-    #[doc = "Monotonic ms."] pub monotonic_ms: u64,
-    #[doc = "Mint."] pub mint: String,
-    #[doc = "Action."] pub action: String,
-    #[doc = "Success."] pub success: bool,
-    #[doc = "Bundle id prefix."] pub bundle_id_prefix: Option<String>,
-    #[doc = "Error code."] pub error_code: Option<TradeErrorCode>,
+pub struct RecentBundle {
+    pub monotonic_ms: u64,
+    pub mint: String,
+    pub action: String,
+    pub success: bool,
+    pub bundle_id_prefix: Option<String>,
+    pub error_code: Option<TradeErrorCode>,
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Mev Summary."] pub struct MevSummary {
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Bundles sent."] pub bundles_sent: u64,
-    #[doc = "Bundles landed."] pub bundles_landed: u64,
-    #[doc = "Land rate bps."] pub land_rate_bps: u16,
-    #[doc = "Anomalies detected."] pub anomalies_detected: u64,
-    #[doc = "Active cooldowns."] pub active_cooldowns: usize,
-    #[doc = "Recent bundles."] pub recent_bundles: Vec<RecentBundle>,
+pub struct MevSummary {
+    pub version: &'static str,
+    pub bundles_sent: u64,
+    pub bundles_landed: u64,
+    pub land_rate_bps: u16,
+    pub anomalies_detected: u64,
+    pub active_cooldowns: usize,
+    pub recent_bundles: Vec<RecentBundle>,
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Mev Status."] pub struct MevStatus {
-    #[doc = "Component."] pub component: &'static str,
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Healthy."] pub healthy: bool,
-    #[doc = "Summary."] pub summary: MevSummary,
-    #[doc = "Uptime ms."] pub uptime_ms: u64,
-    #[doc = "Wall clock ms."] pub wall_clock_ms: u64,
+pub struct MevStatus {
+    pub component: &'static str,
+    pub version: &'static str,
+    pub healthy: bool,
+    pub summary: MevSummary,
+    pub uptime_ms: u64,
+    pub wall_clock_ms: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -326,7 +324,7 @@ struct State {
     next_request_id: u64,
 }
 
-#[doc = "Anti Sandwich."] pub struct AntiSandwich<P: MevBundleProvider, E: EventStore, R: RandomSource> {
+pub struct AntiSandwich<P: MevBundleProvider, E: EventStore, R: RandomSource> {
     provider: Arc<P>,
     events: Arc<E>,
     random: Arc<R>,
@@ -336,7 +334,7 @@ struct State {
 }
 
 impl<P: MevBundleProvider, E: EventStore, R: RandomSource> AntiSandwich<P, E, R> {
-    #[doc = "New."] pub fn new(
+    pub fn new(
         provider: Arc<P>,
         events: Arc<E>,
         random: Arc<R>,
@@ -364,7 +362,7 @@ impl<P: MevBundleProvider, E: EventStore, R: RandomSource> AntiSandwich<P, E, R>
         Ok(engine)
     }
 
-    #[doc = "Protected trade."] pub fn protected_trade<F>(
+    pub fn protected_trade<F>(
         &self,
         request: ProtectedTradeRequest,
         build_and_sign: F,
@@ -506,7 +504,7 @@ impl<P: MevBundleProvider, E: EventStore, R: RandomSource> AntiSandwich<P, E, R>
         Err(last_error)
     }
 
-    #[doc = "Summary."] pub fn summary(&self) -> MevSummary {
+    pub fn summary(&self) -> MevSummary {
         let now = Instant::now();
         let state = match self.state.lock() {
             Ok(value) => value,
@@ -533,7 +531,7 @@ impl<P: MevBundleProvider, E: EventStore, R: RandomSource> AntiSandwich<P, E, R>
         }
     }
 
-    #[doc = "Status."] pub fn status(&self) -> MevStatus {
+    pub fn status(&self) -> MevStatus {
         let healthy = self.state.lock().map(|s| !s.shutting_down).unwrap_or(false);
         MevStatus {
             component: "AntiSandwich",
@@ -545,7 +543,7 @@ impl<P: MevBundleProvider, E: EventStore, R: RandomSource> AntiSandwich<P, E, R>
         }
     }
 
-    #[doc = "Flush."] pub fn flush(&self) -> Result<(), MevError> {
+    pub fn flush(&self) -> Result<(), MevError> {
         let (sent, landed, anomalies) = {
             let mut state = self.state.lock().map_err(poison)?;
             if state.flushed { return Ok(()); }

@@ -39,8 +39,6 @@
 //! new file. A missing ordinary file is medium. A missing decoy is
 //! critical. Permission bits other than the execute bit are stored and
 //! not compared.
-//!
-//! Posture: snapshot signs the map with Ed25519 + ML-DSA-65. Content hashes inside the map are not that signature. check does not require FS_APPEND_FL. A symlink is not followed into a hash of another tree.
 
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::Utc;

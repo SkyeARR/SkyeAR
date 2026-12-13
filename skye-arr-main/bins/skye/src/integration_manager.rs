@@ -1,11 +1,5 @@
 //! Idempotent cross-module integration manager.
 //!
-//! `lineage` wires the hybrid self-test through this file. A skipped or
-//! failed `hybrid-pqc` step fails boot. This manager does not broadcast.
-//!
-//! Posture: lineage requires the hybrid-pqc step to wire. A skip or a failure fails boot. This manager does not broadcast.
-#![allow(dead_code)]
-//!
 //! Runs named integration steps after bootstrap. Each step is isolated, recorded,
 //! and allowed to fail without aborting unrelated wiring. The manager does not know
 //! concrete model providers, price engines, risk conductors, or event transports.
@@ -16,10 +10,10 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub(crate) const VERSION: &str = "2.0-rust";
+pub const VERSION: &str = "2.0-rust";
 
 #[derive(Clone, Debug)]
-pub(crate) struct IntegrationPolicy {
+pub struct IntegrationPolicy {
     pub journal_timeout: Duration,
     pub maximum_steps: usize,
     pub record_capacity: usize,
@@ -46,13 +40,13 @@ impl IntegrationPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ErrorKind {
+pub enum ErrorKind {
     InvalidInput, Dependency, Capacity, Persistence, ShuttingDown, Poisoned,
 }
 #[derive(Clone, Debug)]
-pub(crate) struct IntegrationError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+pub struct IntegrationError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
 impl IntegrationError {
-    pub(crate) fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         Self { kind, message: bounded(message.into(), 512), retryable }
     }
     fn invalid(message: impl Into<String>) -> Self {
@@ -67,9 +61,9 @@ impl fmt::Display for IntegrationError {
 impl Error for IntegrationError {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum IntegrationOutcome { Wired, Skipped, Failed }
+pub enum IntegrationOutcome { Wired, Skipped, Failed }
 #[derive(Clone, Debug)]
-pub(crate) struct IntegrationRecord {
+pub struct IntegrationRecord {
     pub name: String,
     pub outcome: IntegrationOutcome,
     pub detail: String,
@@ -77,7 +71,7 @@ pub(crate) struct IntegrationRecord {
     pub elapsed_ms: u64,
 }
 #[derive(Clone, Debug, Default)]
-pub(crate) struct IntegrationsReport {
+pub struct IntegrationsReport {
     pub status: String,
     pub wired: usize,
     pub skipped: usize,
@@ -86,28 +80,28 @@ pub(crate) struct IntegrationsReport {
     pub records: Vec<IntegrationRecord>,
 }
 
-pub(crate) struct IntegrationContext<'a> {
+pub struct IntegrationContext<'a> {
     pub services: &'a ServiceRegistry,
 }
-pub(crate) trait IntegrationStep: Send + Sync + 'static {
+pub trait IntegrationStep: Send + Sync + 'static {
     fn name(&self) -> &'static str;
     fn dependencies(&self) -> &'static [&'static str] { &[] }
     fn wire(&self, context: &IntegrationContext<'_>) -> Result<StepResult, IntegrationError>;
 }
 #[derive(Clone, Debug)]
-pub(crate) enum StepResult {
+pub enum StepResult {
     Wired { detail: String },
     Skipped { detail: String },
 }
 
 /// Type-erased service catalog used only at the composition boundary.
 /// Domain crates should still depend on typed ports rather than querying this registry.
-pub(crate) struct ServiceRegistry {
+pub struct ServiceRegistry {
     services: HashMap<String, Arc<dyn std::any::Any + Send + Sync>>,
 }
 impl ServiceRegistry {
-    pub(crate) fn new() -> Self { Self { services: HashMap::new() } }
-    pub(crate) fn register<T: Send + Sync + 'static>(&mut self, name: impl Into<String>, service: Arc<T>)
+    pub fn new() -> Self { Self { services: HashMap::new() } }
+    pub fn register<T: Send + Sync + 'static>(&mut self, name: impl Into<String>, service: Arc<T>)
         -> Result<(), IntegrationError> {
         let name = validated(&name.into(), 256)?;
         if self.services.insert(name.clone(), service).is_some() {
@@ -116,23 +110,23 @@ impl ServiceRegistry {
         }
         Ok(())
     }
-    pub(crate) fn get<T: Send + Sync + 'static>(&self, name: &str) -> Option<Arc<T>> {
+    pub fn get<T: Send + Sync + 'static>(&self, name: &str) -> Option<Arc<T>> {
         self.services.get(name)?.clone().downcast::<T>().ok()
     }
-    pub(crate) fn contains(&self, name: &str) -> bool { self.services.contains_key(name) }
-    pub(crate) fn len(&self) -> usize { self.services.len() }
-    pub(crate) fn is_empty(&self) -> bool { self.services.is_empty() }
+    pub fn contains(&self, name: &str) -> bool { self.services.contains_key(name) }
+    pub fn len(&self) -> usize { self.services.len() }
+    pub fn is_empty(&self) -> bool { self.services.is_empty() }
 }
 impl Default for ServiceRegistry { fn default() -> Self { Self::new() } }
 
 #[derive(Clone, Debug)]
-pub(crate) enum JournalEvent {
+pub enum JournalEvent {
     WiringStarted { step_count: usize, wall_ms: u64, mono_ms: u64 },
     StepRecorded { record: IntegrationRecord, wall_ms: u64, mono_ms: u64 },
     WiringCompleted { report: IntegrationsReport, wall_ms: u64, mono_ms: u64 },
     Flushed { wired: bool, wall_ms: u64, mono_ms: u64 },
 }
-pub(crate) trait Journal: Send + Sync + 'static {
+pub trait Journal: Send + Sync + 'static {
     fn append(&self, event: &JournalEvent, timeout: Duration)
         -> Result<(), IntegrationError>;
     fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
@@ -140,7 +134,7 @@ pub(crate) trait Journal: Send + Sync + 'static {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct IntegrationsStatus {
+pub struct IntegrationsStatus {
     pub component: &'static str,
     pub version: &'static str,
     pub healthy: bool,
@@ -167,7 +161,7 @@ struct State {
     flush_result: Option<Result<(), IntegrationError>>,
 }
 
-pub(crate) struct IntegrationManager {
+pub struct IntegrationManager {
     steps: Vec<Arc<dyn IntegrationStep>>,
     journal: Arc<dyn Journal>,
     policy: IntegrationPolicy,
@@ -177,7 +171,7 @@ pub(crate) struct IntegrationManager {
     started: Instant,
 }
 impl IntegrationManager {
-    pub(crate) fn new(steps: Vec<Arc<dyn IntegrationStep>>, journal: Arc<dyn Journal>,
+    pub fn new(steps: Vec<Arc<dyn IntegrationStep>>, journal: Arc<dyn Journal>,
         policy: IntegrationPolicy) -> Result<Self, IntegrationError> {
         let policy = policy.validate()?;
         if steps.len() > policy.maximum_steps {
@@ -199,7 +193,7 @@ impl IntegrationManager {
             state_cv: Condvar::new(), flush_cv: Condvar::new(), started: Instant::now() })
     }
 
-    pub(crate) fn wire(&self, services: &ServiceRegistry)
+    pub fn wire(&self, services: &ServiceRegistry)
         -> Result<IntegrationsReport, IntegrationError> {
         self.ensure_running()?;
         {
@@ -259,7 +253,7 @@ impl IntegrationManager {
         Ok(report)
     }
 
-    pub(crate) fn status(&self) -> IntegrationsStatus {
+    pub fn status(&self) -> IntegrationsStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         let successful = state.records.iter().filter(|r| r.outcome == IntegrationOutcome::Wired).count();
         let skipped = state.records.iter().filter(|r| r.outcome == IntegrationOutcome::Skipped).count();
@@ -274,7 +268,7 @@ impl IntegrationManager {
             uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
     }
 
-    pub(crate) fn flush(&self) -> Result<(), IntegrationError> {
+    pub fn flush(&self) -> Result<(), IntegrationError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {

@@ -13,8 +13,6 @@
 //! `is_trap` expects a relative path split on `/`, with no `.` or `..`
 //! components. A backslash is a filename byte, not a separator.
 //! A leading `./` is ignored.
-//!
-//! Posture: Writes decoy files. It does not sign them and does not confine the process. A later check reports a changed decoy as a file difference.
 
 use anyhow::{bail, Context, Result};
 use std::fs;

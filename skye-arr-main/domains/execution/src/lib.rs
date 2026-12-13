@@ -1,6 +1,3 @@
-//! Entry, exit, fees, sequencing, and reservation. Execution does not mint an AuthorizedPlan.
-//!
-//! Posture: Does not mint AuthorizedPlan. skye does not call this crate. A prepared payload is not a broadcast until some other caller hands it to an adapter that sends.
 #![forbid(unsafe_code)]
 
 pub mod transm;

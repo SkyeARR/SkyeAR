@@ -2,8 +2,6 @@
 //!
 //! Simulates seeded attack scenarios for each proposed trade, gates on survival,
 //! journals learned defenses before applying them, and keeps bounded history/rules.
-//!
-//! Posture: Deterministic challenge of a proposal. It does not approve itself and it does not broadcast. skye does not call it.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::error::Error;
@@ -11,18 +9,18 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[doc = "VERSION."] pub const VERSION: &str = "3.0-rust";
-#[doc = "PPM SCALE."] pub const PPM_SCALE: u32 = 1_000_000;
+pub const VERSION: &str = "3.0-rust";
+pub const PPM_SCALE: u32 = 1_000_000;
 
 #[derive(Clone, Debug)]
-#[doc = "Adversary Policy."] pub struct AdversaryPolicy {
-    #[doc = "Simulations per trade."] pub simulations_per_trade: usize,
-    #[doc = "Minimum survival ppm."] pub minimum_survival_ppm: u32,
-    #[doc = "Maximum attack history."] pub maximum_attack_history: usize,
-    #[doc = "Maximum persisted rules."] pub maximum_persisted_rules: usize,
-    #[doc = "Learning cooldown."] pub learning_cooldown: Duration,
-    #[doc = "Journal timeout."] pub journal_timeout: Duration,
-    #[doc = "Max identifier len."] pub max_identifier_len: usize,
+pub struct AdversaryPolicy {
+    pub simulations_per_trade: usize,
+    pub minimum_survival_ppm: u32,
+    pub maximum_attack_history: usize,
+    pub maximum_persisted_rules: usize,
+    pub learning_cooldown: Duration,
+    pub journal_timeout: Duration,
+    pub max_identifier_len: usize,
 }
 impl Default for AdversaryPolicy {
     fn default() -> Self {
@@ -48,13 +46,13 @@ impl AdversaryPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-#[doc = "Attack Type."] pub enum AttackType { #[doc = "Sandwich."] Sandwich, #[doc = "Front Run."] FrontRun, #[doc = "Back Run."] BackRun, #[doc = "Liquidity Withdraw."] LiquidityWithdraw, #[doc = "Price Spoof."] PriceSpoof }
+pub enum AttackType { Sandwich, FrontRun, BackRun, LiquidityWithdraw, PriceSpoof }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Error Kind."] pub enum ErrorKind { #[doc = "Invalid Input."] InvalidInput, #[doc = "Persistence."] Persistence, #[doc = "Arithmetic."] Arithmetic, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned }
+pub enum ErrorKind { InvalidInput, Persistence, Arithmetic, ShuttingDown, Poisoned }
 #[derive(Clone, Debug)]
-#[doc = "Adversary Error."] pub struct AdversaryError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String }
+pub struct AdversaryError { pub kind: ErrorKind, pub message: String }
 impl AdversaryError {
-    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self { kind, message: bounded(message.into(), 512) }
     }
     fn invalid(message: impl Into<String>) -> Self { Self::new(ErrorKind::InvalidInput, message) }
@@ -65,102 +63,102 @@ impl fmt::Display for AdversaryError {
 impl Error for AdversaryError {}
 
 #[derive(Clone, Debug)]
-#[doc = "Proposed Trade."] pub struct ProposedTrade {
-    #[doc = "Asset identifier."] pub asset_identifier: String,
-    #[doc = "Action."] pub action: String,
-    #[doc = "Size multiplier ppm."] pub size_multiplier_ppm: u32,
-    #[doc = "Age seconds."] pub age_seconds: u64,
-    #[doc = "Market cap atomic."] pub market_cap_atomic: Option<u128>,
-    #[doc = "Slippage bps."] pub slippage_bps: u16,
-    #[doc = "Delay ms."] pub delay_ms: u64,
-    #[doc = "Seed material."] pub seed_material: u64,
+pub struct ProposedTrade {
+    pub asset_identifier: String,
+    pub action: String,
+    pub size_multiplier_ppm: u32,
+    pub age_seconds: u64,
+    pub market_cap_atomic: Option<u128>,
+    pub slippage_bps: u16,
+    pub delay_ms: u64,
+    pub seed_material: u64,
 }
 #[derive(Clone, Debug)]
-#[doc = "Attack Result."] pub struct AttackResult {
-    #[doc = "Attack type."] pub attack_type: AttackType,
-    #[doc = "Success."] pub success: bool,
-    #[doc = "Severity ppm."] pub severity_ppm: u32,
-    #[doc = "Seed."] pub seed: u64,
-    #[doc = "Duration micros."] pub duration_micros: u64,
-    #[doc = "Wall ms."] pub wall_ms: u64,
+pub struct AttackResult {
+    pub attack_type: AttackType,
+    pub success: bool,
+    pub severity_ppm: u32,
+    pub seed: u64,
+    pub duration_micros: u64,
+    pub wall_ms: u64,
 }
 #[derive(Clone, Debug)]
-#[doc = "Mitigation."] pub enum Mitigation {
-    #[doc = "Reduce Size."] ReduceSize { #[doc = "Factor ppm."] factor_ppm: u32 },
-    #[doc = "Add Delay."] AddDelay { #[doc = "Milliseconds."] milliseconds: u64 },
-    #[doc = "Increase Slippage Buffer."] IncreaseSlippageBuffer { #[doc = "Basis points."] basis_points: u16 },
-    #[doc = "Require Higher Market Cap."] RequireHigherMarketCap,
-    #[doc = "Require Multi Source Price."] RequireMultiSourcePrice,
+pub enum Mitigation {
+    ReduceSize { factor_ppm: u32 },
+    AddDelay { milliseconds: u64 },
+    IncreaseSlippageBuffer { basis_points: u16 },
+    RequireHigherMarketCap,
+    RequireMultiSourcePrice,
 }
 #[derive(Clone, Debug)]
-#[doc = "Defensive Rule."] pub struct DefensiveRule {
-    #[doc = "Attack type."] pub attack_type: AttackType,
-    #[doc = "Asset prefix."] pub asset_prefix: String,
-    #[doc = "Mitigation."] pub mitigation: Mitigation,
-    #[doc = "Confidence ppm."] pub confidence_ppm: u32,
-    #[doc = "First seen wall ms."] pub first_seen_wall_ms: u64,
+pub struct DefensiveRule {
+    pub attack_type: AttackType,
+    pub asset_prefix: String,
+    pub mitigation: Mitigation,
+    pub confidence_ppm: u32,
+    pub first_seen_wall_ms: u64,
 }
 #[derive(Clone, Debug)]
-#[doc = "Defense."] pub struct Defense {
-    #[doc = "Attack type."] pub attack_type: AttackType,
-    #[doc = "Severity ppm."] pub severity_ppm: u32,
-    #[doc = "Adjustment."] pub adjustment: Mitigation,
+pub struct Defense {
+    pub attack_type: AttackType,
+    pub severity_ppm: u32,
+    pub adjustment: Mitigation,
 }
 #[derive(Clone, Debug)]
-#[doc = "Analysis Result."] pub struct AnalysisResult {
-    #[doc = "Should proceed."] pub should_proceed: bool,
-    #[doc = "Survival rate ppm."] pub survival_rate_ppm: u32,
-    #[doc = "Defenses."] pub defenses: Vec<Defense>,
-    #[doc = "Attack count."] pub attack_count: usize,
-    #[doc = "Successful attacks."] pub successful_attacks: usize,
-    #[doc = "Narrative."] pub narrative: String,
-    #[doc = "Analysis micros."] pub analysis_micros: u64,
+pub struct AnalysisResult {
+    pub should_proceed: bool,
+    pub survival_rate_ppm: u32,
+    pub defenses: Vec<Defense>,
+    pub attack_count: usize,
+    pub successful_attacks: usize,
+    pub narrative: String,
+    pub analysis_micros: u64,
 }
 #[derive(Clone, Debug)]
-#[doc = "Adjusted Trade."] pub struct AdjustedTrade {
-    #[doc = "Size multiplier ppm."] pub size_multiplier_ppm: u32,
-    #[doc = "Slippage bps."] pub slippage_bps: u16,
-    #[doc = "Delay ms."] pub delay_ms: u64,
+pub struct AdjustedTrade {
+    pub size_multiplier_ppm: u32,
+    pub slippage_bps: u16,
+    pub delay_ms: u64,
 }
 
-#[doc = "Contract for rule store."] pub trait RuleStore: Send + Sync + 'static {
-    #[doc = "Load."] fn load(&self, limit: usize, timeout: Duration)
+pub trait RuleStore: Send + Sync + 'static {
+    fn load(&self, limit: usize, timeout: Duration)
         -> Result<Vec<(String, DefensiveRule)>, AdversaryError>;
-    #[doc = "Save atomic."] fn save_atomic(&self, rules: &[(String, DefensiveRule)], timeout: Duration)
+    fn save_atomic(&self, rules: &[(String, DefensiveRule)], timeout: Duration)
         -> Result<(), AdversaryError>;
 }
 #[derive(Clone, Debug)]
-#[doc = "Journal Event."] pub enum JournalEvent {
-    #[doc = "Initialized."] Initialized { #[doc = "Rehydrated rules."] rehydrated_rules: usize, #[doc = "Init micros."] init_micros: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Analysis Completed."] AnalysisCompleted { #[doc = "Asset identifier."] asset_identifier: String, #[doc = "Result."] result: AnalysisResult,
-        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Rules Learned."] RulesLearned { #[doc = "Rules Learned."] rules: Vec<(String, DefensiveRule)>, #[doc = "Total rules."] total_rules: usize,
-        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Flushed."] Flushed { #[doc = "Stats."] stats: AdversaryStats, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+pub enum JournalEvent {
+    Initialized { rehydrated_rules: usize, init_micros: u64, wall_ms: u64, mono_ms: u64 },
+    AnalysisCompleted { asset_identifier: String, result: AnalysisResult,
+        wall_ms: u64, mono_ms: u64 },
+    RulesLearned { rules: Vec<(String, DefensiveRule)>, total_rules: usize,
+        wall_ms: u64, mono_ms: u64 },
+    Flushed { stats: AdversaryStats, wall_ms: u64, mono_ms: u64 },
 }
-#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
-    #[doc = "Append."] fn append(&self, event: &JournalEvent, timeout: Duration)
+pub trait Journal: Send + Sync + 'static {
+    fn append(&self, event: &JournalEvent, timeout: Duration)
         -> Result<(), AdversaryError>;
 }
 #[derive(Clone, Debug, Default)]
-#[doc = "Adversary Stats."] pub struct AdversaryStats {
-    #[doc = "Total attacks."] pub total_attacks: u64,
-    #[doc = "Successful attacks."] pub successful_attacks: u64,
-    #[doc = "Attack success rate ppm."] pub attack_success_rate_ppm: u32,
-    #[doc = "Learned rules."] pub learned_rules: usize,
-    #[doc = "History size."] pub history_size: usize,
+pub struct AdversaryStats {
+    pub total_attacks: u64,
+    pub successful_attacks: u64,
+    pub attack_success_rate_ppm: u32,
+    pub learned_rules: usize,
+    pub history_size: usize,
 }
 #[derive(Clone, Debug)]
-#[doc = "Adversary Status."] pub struct AdversaryStatus {
-    #[doc = "Component."] pub component: &'static str,
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Initialized."] pub initialized: bool,
-    #[doc = "Healthy."] pub healthy: bool,
-    #[doc = "Shutting down."] pub shutting_down: bool,
-    #[doc = "Analyzing."] pub analyzing: bool,
-    #[doc = "Stats."] pub stats: AdversaryStats,
-    #[doc = "Uptime ms."] pub uptime_ms: u64,
-    #[doc = "Wall ms."] pub wall_ms: u64,
+pub struct AdversaryStatus {
+    pub component: &'static str,
+    pub version: &'static str,
+    pub initialized: bool,
+    pub healthy: bool,
+    pub shutting_down: bool,
+    pub analyzing: bool,
+    pub stats: AdversaryStats,
+    pub uptime_ms: u64,
+    pub wall_ms: u64,
 }
 
 struct State {
@@ -177,7 +175,7 @@ struct State {
     flush_result: Option<Result<(), AdversaryError>>,
 }
 
-#[doc = "Self Adversary Engine."] pub struct SelfAdversaryEngine {
+pub struct SelfAdversaryEngine {
     store: Arc<dyn RuleStore>,
     journal: Arc<dyn Journal>,
     policy: AdversaryPolicy,
@@ -187,7 +185,7 @@ struct State {
     started: Instant,
 }
 impl SelfAdversaryEngine {
-    #[doc = "New."] pub fn new(store: Arc<dyn RuleStore>, journal: Arc<dyn Journal>,
+    pub fn new(store: Arc<dyn RuleStore>, journal: Arc<dyn Journal>,
         policy: AdversaryPolicy) -> Result<Self, AdversaryError> {
         let policy = policy.validate()?;
         let started = Instant::now();
@@ -207,7 +205,7 @@ impl SelfAdversaryEngine {
         Ok(engine)
     }
 
-    #[doc = "Analyze trade."] pub fn analyze_trade(&self, trade: &ProposedTrade) -> AnalysisResult {
+    pub fn analyze_trade(&self, trade: &ProposedTrade) -> AnalysisResult {
         let started = Instant::now();
         if validate_trade(trade, &self.policy).is_err() {
             return fail_closed("invalid trade input", started.elapsed());
@@ -298,7 +296,7 @@ impl SelfAdversaryEngine {
         Ok(())
     }
 
-    #[doc = "Defensive adjustment."] pub fn defensive_adjustment(&self, trade: &ProposedTrade) -> AdjustedTrade {
+    pub fn defensive_adjustment(&self, trade: &ProposedTrade) -> AdjustedTrade {
         let mut adjusted = AdjustedTrade { size_multiplier_ppm: trade.size_multiplier_ppm,
             slippage_bps: trade.slippage_bps, delay_ms: trade.delay_ms };
         if let Ok(state) = self.state.lock() {
@@ -320,7 +318,7 @@ impl SelfAdversaryEngine {
         }
         adjusted
     }
-    #[doc = "Stats."] pub fn stats(&self) -> AdversaryStats {
+    pub fn stats(&self) -> AdversaryStats {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         let rate = if state.total_attacks == 0 { 0 } else {
             ((u128::from(state.successful_attacks) * u128::from(PPM_SCALE))
@@ -330,11 +328,11 @@ impl SelfAdversaryEngine {
             attack_success_rate_ppm: rate, learned_rules: state.rules.len(),
             history_size: state.history.len() }
     }
-    #[doc = "Rules."] pub fn rules(&self) -> BTreeMap<String, DefensiveRule> {
+    pub fn rules(&self) -> BTreeMap<String, DefensiveRule> {
         self.state.lock().map(|state| state.rules.iter()
             .map(|(key,value)|(key.clone(),value.clone())).collect()).unwrap_or_default()
     }
-    #[doc = "Status."] pub fn status(&self) -> AdversaryStatus {
+    pub fn status(&self) -> AdversaryStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         AdversaryStatus { component: "SelfAdversaryEngine", version: VERSION,
             initialized: state.initialized,
@@ -342,7 +340,7 @@ impl SelfAdversaryEngine {
             shutting_down: state.shutting_down, analyzing: state.analyzing,
             stats: self.stats(), uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
     }
-    #[doc = "Flush."] pub fn flush(&self) -> Result<(), AdversaryError> {
+    pub fn flush(&self) -> Result<(), AdversaryError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {
