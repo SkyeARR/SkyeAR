@@ -1,6 +1,3 @@
-//! Audit, metrics, prices, replay, and continuity. Observation does not broadcast a transaction.
-//!
-//! Posture: Observation does not broadcast. skye does not start the dashboard, the auditor, replay, or the price oracle. PortPqcVerifier is the dashboard's join to the hybrid port.
 #![forbid(unsafe_code)]
 
 pub mod auditor;
@@ -107,7 +104,6 @@ pub use skye_ar_dashboard::IntegrityReport;
 pub use skye_ar_dashboard::Integrity;
 pub use skye_ar_dashboard::PqcVerificationReport;
 pub use skye_ar_dashboard::PqcVerifier;
-pub use skye_ar_dashboard::PortPqcVerifier;
 pub use skye_ar_dashboard::SymbioteStatus;
 pub use skye_ar_dashboard::Symbiote;
 pub use skye_ar_dashboard::Unavailable;

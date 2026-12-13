@@ -1,8 +1,6 @@
 //! Safety port types shared by the integrity watcher and the execution gate.
 //!
 //! This crate does not walk the disk and does not confine a process.
-//!
-//! Posture: Shared safety types. This crate does not seal a plan and does not broadcast.
 
 #![forbid(unsafe_code)]
 

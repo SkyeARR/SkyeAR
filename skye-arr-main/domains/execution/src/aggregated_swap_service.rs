@@ -4,8 +4,6 @@
 //! injected ports. It keeps secrets inside the signer, uses bounded unroutable-asset
 //! cooldowns, distinguishes structural failures from retryable transport failures,
 //! and records intent before external execution.
-//!
-//! Posture: Asks injected venues for a route. skye does not call it. A quoted route is not an executed swap and not a seal.
 
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;
@@ -13,22 +11,22 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[doc = "VERSION."] pub const VERSION: &str = "2.0-rust";
+pub const VERSION: &str = "2.0-rust";
 
 #[derive(Clone, Debug)]
-#[doc = "Swap Policy."] pub struct SwapPolicy {
-    #[doc = "Maximum attempts."] pub maximum_attempts: u32,
-    #[doc = "Request timeout."] pub request_timeout: Duration,
-    #[doc = "Execute timeout."] pub execute_timeout: Duration,
-    #[doc = "Retry base."] pub retry_base: Duration,
-    #[doc = "Retry cap."] pub retry_cap: Duration,
-    #[doc = "Unroutable cooldown."] pub unroutable_cooldown: Duration,
-    #[doc = "Cooldown capacity."] pub cooldown_capacity: usize,
-    #[doc = "Maximum slippage bps."] pub maximum_slippage_bps: u16,
-    #[doc = "Circuit failure threshold."] pub circuit_failure_threshold: u32,
-    #[doc = "Circuit reset."] pub circuit_reset: Duration,
-    #[doc = "Journal timeout."] pub journal_timeout: Duration,
-    #[doc = "Max identifier len."] pub max_identifier_len: usize,
+pub struct SwapPolicy {
+    pub maximum_attempts: u32,
+    pub request_timeout: Duration,
+    pub execute_timeout: Duration,
+    pub retry_base: Duration,
+    pub retry_cap: Duration,
+    pub unroutable_cooldown: Duration,
+    pub cooldown_capacity: usize,
+    pub maximum_slippage_bps: u16,
+    pub circuit_failure_threshold: u32,
+    pub circuit_reset: Duration,
+    pub journal_timeout: Duration,
+    pub max_identifier_len: usize,
 }
 impl Default for SwapPolicy {
     fn default() -> Self {
@@ -63,14 +61,14 @@ impl SwapPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Failure Class."] pub enum FailureClass {
-    #[doc = "Invalid Input."] InvalidInput, #[doc = "Authentication."] Authentication, #[doc = "Rate Limited."] RateLimited, #[doc = "Unroutable."] Unroutable, #[doc = "Transport."] Transport,
-    #[doc = "Signing."] Signing, #[doc = "Execution."] Execution, #[doc = "Circuit Open."] CircuitOpen, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned,
+pub enum FailureClass {
+    InvalidInput, Authentication, RateLimited, Unroutable, Transport,
+    Signing, Execution, CircuitOpen, ShuttingDown, Poisoned,
 }
 #[derive(Clone, Debug)]
-#[doc = "Swap Error."] pub struct SwapError { #[doc = "Class."] pub class: FailureClass, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
+pub struct SwapError { pub class: FailureClass, pub message: String, pub retryable: bool }
 impl SwapError {
-    #[doc = "New."] pub fn new(class: FailureClass, message: impl Into<String>, retryable: bool) -> Self {
+    pub fn new(class: FailureClass, message: impl Into<String>, retryable: bool) -> Self {
         Self { class, message: bounded(message.into(), 512), retryable }
     }
     fn invalid(message: impl Into<String>) -> Self {
@@ -85,94 +83,94 @@ impl fmt::Display for SwapError {
 impl Error for SwapError {}
 
 #[derive(Clone, Debug)]
-#[doc = "Swap Request."] pub struct SwapRequest {
-    #[doc = "Operation id."] pub operation_id: String,
-    #[doc = "Input asset id."] pub input_asset_id: String,
-    #[doc = "Output asset id."] pub output_asset_id: String,
-    #[doc = "Amount atomic."] pub amount_atomic: u128,
-    #[doc = "Slippage bps."] pub slippage_bps: u16,
-    #[doc = "Taker id."] pub taker_id: String,
+pub struct SwapRequest {
+    pub operation_id: String,
+    pub input_asset_id: String,
+    pub output_asset_id: String,
+    pub amount_atomic: u128,
+    pub slippage_bps: u16,
+    pub taker_id: String,
 }
 #[derive(Clone, Debug)]
-#[doc = "Order Envelope."] pub struct OrderEnvelope {
-    #[doc = "Order id."] pub order_id: String,
-    #[doc = "Input asset id."] pub input_asset_id: String,
-    #[doc = "Output asset id."] pub output_asset_id: String,
-    #[doc = "Input amount atomic."] pub input_amount_atomic: u128,
-    #[doc = "Expected output atomic."] pub expected_output_atomic: u128,
-    #[doc = "Minimum output atomic."] pub minimum_output_atomic: u128,
-    #[doc = "Price impact ppm."] pub price_impact_ppm: i64,
-    #[doc = "Route count."] pub route_count: usize,
-    #[doc = "Unsigned transaction."] pub unsigned_transaction: Vec<u8>,
-    #[doc = "Provider metadata."] pub provider_metadata: HashMap<String, String>,
+pub struct OrderEnvelope {
+    pub order_id: String,
+    pub input_asset_id: String,
+    pub output_asset_id: String,
+    pub input_amount_atomic: u128,
+    pub expected_output_atomic: u128,
+    pub minimum_output_atomic: u128,
+    pub price_impact_ppm: i64,
+    pub route_count: usize,
+    pub unsigned_transaction: Vec<u8>,
+    pub provider_metadata: HashMap<String, String>,
 }
 #[derive(Clone, Debug)]
-#[doc = "Signed Transaction."] pub struct SignedTransaction {
-    #[doc = "Bytes."] pub bytes: Vec<u8>,
-    #[doc = "Signer id."] pub signer_id: String,
+pub struct SignedTransaction {
+    pub bytes: Vec<u8>,
+    pub signer_id: String,
 }
 #[derive(Clone, Debug)]
-#[doc = "Execution Receipt."] pub struct ExecutionReceipt {
-    #[doc = "Transaction id."] pub transaction_id: String,
-    #[doc = "Status."] pub status: String,
-    #[doc = "Input amount atomic."] pub input_amount_atomic: u128,
-    #[doc = "Output amount atomic."] pub output_amount_atomic: u128,
-    #[doc = "Fee atomic."] pub fee_atomic: u128,
+pub struct ExecutionReceipt {
+    pub transaction_id: String,
+    pub status: String,
+    pub input_amount_atomic: u128,
+    pub output_amount_atomic: u128,
+    pub fee_atomic: u128,
 }
 #[derive(Clone, Debug)]
-#[doc = "Health Report."] pub struct HealthReport {
-    #[doc = "Ok."] pub ok: bool,
-    #[doc = "Provider status."] pub provider_status: Option<u16>,
-    #[doc = "Latency ms."] pub latency_ms: u64,
-    #[doc = "Detail."] pub detail: String,
+pub struct HealthReport {
+    pub ok: bool,
+    pub provider_status: Option<u16>,
+    pub latency_ms: u64,
+    pub detail: String,
 }
 
-#[doc = "Contract for order provider."] pub trait OrderProvider: Send + Sync + 'static {
-    #[doc = "Order."] fn order(&self, request: &SwapRequest, timeout: Duration)
+pub trait OrderProvider: Send + Sync + 'static {
+    fn order(&self, request: &SwapRequest, timeout: Duration)
         -> Result<OrderEnvelope, SwapError>;
-    #[doc = "Health check."] fn health_check(&self, timeout: Duration) -> Result<HealthReport, SwapError>;
+    fn health_check(&self, timeout: Duration) -> Result<HealthReport, SwapError>;
 }
-#[doc = "Contract for transaction signer."] pub trait TransactionSigner: Send + Sync + 'static {
-    #[doc = "Signer id."] fn signer_id(&self) -> Result<String, SwapError>;
-    #[doc = "Sign."] fn sign(&self, request: &SwapRequest, order: &OrderEnvelope) -> Result<SignedTransaction, SwapError>;
+pub trait TransactionSigner: Send + Sync + 'static {
+    fn signer_id(&self) -> Result<String, SwapError>;
+    fn sign(&self, request: &SwapRequest, order: &OrderEnvelope) -> Result<SignedTransaction, SwapError>;
 }
-#[doc = "Contract for managed executor."] pub trait ManagedExecutor: Send + Sync + 'static {
-    #[doc = "Execute."] fn execute(&self, order: &OrderEnvelope, transaction: &SignedTransaction,
+pub trait ManagedExecutor: Send + Sync + 'static {
+    fn execute(&self, order: &OrderEnvelope, transaction: &SignedTransaction,
         timeout: Duration) -> Result<ExecutionReceipt, SwapError>;
 }
-#[doc = "Contract for sleeper."] pub trait Sleeper: Send + Sync + 'static { #[doc = "Sleeper."] fn sleep(&self, duration: Duration); }
+pub trait Sleeper: Send + Sync + 'static { fn sleep(&self, duration: Duration); }
 
 #[derive(Clone, Debug, Default)]
-#[doc = "Swap Stats."] pub struct SwapStats {
-    #[doc = "Orders requested."] pub orders_requested: u64,
-    #[doc = "Swaps attempted."] pub swaps_attempted: u64,
-    #[doc = "Swaps succeeded."] pub swaps_succeeded: u64,
-    #[doc = "Failed."] pub failed: u64,
-    #[doc = "Cooled down."] pub cooled_down: u64,
+pub struct SwapStats {
+    pub orders_requested: u64,
+    pub swaps_attempted: u64,
+    pub swaps_succeeded: u64,
+    pub failed: u64,
+    pub cooled_down: u64,
 }
 #[derive(Clone, Debug)]
-#[doc = "Journal Event."] pub enum JournalEvent {
-    #[doc = "Initialized."] Initialized { #[doc = "Signer id."] signer_id: String, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Order Received."] OrderReceived { #[doc = "Operation id."] operation_id: String, #[doc = "Order id."] order_id: String,
-        #[doc = "Expected output atomic."] expected_output_atomic: u128, #[doc = "Route count."] route_count: usize,
-        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Execution Intent."] ExecutionIntent { #[doc = "Operation id."] operation_id: String, #[doc = "Order id."] order_id: String,
-        #[doc = "Signed transaction digest."] signed_transaction_digest: [u8; 32], #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Execution Completed."] ExecutionCompleted { #[doc = "Operation id."] operation_id: String, #[doc = "Receipt."] receipt: ExecutionReceipt,
-        #[doc = "Latency ms."] latency_ms: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Execution Failed."] ExecutionFailed { #[doc = "Operation id."] operation_id: String, #[doc = "Class."] class: FailureClass,
-        #[doc = "Latency ms."] latency_ms: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Flushed."] Flushed { #[doc = "Stats."] stats: SwapStats, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+pub enum JournalEvent {
+    Initialized { signer_id: String, wall_ms: u64, mono_ms: u64 },
+    OrderReceived { operation_id: String, order_id: String,
+        expected_output_atomic: u128, route_count: usize,
+        wall_ms: u64, mono_ms: u64 },
+    ExecutionIntent { operation_id: String, order_id: String,
+        signed_transaction_digest: [u8; 32], wall_ms: u64, mono_ms: u64 },
+    ExecutionCompleted { operation_id: String, receipt: ExecutionReceipt,
+        latency_ms: u64, wall_ms: u64, mono_ms: u64 },
+    ExecutionFailed { operation_id: String, class: FailureClass,
+        latency_ms: u64, wall_ms: u64, mono_ms: u64 },
+    Flushed { stats: SwapStats, wall_ms: u64, mono_ms: u64 },
 }
-#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
-    #[doc = "Append."] fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), SwapError>;
+pub trait Journal: Send + Sync + 'static {
+    fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), SwapError>;
 }
-#[doc = "Contract for digest provider."] pub trait DigestProvider: Send + Sync + 'static {
-    #[doc = "Digest."] fn digest(&self, domain: &'static str, bytes: &[u8]) -> [u8; 32];
+pub trait DigestProvider: Send + Sync + 'static {
+    fn digest(&self, domain: &'static str, bytes: &[u8]) -> [u8; 32];
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Circuit State."] pub enum CircuitState { #[doc = "Closed."] Closed, #[doc = "Open."] Open, #[doc = "Half Open."] HalfOpen }
+pub enum CircuitState { Closed, Open, HalfOpen }
 struct CircuitBreaker {
     failures: u32,
     state: CircuitState,
@@ -226,16 +224,16 @@ impl Cooldowns {
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Swap Service Status."] pub struct SwapServiceStatus {
-    #[doc = "Component."] pub component: &'static str,
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Healthy."] pub healthy: bool,
-    #[doc = "Shutting down."] pub shutting_down: bool,
-    #[doc = "Circuit state."] pub circuit_state: CircuitState,
-    #[doc = "Cooldown assets."] pub cooldown_assets: usize,
-    #[doc = "Stats."] pub stats: SwapStats,
-    #[doc = "Uptime ms."] pub uptime_ms: u64,
-    #[doc = "Wall ms."] pub wall_ms: u64,
+pub struct SwapServiceStatus {
+    pub component: &'static str,
+    pub version: &'static str,
+    pub healthy: bool,
+    pub shutting_down: bool,
+    pub circuit_state: CircuitState,
+    pub cooldown_assets: usize,
+    pub stats: SwapStats,
+    pub uptime_ms: u64,
+    pub wall_ms: u64,
 }
 struct State {
     circuit: CircuitBreaker,
@@ -246,7 +244,7 @@ struct State {
     flush_result: Option<Result<(), SwapError>>,
 }
 
-#[doc = "Aggregated Swap Service."] pub struct AggregatedSwapService {
+pub struct AggregatedSwapService {
     provider: Arc<dyn OrderProvider>,
     signer: Arc<dyn TransactionSigner>,
     executor: Arc<dyn ManagedExecutor>,
@@ -258,7 +256,7 @@ struct State {
     started: Instant,
 }
 impl AggregatedSwapService {
-    #[doc = "New."] pub fn new(provider: Arc<dyn OrderProvider>, signer: Arc<dyn TransactionSigner>,
+    pub fn new(provider: Arc<dyn OrderProvider>, signer: Arc<dyn TransactionSigner>,
         executor: Arc<dyn ManagedExecutor>, sleeper: Arc<dyn Sleeper>,
         journal: Arc<dyn Journal>, digest: Arc<dyn DigestProvider>,
         policy: SwapPolicy) -> Result<Self, SwapError> {
@@ -275,12 +273,12 @@ impl AggregatedSwapService {
         Ok(service)
     }
 
-    #[doc = "Health check."] pub fn health_check(&self) -> Result<HealthReport, SwapError> {
+    pub fn health_check(&self) -> Result<HealthReport, SwapError> {
         self.ensure_running()?;
         self.provider.health_check(self.policy.request_timeout)
     }
 
-    #[doc = "Execute swap."] pub fn execute_swap(&self, request: SwapRequest)
+    pub fn execute_swap(&self, request: SwapRequest)
         -> Result<ExecutionReceipt, SwapError> {
         self.ensure_running()?;
         validate_request(&request, &self.policy)?;
@@ -371,12 +369,12 @@ impl AggregatedSwapService {
             "order provider exhausted retries", true)))
     }
 
-    #[doc = "Reset circuit."] pub fn reset_circuit(&self) -> Result<(), SwapError> {
+    pub fn reset_circuit(&self) -> Result<(), SwapError> {
         self.ensure_running()?;
         self.state.lock().map_err(poison)?.circuit = CircuitBreaker::new();
         Ok(())
     }
-    #[doc = "Status."] pub fn status(&self) -> SwapServiceStatus {
+    pub fn status(&self) -> SwapServiceStatus {
         let mut state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         state.cooldowns.prune();
         SwapServiceStatus { component: "AggregatedSwapService", version: VERSION,
@@ -386,7 +384,7 @@ impl AggregatedSwapService {
             cooldown_assets: state.cooldowns.values.len(), stats: state.stats.clone(),
             uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
     }
-    #[doc = "Flush."] pub fn flush(&self) -> Result<(), SwapError> {
+    pub fn flush(&self) -> Result<(), SwapError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         state.shutting_down = true;

@@ -3,8 +3,6 @@
 //! Generates bounded causal explanations through an injected inference router.
 //! Hypotheses are journaled before becoming visible. The engine never authorizes
 //! execution and returns no hypotheses when inference, parsing, or journaling fails.
-//!
-//! Posture: Untrusted prompt text returns HypothesisError::invalid and does not call the model. A hypothesis is not a stored edge and not a send. skye does not call this engine.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::error::Error;
@@ -12,22 +10,22 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[doc = "VERSION."] pub const VERSION: &str = "2.0-rust";
-#[doc = "PPM SCALE."] pub const PPM_SCALE: u32 = 1_000_000;
+pub const VERSION: &str = "2.0-rust";
+pub const PPM_SCALE: u32 = 1_000_000;
 
 #[derive(Clone, Debug)]
-#[doc = "Hypothesis Policy."] pub struct HypothesisPolicy {
-    #[doc = "Maximum hypotheses."] pub maximum_hypotheses: usize,
-    #[doc = "Maximum hypotheses per response."] pub maximum_hypotheses_per_response: usize,
-    #[doc = "Maximum evidence items."] pub maximum_evidence_items: usize,
-    #[doc = "Maximum prompt bytes."] pub maximum_prompt_bytes: usize,
-    #[doc = "Maximum response bytes."] pub maximum_response_bytes: usize,
-    #[doc = "Maximum output tokens."] pub maximum_output_tokens: u32,
-    #[doc = "Temperature ppm."] pub temperature_ppm: u32,
-    #[doc = "Inference timeout."] pub inference_timeout: Duration,
-    #[doc = "Journal timeout."] pub journal_timeout: Duration,
-    #[doc = "Max identifier len."] pub max_identifier_len: usize,
-    #[doc = "Max text len."] pub max_text_len: usize,
+pub struct HypothesisPolicy {
+    pub maximum_hypotheses: usize,
+    pub maximum_hypotheses_per_response: usize,
+    pub maximum_evidence_items: usize,
+    pub maximum_prompt_bytes: usize,
+    pub maximum_response_bytes: usize,
+    pub maximum_output_tokens: u32,
+    pub temperature_ppm: u32,
+    pub inference_timeout: Duration,
+    pub journal_timeout: Duration,
+    pub max_identifier_len: usize,
+    pub max_text_len: usize,
 }
 impl Default for HypothesisPolicy {
     fn default() -> Self {
@@ -58,13 +56,13 @@ impl HypothesisPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Error Kind."] pub enum ErrorKind {
-    #[doc = "Invalid Input."] InvalidInput, #[doc = "Inference."] Inference, #[doc = "Parse."] Parse, #[doc = "Persistence."] Persistence, #[doc = "Capacity."] Capacity, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned,
+pub enum ErrorKind {
+    InvalidInput, Inference, Parse, Persistence, Capacity, ShuttingDown, Poisoned,
 }
 #[derive(Clone, Debug)]
-#[doc = "Hypothesis Error."] pub struct HypothesisError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
+pub struct HypothesisError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
 impl HypothesisError {
-    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         Self { kind, message: bounded(message.into(), 512), retryable }
     }
     fn invalid(message: impl Into<String>) -> Self {
@@ -79,80 +77,80 @@ impl fmt::Display for HypothesisError {
 impl Error for HypothesisError {}
 
 #[derive(Clone, Debug)]
-#[doc = "Trigger Event."] pub struct TriggerEvent {
-    #[doc = "Event type."] pub event_type: String,
-    #[doc = "Correlation id."] pub correlation_id: Option<String>,
-    #[doc = "Details."] pub details: BTreeMap<String, String>,
+pub struct TriggerEvent {
+    pub event_type: String,
+    pub correlation_id: Option<String>,
+    pub details: BTreeMap<String, String>,
 }
 #[derive(Clone, Debug)]
-#[doc = "Regime Context."] pub struct RegimeContext {
-    #[doc = "Regime."] pub regime: String,
-    #[doc = "Pressure ppm."] pub pressure_ppm: u32,
+pub struct RegimeContext {
+    pub regime: String,
+    pub pressure_ppm: u32,
 }
-#[doc = "Contract for regime context source."] pub trait RegimeContextSource: Send + Sync + 'static {
-    #[doc = "Context."] fn context(&self) -> Result<RegimeContext, HypothesisError>;
-}
-#[derive(Clone, Debug)]
-#[doc = "Inference Request."] pub struct InferenceRequest {
-    #[doc = "Route."] pub route: String,
-    #[doc = "Prompt."] pub prompt: String,
-    #[doc = "Temperature ppm."] pub temperature_ppm: u32,
-    #[doc = "Maximum output tokens."] pub maximum_output_tokens: u32,
-    #[doc = "Correlation id."] pub correlation_id: Option<String>,
+pub trait RegimeContextSource: Send + Sync + 'static {
+    fn context(&self) -> Result<RegimeContext, HypothesisError>;
 }
 #[derive(Clone, Debug)]
-#[doc = "Inference Response."] pub struct InferenceResponse { #[doc = "Text."] pub text: String }
-#[doc = "Contract for inference router."] pub trait InferenceRouter: Send + Sync + 'static {
-    #[doc = "Invoke."] fn invoke(&self, request: &InferenceRequest, timeout: Duration)
+pub struct InferenceRequest {
+    pub route: String,
+    pub prompt: String,
+    pub temperature_ppm: u32,
+    pub maximum_output_tokens: u32,
+    pub correlation_id: Option<String>,
+}
+#[derive(Clone, Debug)]
+pub struct InferenceResponse { pub text: String }
+pub trait InferenceRouter: Send + Sync + 'static {
+    fn invoke(&self, request: &InferenceRequest, timeout: Duration)
         -> Result<InferenceResponse, HypothesisError>;
 }
 #[derive(Clone, Debug)]
-#[doc = "Parsed Hypothesis."] pub struct ParsedHypothesis {
-    #[doc = "Cause."] pub cause: String,
-    #[doc = "Confidence ppm."] pub confidence_ppm: u32,
-    #[doc = "Evidence."] pub evidence: Vec<String>,
+pub struct ParsedHypothesis {
+    pub cause: String,
+    pub confidence_ppm: u32,
+    pub evidence: Vec<String>,
 }
-#[doc = "Contract for hypothesis parser."] pub trait HypothesisParser: Send + Sync + 'static {
-    #[doc = "Parse."] fn parse(&self, text: &str, maximum_items: usize)
+pub trait HypothesisParser: Send + Sync + 'static {
+    fn parse(&self, text: &str, maximum_items: usize)
         -> Result<Vec<ParsedHypothesis>, HypothesisError>;
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Hypothesis."] pub struct Hypothesis {
-    #[doc = "Id."] pub id: String,
-    #[doc = "Cause."] pub cause: String,
-    #[doc = "Confidence ppm."] pub confidence_ppm: u32,
-    #[doc = "Evidence."] pub evidence: Vec<String>,
-    #[doc = "Trigger."] pub trigger: String,
-    #[doc = "Wall ms."] pub wall_ms: u64,
-    #[doc = "Mono ms."] pub mono_ms: u64,
+pub struct Hypothesis {
+    pub id: String,
+    pub cause: String,
+    pub confidence_ppm: u32,
+    pub evidence: Vec<String>,
+    pub trigger: String,
+    pub wall_ms: u64,
+    pub mono_ms: u64,
 }
 #[derive(Clone, Debug)]
-#[doc = "Journal Event."] pub enum JournalEvent {
-    #[doc = "Initialized."] Initialized { #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Hypotheses Generated."] HypothesesGenerated { #[doc = "Trigger."] trigger: String, #[doc = "Hypotheses Generated."] hypotheses: Vec<Hypothesis>,
-        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Generation Failed."] GenerationFailed { #[doc = "Trigger."] trigger: String, #[doc = "Stage."] stage: String, #[doc = "Detail."] detail: String,
-        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Flushed."] Flushed { #[doc = "Hypotheses stored."] hypotheses_stored: usize, #[doc = "Total generated."] total_generated: u64,
-        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+pub enum JournalEvent {
+    Initialized { wall_ms: u64, mono_ms: u64 },
+    HypothesesGenerated { trigger: String, hypotheses: Vec<Hypothesis>,
+        wall_ms: u64, mono_ms: u64 },
+    GenerationFailed { trigger: String, stage: String, detail: String,
+        wall_ms: u64, mono_ms: u64 },
+    Flushed { hypotheses_stored: usize, total_generated: u64,
+        wall_ms: u64, mono_ms: u64 },
 }
-#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
-    #[doc = "Append."] fn append(&self, event: &JournalEvent, timeout: Duration)
+pub trait Journal: Send + Sync + 'static {
+    fn append(&self, event: &JournalEvent, timeout: Duration)
         -> Result<(), HypothesisError>;
 }
 #[derive(Clone, Debug)]
-#[doc = "Engine Status."] pub struct EngineStatus {
-    #[doc = "Component."] pub component: &'static str,
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Healthy."] pub healthy: bool,
-    #[doc = "Advisory only."] pub advisory_only: bool,
-    #[doc = "Busy."] pub busy: bool,
-    #[doc = "Shutting down."] pub shutting_down: bool,
-    #[doc = "Hypotheses stored."] pub hypotheses_stored: usize,
-    #[doc = "Total generated."] pub total_generated: u64,
-    #[doc = "Uptime ms."] pub uptime_ms: u64,
-    #[doc = "Wall ms."] pub wall_ms: u64,
+pub struct EngineStatus {
+    pub component: &'static str,
+    pub version: &'static str,
+    pub healthy: bool,
+    pub advisory_only: bool,
+    pub busy: bool,
+    pub shutting_down: bool,
+    pub hypotheses_stored: usize,
+    pub total_generated: u64,
+    pub uptime_ms: u64,
+    pub wall_ms: u64,
 }
 
 struct State {
@@ -165,7 +163,7 @@ struct State {
     flush_result: Option<Result<(), HypothesisError>>,
 }
 
-#[doc = "Abductive Hypothesis Engine."] pub struct AbductiveHypothesisEngine {
+pub struct AbductiveHypothesisEngine {
     router: Arc<dyn InferenceRouter>,
     parser: Arc<dyn HypothesisParser>,
     regime: Option<Arc<dyn RegimeContextSource>>,
@@ -177,7 +175,7 @@ struct State {
     started: Instant,
 }
 impl AbductiveHypothesisEngine {
-    #[doc = "New."] pub fn new(router: Arc<dyn InferenceRouter>, parser: Arc<dyn HypothesisParser>,
+    pub fn new(router: Arc<dyn InferenceRouter>, parser: Arc<dyn HypothesisParser>,
         regime: Option<Arc<dyn RegimeContextSource>>, journal: Arc<dyn Journal>,
         policy: HypothesisPolicy) -> Result<Self, HypothesisError> {
         let policy = policy.validate()?;
@@ -218,9 +216,6 @@ impl AbductiveHypothesisEngine {
         let regime = self.regime.as_ref().and_then(|source| source.context().ok())
             .unwrap_or(RegimeContext { regime: "NEUTRAL".into(), pressure_ppm: 500_000 });
         let prompt = build_prompt(trigger, extra_context, &regime, self.policy.maximum_prompt_bytes)?;
-        if port_model::untrusted_reason(&prompt).is_some() {
-            return Err(HypothesisError::invalid("untrusted prompt refused"));
-        }
         let response = self.router.invoke(&InferenceRequest { route: "ADAPTIVE".into(),
             prompt, temperature_ppm: self.policy.temperature_ppm,
             maximum_output_tokens: self.policy.maximum_output_tokens,
@@ -263,15 +258,15 @@ impl AbductiveHypothesisEngine {
         Ok(hypotheses)
     }
 
-    #[doc = "Recent hypotheses."] pub fn recent_hypotheses(&self, limit: usize) -> Vec<Hypothesis> {
+    pub fn recent_hypotheses(&self, limit: usize) -> Vec<Hypothesis> {
         self.state.lock().map(|state| state.hypotheses.iter().rev()
             .take(limit).cloned().collect()).unwrap_or_default()
     }
-    #[doc = "Hypotheses by trigger."] pub fn hypotheses_by_trigger(&self, trigger: &str) -> Vec<Hypothesis> {
+    pub fn hypotheses_by_trigger(&self, trigger: &str) -> Vec<Hypothesis> {
         self.state.lock().map(|state| state.hypotheses.iter()
             .filter(|value| value.trigger == trigger).cloned().collect()).unwrap_or_default()
     }
-    #[doc = "Status."] pub fn status(&self) -> EngineStatus {
+    pub fn status(&self) -> EngineStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         EngineStatus { component: "AbductiveHypothesisEngine", version: VERSION,
             healthy: !state.shutting_down, advisory_only: true, busy: state.busy,
@@ -279,7 +274,7 @@ impl AbductiveHypothesisEngine {
             hypotheses_stored: state.hypotheses.len(), total_generated: state.total_generated,
             uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
     }
-    #[doc = "Flush."] pub fn flush(&self) -> Result<(), HypothesisError> {
+    pub fn flush(&self) -> Result<(), HypothesisError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {

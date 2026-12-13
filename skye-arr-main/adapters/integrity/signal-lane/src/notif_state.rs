@@ -17,8 +17,6 @@
 //! the CPU until the ioctl has returned. A `SIGALRM` backstop covers the
 //! attempt whose signal was delivered before the ioctl. An addfd ioctl that
 //! returns the installed fd did not enter the window.
-//!
-//! Posture: Classifies the user-notification state machine, including the interrupted ADDFD failure. It does not send and it does not sign.
 
 #![allow(unsafe_op_in_unsafe_fn)]
 

@@ -36,6 +36,3 @@ Residual risks that remain:
 - File descriptors opened before `confine` keep the access they already have. The lock file and the alert descriptor are opened deliberately.
 - The signal canary is skipped when the parent was already unsignalable (init, another uid). The self-test parent is the same uid, so that skip is a lane failure there, not a pass.
 - `landlock-selftest --lane enforce` on a kernel without ABI v6 exits 3 or 4. That is the kernel, not a Landlock version bug, and it is not evidence the sandbox exists.
-
-
-Posture: Landlock runs only inside adapter-integrity, and only on check and watch. keygen, trap, and baseline are not confined. check does not require FS_APPEND_FL. skye does not run check.

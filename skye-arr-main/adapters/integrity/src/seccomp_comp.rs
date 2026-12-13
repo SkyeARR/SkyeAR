@@ -9,8 +9,6 @@
 //! `SECCOMP_RET_USER_NOTIF` and a process forked before Landlock answers
 //! `-EPERM`. `SECCOMP_RET_TRAP` is only installed by the precedence test:
 //! it outranks user notification, so stacking it would hide the supervisor.
-//!
-//! Posture: Compensating filters. An empty unix-socket allowlist denies every connect. This is not a trading control and skye does not load it.
 
 use anyhow::{Context, Result};
 use seccompiler::{

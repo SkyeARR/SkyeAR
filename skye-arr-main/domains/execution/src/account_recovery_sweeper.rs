@@ -5,8 +5,6 @@
 //! executor, confirms results, and persists completed account identities.
 //!
 //! Scheduling belongs to the application runtime. Call `sweep_once()` periodically.
-//!
-//! Posture: Plans recovery of an empty account. skye does not call it. A plan is not a submitted transaction.
 
 use std::collections::{HashSet, VecDeque};
 use std::error::Error;
@@ -14,23 +12,23 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[doc = "VERSION."] pub const VERSION: &str = "2.0-rust";
+pub const VERSION: &str = "2.0-rust";
 
 #[derive(Clone, Debug)]
-#[doc = "Recovery Policy."] pub struct RecoveryPolicy {
-    #[doc = "Batch size."] pub batch_size: usize,
-    #[doc = "Maximum accounts per sweep."] pub maximum_accounts_per_sweep: usize,
-    #[doc = "Completed capacity."] pub completed_capacity: usize,
-    #[doc = "Emergency capacity."] pub emergency_capacity: usize,
-    #[doc = "Scan timeout."] pub scan_timeout: Duration,
-    #[doc = "Execution timeout."] pub execution_timeout: Duration,
-    #[doc = "Confirmation timeout."] pub confirmation_timeout: Duration,
-    #[doc = "Journal timeout."] pub journal_timeout: Duration,
-    #[doc = "Persistence timeout."] pub persistence_timeout: Duration,
-    #[doc = "Inter batch delay."] pub inter_batch_delay: Duration,
-    #[doc = "Priority fee atomic."] pub priority_fee_atomic: u128,
-    #[doc = "Compute limit."] pub compute_limit: u64,
-    #[doc = "Max identifier len."] pub max_identifier_len: usize,
+pub struct RecoveryPolicy {
+    pub batch_size: usize,
+    pub maximum_accounts_per_sweep: usize,
+    pub completed_capacity: usize,
+    pub emergency_capacity: usize,
+    pub scan_timeout: Duration,
+    pub execution_timeout: Duration,
+    pub confirmation_timeout: Duration,
+    pub journal_timeout: Duration,
+    pub persistence_timeout: Duration,
+    pub inter_batch_delay: Duration,
+    pub priority_fee_atomic: u128,
+    pub compute_limit: u64,
+    pub max_identifier_len: usize,
 }
 impl Default for RecoveryPolicy {
     fn default() -> Self {
@@ -70,26 +68,26 @@ impl RecoveryPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Error Kind."] pub enum ErrorKind {
-    #[doc = "Invalid Input."] InvalidInput,
-    #[doc = "Scan."] Scan,
-    #[doc = "Signing."] Signing,
-    #[doc = "Broadcast."] Broadcast,
-    #[doc = "Confirmation."] Confirmation,
-    #[doc = "Persistence."] Persistence,
-    #[doc = "Capacity."] Capacity,
-    #[doc = "Arithmetic."] Arithmetic,
-    #[doc = "Shutting Down."] ShuttingDown,
-    #[doc = "Poisoned."] Poisoned,
+pub enum ErrorKind {
+    InvalidInput,
+    Scan,
+    Signing,
+    Broadcast,
+    Confirmation,
+    Persistence,
+    Capacity,
+    Arithmetic,
+    ShuttingDown,
+    Poisoned,
 }
 #[derive(Clone, Debug)]
-#[doc = "Recovery Error."] pub struct RecoveryError {
-    #[doc = "Kind."] pub kind: ErrorKind,
-    #[doc = "Message."] pub message: String,
-    #[doc = "Retryable."] pub retryable: bool,
+pub struct RecoveryError {
+    pub kind: ErrorKind,
+    pub message: String,
+    pub retryable: bool,
 }
 impl RecoveryError {
-    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -106,12 +104,12 @@ impl fmt::Display for RecoveryError {
 impl Error for RecoveryError {}
 
 #[derive(Clone, Debug)]
-#[doc = "Recoverable Account."] pub struct RecoverableAccount {
-    #[doc = "Account id."] pub account_id: String,
-    #[doc = "Program id."] pub program_id: String,
-    #[doc = "Owner id."] pub owner_id: String,
-    #[doc = "Balance atomic."] pub balance_atomic: u128,
-    #[doc = "Recoverable reserve atomic."] pub recoverable_reserve_atomic: u128,
+pub struct RecoverableAccount {
+    pub account_id: String,
+    pub program_id: String,
+    pub owner_id: String,
+    pub balance_atomic: u128,
+    pub recoverable_reserve_atomic: u128,
 }
 impl RecoverableAccount {
     fn validate(&self, policy: &RecoveryPolicy, expected_owner: &str)
@@ -129,103 +127,103 @@ impl RecoverableAccount {
     }
 }
 
-#[doc = "Contract for account scanner."] pub trait AccountScanner: Send + Sync + 'static {
-    #[doc = "Scan zero balance accounts."] fn scan_zero_balance_accounts(&self, owner_id: &str, program_id: &str,
+pub trait AccountScanner: Send + Sync + 'static {
+    fn scan_zero_balance_accounts(&self, owner_id: &str, program_id: &str,
         limit: usize, timeout: Duration) -> Result<Vec<RecoverableAccount>, RecoveryError>;
 }
 #[derive(Clone, Debug)]
-#[doc = "Recovery Batch Intent."] pub struct RecoveryBatchIntent {
-    #[doc = "Operation id."] pub operation_id: String,
-    #[doc = "Owner id."] pub owner_id: String,
-    #[doc = "Accounts."] pub accounts: Vec<RecoverableAccount>,
-    #[doc = "Expected recovery atomic."] pub expected_recovery_atomic: u128,
-    #[doc = "Priority fee atomic."] pub priority_fee_atomic: u128,
-    #[doc = "Compute limit."] pub compute_limit: u64,
+pub struct RecoveryBatchIntent {
+    pub operation_id: String,
+    pub owner_id: String,
+    pub accounts: Vec<RecoverableAccount>,
+    pub expected_recovery_atomic: u128,
+    pub priority_fee_atomic: u128,
+    pub compute_limit: u64,
 }
 #[derive(Clone, Debug)]
-#[doc = "Broadcast Receipt."] pub struct BroadcastReceipt {
-    #[doc = "Transaction id."] pub transaction_id: String,
+pub struct BroadcastReceipt {
+    pub transaction_id: String,
 }
 #[derive(Clone, Debug)]
-#[doc = "Confirmation Receipt."] pub struct ConfirmationReceipt {
-    #[doc = "Confirmed."] pub confirmed: bool,
-    #[doc = "Failure reason."] pub failure_reason: Option<String>,
+pub struct ConfirmationReceipt {
+    pub confirmed: bool,
+    pub failure_reason: Option<String>,
 }
-#[doc = "Contract for recovery executor."] pub trait RecoveryExecutor: Send + Sync + 'static {
-    #[doc = "Broadcast."] fn broadcast(&self, intent: &RecoveryBatchIntent, timeout: Duration)
+pub trait RecoveryExecutor: Send + Sync + 'static {
+    fn broadcast(&self, intent: &RecoveryBatchIntent, timeout: Duration)
         -> Result<BroadcastReceipt, RecoveryError>;
-    #[doc = "Confirm."] fn confirm(&self, receipt: &BroadcastReceipt, timeout: Duration)
+    fn confirm(&self, receipt: &BroadcastReceipt, timeout: Duration)
         -> Result<ConfirmationReceipt, RecoveryError>;
 }
-#[doc = "Contract for sleeper."] pub trait Sleeper: Send + Sync + 'static {
-    #[doc = "Sleep."] fn sleep(&self, duration: Duration);
+pub trait Sleeper: Send + Sync + 'static {
+    fn sleep(&self, duration: Duration);
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Stored Recovery State."] pub struct StoredRecoveryState {
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Completed accounts."] pub completed_accounts: Vec<String>,
-    #[doc = "Saved wall ms."] pub saved_wall_ms: u64,
+pub struct StoredRecoveryState {
+    pub version: &'static str,
+    pub completed_accounts: Vec<String>,
+    pub saved_wall_ms: u64,
 }
-#[doc = "Contract for recovery state store."] pub trait RecoveryStateStore: Send + Sync + 'static {
-    #[doc = "Load."] fn load(&self, timeout: Duration) -> Result<Option<StoredRecoveryState>, RecoveryError>;
-    #[doc = "Save atomic."] fn save_atomic(&self, state: &StoredRecoveryState, timeout: Duration)
+pub trait RecoveryStateStore: Send + Sync + 'static {
+    fn load(&self, timeout: Duration) -> Result<Option<StoredRecoveryState>, RecoveryError>;
+    fn save_atomic(&self, state: &StoredRecoveryState, timeout: Duration)
         -> Result<(), RecoveryError>;
 }
 
 #[derive(Clone, Debug, Default)]
-#[doc = "Recovery Stats."] pub struct RecoveryStats {
-    #[doc = "Total sweeps."] pub total_sweeps: u64,
-    #[doc = "Total scanned."] pub total_scanned: u64,
-    #[doc = "Total closed."] pub total_closed: u64,
-    #[doc = "Total recovered atomic."] pub total_recovered_atomic: u128,
-    #[doc = "Total batches."] pub total_batches: u64,
-    #[doc = "Total failed."] pub total_failed: u64,
-    #[doc = "Last sweep wall ms."] pub last_sweep_wall_ms: u64,
+pub struct RecoveryStats {
+    pub total_sweeps: u64,
+    pub total_scanned: u64,
+    pub total_closed: u64,
+    pub total_recovered_atomic: u128,
+    pub total_batches: u64,
+    pub total_failed: u64,
+    pub last_sweep_wall_ms: u64,
 }
 #[derive(Clone, Debug)]
-#[doc = "Journal Event."] pub enum JournalEvent {
-    #[doc = "Initialized."] Initialized { #[doc = "Owner id."] owner_id: String, #[doc = "Programs."] programs: usize, #[doc = "Completed."] completed: usize,
-        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Sweep Started."] SweepStarted { #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Scan Failed."] ScanFailed { #[doc = "Program id."] program_id: String, #[doc = "Error kind."] error_kind: ErrorKind,
-        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Batch Intent."] BatchIntent { #[doc = "Batch Intent."] intent: RecoveryBatchIntent, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Batch Completed."] BatchCompleted { #[doc = "Operation id."] operation_id: String, #[doc = "Transaction id."] transaction_id: String,
-        #[doc = "Closed count."] closed_count: usize, #[doc = "Recovered atomic."] recovered_atomic: u128, #[doc = "Latency ms."] latency_ms: u64,
-        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Batch Failed."] BatchFailed { #[doc = "Operation id."] operation_id: String, #[doc = "Transaction id."] transaction_id: Option<String>,
-        #[doc = "Error kind."] error_kind: ErrorKind, #[doc = "Latency ms."] latency_ms: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Flushed."] Flushed { #[doc = "Stats."] stats: RecoveryStats, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+pub enum JournalEvent {
+    Initialized { owner_id: String, programs: usize, completed: usize,
+        wall_ms: u64, mono_ms: u64 },
+    SweepStarted { wall_ms: u64, mono_ms: u64 },
+    ScanFailed { program_id: String, error_kind: ErrorKind,
+        wall_ms: u64, mono_ms: u64 },
+    BatchIntent { intent: RecoveryBatchIntent, wall_ms: u64, mono_ms: u64 },
+    BatchCompleted { operation_id: String, transaction_id: String,
+        closed_count: usize, recovered_atomic: u128, latency_ms: u64,
+        wall_ms: u64, mono_ms: u64 },
+    BatchFailed { operation_id: String, transaction_id: Option<String>,
+        error_kind: ErrorKind, latency_ms: u64, wall_ms: u64, mono_ms: u64 },
+    Flushed { stats: RecoveryStats, wall_ms: u64, mono_ms: u64 },
 }
-#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
-    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), RecoveryError>;
-    #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
+pub trait Journal: Send + Sync + 'static {
+    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), RecoveryError>;
+    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
         -> Result<(), RecoveryError>;
 }
 
 #[derive(Clone, Debug, Default)]
-#[doc = "Sweep Outcome."] pub struct SweepOutcome {
-    #[doc = "Scanned."] pub scanned: usize,
-    #[doc = "Eligible."] pub eligible: usize,
-    #[doc = "Closed."] pub closed: usize,
-    #[doc = "Recovered atomic."] pub recovered_atomic: u128,
-    #[doc = "Failed batches."] pub failed_batches: usize,
+pub struct SweepOutcome {
+    pub scanned: usize,
+    pub eligible: usize,
+    pub closed: usize,
+    pub recovered_atomic: u128,
+    pub failed_batches: usize,
 }
 #[derive(Clone, Debug)]
-#[doc = "Recovery Status."] pub struct RecoveryStatus {
-    #[doc = "Component."] pub component: &'static str,
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Healthy."] pub healthy: bool,
-    #[doc = "Shutting down."] pub shutting_down: bool,
-    #[doc = "Sweep running."] pub sweep_running: bool,
-    #[doc = "Owner id."] pub owner_id: String,
-    #[doc = "Programs."] pub programs: usize,
-    #[doc = "Completed accounts."] pub completed_accounts: usize,
-    #[doc = "Stats."] pub stats: RecoveryStats,
-    #[doc = "Emergency depth."] pub emergency_depth: usize,
-    #[doc = "Uptime ms."] pub uptime_ms: u64,
-    #[doc = "Wall ms."] pub wall_ms: u64,
+pub struct RecoveryStatus {
+    pub component: &'static str,
+    pub version: &'static str,
+    pub healthy: bool,
+    pub shutting_down: bool,
+    pub sweep_running: bool,
+    pub owner_id: String,
+    pub programs: usize,
+    pub completed_accounts: usize,
+    pub stats: RecoveryStats,
+    pub emergency_depth: usize,
+    pub uptime_ms: u64,
+    pub wall_ms: u64,
 }
 
 struct State {
@@ -240,7 +238,7 @@ struct State {
     flush_result: Option<Result<(), RecoveryError>>,
 }
 
-#[doc = "Account Recovery Sweeper."] pub struct AccountRecoverySweeper {
+pub struct AccountRecoverySweeper {
     owner_id: String,
     program_ids: Vec<String>,
     scanner: Arc<dyn AccountScanner>,
@@ -256,7 +254,7 @@ struct State {
 }
 impl AccountRecoverySweeper {
     #[allow(clippy::too_many_arguments)]
-    #[doc = "New."] pub fn new(owner_id: impl Into<String>, program_ids: Vec<String>,
+    pub fn new(owner_id: impl Into<String>, program_ids: Vec<String>,
         scanner: Arc<dyn AccountScanner>, executor: Arc<dyn RecoveryExecutor>,
         sleeper: Arc<dyn Sleeper>, store: Arc<dyn RecoveryStateStore>,
         journal: Arc<dyn Journal>, policy: RecoveryPolicy)
@@ -294,7 +292,7 @@ impl AccountRecoverySweeper {
         Ok(engine)
     }
 
-    #[doc = "Sweep once."] pub fn sweep_once(&self) -> Result<SweepOutcome, RecoveryError> {
+    pub fn sweep_once(&self) -> Result<SweepOutcome, RecoveryError> {
         self.ensure_running()?;
         {
             let mut state = self.state.lock().map_err(poison)?;
@@ -450,7 +448,7 @@ impl AccountRecoverySweeper {
             mono_ms: millis(self.started.elapsed()) })
     }
 
-    #[doc = "Status."] pub fn status(&self) -> RecoveryStatus {
+    pub fn status(&self) -> RecoveryStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         RecoveryStatus { component: "AccountRecoverySweeper", version: VERSION,
             healthy: state.healthy && !state.shutting_down,
@@ -461,7 +459,7 @@ impl AccountRecoverySweeper {
             uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
     }
 
-    #[doc = "Flush."] pub fn flush(&self) -> Result<(), RecoveryError> {
+    pub fn flush(&self) -> Result<(), RecoveryError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {

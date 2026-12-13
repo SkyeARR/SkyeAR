@@ -3,8 +3,6 @@
 //! Startup, the lane self-test, and the audit lines all read this table.
 //! A feature is never left as an untested branch: a missing required ABI
 //! hard-exits, and every other row names the control that must fire.
-//!
-//! Posture: Rows come from abi_controls.yaml. A required row without on_missing does not load. This table does not send and does not sign.
 
 use anyhow::{Context, Result, bail};
 use landlock_abi::ProbeError;

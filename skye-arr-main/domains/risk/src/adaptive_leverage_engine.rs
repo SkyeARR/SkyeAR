@@ -2,8 +2,6 @@
 //!
 //! Provides one deterministic formula for confidence-, reputation-, regime-, and
 //! loss-streak-adjusted leverage. Every decision requires a correlation identifier.
-//!
-//! Posture: Proposes a leverage figure from a chain profile the caller supplies. skye does not call it. The figure is not applied to an order here.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::error::Error;
@@ -11,15 +9,15 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[doc = "VERSION."] pub const VERSION: &str = "2.0-rust";
-#[doc = "PPM SCALE."] pub const PPM_SCALE: u128 = 1_000_000;
+pub const VERSION: &str = "2.0-rust";
+pub const PPM_SCALE: u128 = 1_000_000;
 
 #[derive(Clone, Debug)]
-#[doc = "Chain Profile."] pub struct ChainProfile {
-    #[doc = "Maximum leverage ppm."] pub maximum_leverage_ppm: u32,
-    #[doc = "Minimum leverage ppm."] pub minimum_leverage_ppm: u32,
-    #[doc = "Minimum hold seconds."] pub minimum_hold_seconds: u64,
-    #[doc = "Maximum hold seconds."] pub maximum_hold_seconds: u64,
+pub struct ChainProfile {
+    pub maximum_leverage_ppm: u32,
+    pub minimum_leverage_ppm: u32,
+    pub minimum_hold_seconds: u64,
+    pub maximum_hold_seconds: u64,
 }
 impl ChainProfile {
     fn validate(&self) -> Result<(), LeverageError> {
@@ -33,20 +31,20 @@ impl ChainProfile {
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Leverage Policy."] pub struct LeveragePolicy {
-    #[doc = "Confidence exponent milli."] pub confidence_exponent_milli: u32,
-    #[doc = "Reputation floor ppm."] pub reputation_floor_ppm: u32,
-    #[doc = "Reputation range ppm."] pub reputation_range_ppm: u32,
-    #[doc = "Regime multipliers ppm."] pub regime_multipliers_ppm: BTreeMap<String, u32>,
-    #[doc = "Erate loss streak."] pub moderate_loss_streak: u32,
-    #[doc = "Erate loss factor ppm."] pub moderate_loss_factor_ppm: u32,
-    #[doc = "Severe loss streak."] pub severe_loss_streak: u32,
-    #[doc = "Severe loss factor ppm."] pub severe_loss_factor_ppm: u32,
-    #[doc = "Cache fresh."] pub cache_fresh: Duration,
-    #[doc = "Cache stale."] pub cache_stale: Duration,
-    #[doc = "Cache capacity."] pub cache_capacity: usize,
-    #[doc = "Journal timeout."] pub journal_timeout: Duration,
-    #[doc = "Max identifier len."] pub max_identifier_len: usize,
+pub struct LeveragePolicy {
+    pub confidence_exponent_milli: u32,
+    pub reputation_floor_ppm: u32,
+    pub reputation_range_ppm: u32,
+    pub regime_multipliers_ppm: BTreeMap<String, u32>,
+    pub moderate_loss_streak: u32,
+    pub moderate_loss_factor_ppm: u32,
+    pub severe_loss_streak: u32,
+    pub severe_loss_factor_ppm: u32,
+    pub cache_fresh: Duration,
+    pub cache_stale: Duration,
+    pub cache_capacity: usize,
+    pub journal_timeout: Duration,
+    pub max_identifier_len: usize,
 }
 impl Default for LeveragePolicy {
     fn default() -> Self {
@@ -84,11 +82,11 @@ impl LeveragePolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Error Kind."] pub enum ErrorKind { #[doc = "Invalid Input."] InvalidInput, #[doc = "Missing Correlation Id."] MissingCorrelationId, #[doc = "Arithmetic."] Arithmetic, #[doc = "Persistence."] Persistence, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned }
+pub enum ErrorKind { InvalidInput, MissingCorrelationId, Arithmetic, Persistence, ShuttingDown, Poisoned }
 #[derive(Clone, Debug)]
-#[doc = "Leverage Error."] pub struct LeverageError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String }
+pub struct LeverageError { pub kind: ErrorKind, pub message: String }
 impl LeverageError {
-    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self { kind, message: bounded(message.into(), 512) }
     }
     fn invalid(message: impl Into<String>) -> Self { Self::new(ErrorKind::InvalidInput, message) }
@@ -99,53 +97,53 @@ impl fmt::Display for LeverageError {
 impl Error for LeverageError {}
 
 #[derive(Clone, Debug)]
-#[doc = "Leverage Signal."] pub struct LeverageSignal { #[doc = "Signal type."] pub signal_type: String, #[doc = "Chain."] pub chain: String }
+pub struct LeverageSignal { pub signal_type: String, pub chain: String }
 #[derive(Clone, Debug)]
-#[doc = "Leverage Context."] pub struct LeverageContext {
-    #[doc = "Correlation id."] pub correlation_id: String,
-    #[doc = "Confidence ppm."] pub confidence_ppm: u32,
-    #[doc = "Reputation score ppm."] pub reputation_score_ppm: u32,
-    #[doc = "Regime."] pub regime: String,
-    #[doc = "Loss streak."] pub loss_streak: u32,
+pub struct LeverageContext {
+    pub correlation_id: String,
+    pub confidence_ppm: u32,
+    pub reputation_score_ppm: u32,
+    pub regime: String,
+    pub loss_streak: u32,
 }
 #[derive(Clone, Debug)]
-#[doc = "Components."] pub struct Components {
-    #[doc = "Confidence weight ppm."] pub confidence_weight_ppm: u32,
-    #[doc = "Reputation factor ppm."] pub reputation_factor_ppm: u32,
-    #[doc = "Regime multiplier ppm."] pub regime_multiplier_ppm: u32,
-    #[doc = "Loss streak penalty ppm."] pub loss_streak_penalty_ppm: u32,
-    #[doc = "Raw leverage ppm."] pub raw_leverage_ppm: u32,
+pub struct Components {
+    pub confidence_weight_ppm: u32,
+    pub reputation_factor_ppm: u32,
+    pub regime_multiplier_ppm: u32,
+    pub loss_streak_penalty_ppm: u32,
+    pub raw_leverage_ppm: u32,
 }
 #[derive(Clone, Debug)]
-#[doc = "Leverage Decision."] pub struct LeverageDecision {
-    #[doc = "Leverage ppm."] pub leverage_ppm: u32,
-    #[doc = "Chain profile."] pub chain_profile: ChainProfile,
-    #[doc = "Components."] pub components: Components,
-    #[doc = "Recommended hold seconds."] pub recommended_hold_seconds: (u64, u64),
-    #[doc = "Correlation id."] pub correlation_id: String,
-    #[doc = "Halted."] pub halted: bool,
-    #[doc = "Cached."] pub cached: bool,
-    #[doc = "Stale."] pub stale: bool,
-    #[doc = "Compute micros."] pub compute_micros: u64,
+pub struct LeverageDecision {
+    pub leverage_ppm: u32,
+    pub chain_profile: ChainProfile,
+    pub components: Components,
+    pub recommended_hold_seconds: (u64, u64),
+    pub correlation_id: String,
+    pub halted: bool,
+    pub cached: bool,
+    pub stale: bool,
+    pub compute_micros: u64,
 }
 #[derive(Clone, Debug)]
-#[doc = "Journal Event."] pub enum JournalEvent {
-    #[doc = "Initialized."] Initialized { #[doc = "Chains."] chains: Vec<String>, #[doc = "Confidence exponent milli."] confidence_exponent_milli: u32, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Decision."] Decision { #[doc = "Chain."] chain: String, #[doc = "Regime."] regime: String, #[doc = "Context."] context: LeverageContext,
-        #[doc = "Decision."] decision: LeverageDecision, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Profile Updated."] ProfileUpdated { #[doc = "Chain."] chain: String, #[doc = "Profile Updated."] profile: ChainProfile, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Flushed."] Flushed { #[doc = "Metrics."] metrics: LeverageMetrics, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+pub enum JournalEvent {
+    Initialized { chains: Vec<String>, confidence_exponent_milli: u32, wall_ms: u64, mono_ms: u64 },
+    Decision { chain: String, regime: String, context: LeverageContext,
+        decision: LeverageDecision, wall_ms: u64, mono_ms: u64 },
+    ProfileUpdated { chain: String, profile: ChainProfile, wall_ms: u64, mono_ms: u64 },
+    Flushed { metrics: LeverageMetrics, wall_ms: u64, mono_ms: u64 },
 }
-#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
-    #[doc = "Append."] fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), LeverageError>;
+pub trait Journal: Send + Sync + 'static {
+    fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), LeverageError>;
 }
 #[derive(Clone, Debug, Default)]
-#[doc = "Leverage Metrics."] pub struct LeverageMetrics { #[doc = "Total decisions."] pub total_decisions: u64, #[doc = "Halted decisions."] pub halted_decisions: u64, #[doc = "Cache hits."] pub cache_hits: u64 }
+pub struct LeverageMetrics { pub total_decisions: u64, pub halted_decisions: u64, pub cache_hits: u64 }
 #[derive(Clone, Debug)]
-#[doc = "Leverage Status."] pub struct LeverageStatus {
-    #[doc = "Component."] pub component: &'static str, #[doc = "Version."] pub version: &'static str, #[doc = "Healthy."] pub healthy: bool,
-    #[doc = "Shutting down."] pub shutting_down: bool, #[doc = "Chains."] pub chains: Vec<String>, #[doc = "Metrics."] pub metrics: LeverageMetrics,
-    #[doc = "Cache entries."] pub cache_entries: usize, #[doc = "Uptime ms."] pub uptime_ms: u64, #[doc = "Wall ms."] pub wall_ms: u64,
+pub struct LeverageStatus {
+    pub component: &'static str, pub version: &'static str, pub healthy: bool,
+    pub shutting_down: bool, pub chains: Vec<String>, pub metrics: LeverageMetrics,
+    pub cache_entries: usize, pub uptime_ms: u64, pub wall_ms: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -158,12 +156,12 @@ struct State {
     flush_result: Option<Result<(), LeverageError>>,
 }
 
-#[doc = "Adaptive Leverage Engine."] pub struct AdaptiveLeverageEngine {
+pub struct AdaptiveLeverageEngine {
     journal: Arc<dyn Journal>, policy: LeveragePolicy, default_profile: ChainProfile,
     state: Mutex<State>, started: Instant,
 }
 impl AdaptiveLeverageEngine {
-    #[doc = "New."] pub fn new(journal: Arc<dyn Journal>, policy: LeveragePolicy) -> Result<Self, LeverageError> {
+    pub fn new(journal: Arc<dyn Journal>, policy: LeveragePolicy) -> Result<Self, LeverageError> {
         let policy = policy.validate()?;
         let default_profile = ChainProfile { maximum_leverage_ppm: 2_000_000,
             minimum_leverage_ppm: 100_000, minimum_hold_seconds: 30,
@@ -186,7 +184,7 @@ impl AdaptiveLeverageEngine {
         Ok(engine)
     }
 
-    #[doc = "Compute leverage."] pub fn compute_leverage(&self, signal: &LeverageSignal,
+    pub fn compute_leverage(&self, signal: &LeverageSignal,
         context: &LeverageContext) -> Result<LeverageDecision, LeverageError> {
         validate_inputs(signal, context, &self.policy)?;
         let chain = signal.chain.trim().to_ascii_lowercase();
@@ -250,7 +248,7 @@ impl AdaptiveLeverageEngine {
         Ok(decision)
     }
 
-    #[doc = "Set chain profile."] pub fn set_chain_profile(&self, chain: &str, profile: ChainProfile) -> Result<(), LeverageError> {
+    pub fn set_chain_profile(&self, chain: &str, profile: ChainProfile) -> Result<(), LeverageError> {
         profile.validate()?;
         let chain = validated(chain, self.policy.max_identifier_len)?.to_ascii_lowercase();
         let mut state = self.state.lock().map_err(poison)?;
@@ -260,18 +258,18 @@ impl AdaptiveLeverageEngine {
             wall_ms: unix_ms(), mono_ms: millis(self.started.elapsed()) }, self.policy.journal_timeout);
         Ok(())
     }
-    #[doc = "Chain profile."] pub fn chain_profile(&self, chain: &str) -> ChainProfile {
+    pub fn chain_profile(&self, chain: &str) -> ChainProfile {
         self.state.lock().ok().and_then(|state| state.profiles.get(&chain.to_ascii_lowercase()).cloned())
             .unwrap_or_else(|| self.default_profile.clone())
     }
-    #[doc = "Status."] pub fn status(&self) -> LeverageStatus {
+    pub fn status(&self) -> LeverageStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         LeverageStatus { component: "AdaptiveLeverageEngine", version: VERSION,
             healthy: !state.shutting_down, shutting_down: state.shutting_down,
             chains: state.profiles.keys().cloned().collect(), metrics: state.metrics.clone(),
             cache_entries: state.cache.len(), uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
     }
-    #[doc = "Flush."] pub fn flush(&self) -> Result<(), LeverageError> {
+    pub fn flush(&self) -> Result<(), LeverageError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         state.shutting_down = true; state.cache.clear(); state.order.clear(); let metrics = state.metrics.clone();

@@ -2,23 +2,21 @@
 //!
 //! Audits registered adapters without mutating them. Critical findings are hashed
 //! and journaled; failed journal writes are retained in a bounded emergency buffer.
-//!
-//! Posture: Reads adapters and does not mutate them. Critical findings are hashed for the journal. That hash is not Ed25519 + ML-DSA-65. skye does not call it.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[doc = "VERSION."] pub const VERSION: &str = "2.7-rust";
+pub const VERSION: &str = "2.7-rust";
 
 #[derive(Clone, Debug)]
-#[doc = "Auditor Policy."] pub struct AuditorPolicy {
-    #[doc = "Audit timeout."] pub audit_timeout: Duration,
-    #[doc = "Stale data threshold."] pub stale_data_threshold: Duration,
-    #[doc = "Maximum findings."] pub maximum_findings: usize,
-    #[doc = "Maximum emergency entries."] pub maximum_emergency_entries: usize,
-    #[doc = "Retained after overflow."] pub retained_after_overflow: usize,
-    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+pub struct AuditorPolicy {
+    pub audit_timeout: Duration,
+    pub stale_data_threshold: Duration,
+    pub maximum_findings: usize,
+    pub maximum_emergency_entries: usize,
+    pub retained_after_overflow: usize,
+    pub journal_timeout: Duration,
 }
 impl Default for AuditorPolicy {
     fn default() -> Self {
@@ -28,63 +26,63 @@ impl Default for AuditorPolicy {
             journal_timeout: Duration::from_secs(2) }
     }
 }
-#[derive(Clone, Debug)]#[doc = "Auditor Error."] pub struct AuditorError(pub String);
-#[derive(Clone, Debug)]#[doc = "Adapter Snapshot."] pub struct AdapterSnapshot {
-    #[doc = "Timestamp wall ms."] pub timestamp_wall_ms: Option<u64>,
-    #[doc = "Native balance atomic."] pub native_balance_atomic: u128,
-    #[doc = "Native price quote atomic."] pub native_price_quote_atomic: u128,
-    #[doc = "Quote scale."] pub quote_scale: u128,
-    #[doc = "Drawdown ppm."] pub drawdown_ppm: u32,
+#[derive(Clone, Debug)]pub struct AuditorError(pub String);
+#[derive(Clone, Debug)]pub struct AdapterSnapshot {
+    pub timestamp_wall_ms: Option<u64>,
+    pub native_balance_atomic: u128,
+    pub native_price_quote_atomic: u128,
+    pub quote_scale: u128,
+    pub drawdown_ppm: u32,
 }
-#[derive(Clone, Debug)]#[doc = "Hierarchy Status."] pub struct HierarchyStatus {
-    #[doc = "Level."] pub level: u8, #[doc = "Principal market id."] pub principal_market_id: Option<String>,
+#[derive(Clone, Debug)]pub struct HierarchyStatus {
+    pub level: u8, pub principal_market_id: Option<String>,
 }
-#[doc = "Contract for auditable adapter."] pub trait AuditableAdapter: Send + Sync + 'static {
-    #[doc = "Name."] fn name(&self) -> &str;
-    #[doc = "Snapshot."] fn snapshot(&self, timeout: Duration) -> Result<Option<AdapterSnapshot>,AuditorError>;
-    #[doc = "Is running."] fn is_running(&self, timeout: Duration) -> Result<bool,AuditorError>;
-    #[doc = "Hierarchy status."] fn hierarchy_status(&self, timeout: Duration) -> Result<Option<HierarchyStatus>,AuditorError>;
-    #[doc = "Close."] fn close(&self, timeout: Duration) -> Result<(),AuditorError>;
+pub trait AuditableAdapter: Send + Sync + 'static {
+    fn name(&self) -> &str;
+    fn snapshot(&self, timeout: Duration) -> Result<Option<AdapterSnapshot>,AuditorError>;
+    fn is_running(&self, timeout: Duration) -> Result<bool,AuditorError>;
+    fn hierarchy_status(&self, timeout: Duration) -> Result<Option<HierarchyStatus>,AuditorError>;
+    fn close(&self, timeout: Duration) -> Result<(),AuditorError>;
 }
-#[derive(Clone, Debug)]#[doc = "Chain Profile."] pub struct ChainProfile {
-    #[doc = "Minimum capital quote atomic."] pub minimum_capital_quote_atomic: u128,
-    #[doc = "Maximum drawdown ppm."] pub maximum_drawdown_ppm: u32,
+#[derive(Clone, Debug)]pub struct ChainProfile {
+    pub minimum_capital_quote_atomic: u128,
+    pub maximum_drawdown_ppm: u32,
 }
-#[doc = "Contract for chain profile source."] pub trait ChainProfileSource: Send + Sync + 'static {
-    #[doc = "Profile."] fn profile(&self, chain: &str) -> Result<ChainProfile,AuditorError>;
+pub trait ChainProfileSource: Send + Sync + 'static {
+    fn profile(&self, chain: &str) -> Result<ChainProfile,AuditorError>;
 }
-#[doc = "Contract for digest."] pub trait Digest: Send + Sync + 'static {
-    #[doc = "Digest hex."] fn digest_hex(&self, bytes: &[u8]) -> Result<String,AuditorError>;
+pub trait Digest: Send + Sync + 'static {
+    fn digest_hex(&self, bytes: &[u8]) -> Result<String,AuditorError>;
 }
-#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
-    #[doc = "Append."] fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(),AuditorError>;
+pub trait Journal: Send + Sync + 'static {
+    fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(),AuditorError>;
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-#[doc = "Severity."] pub enum Severity { #[doc = "Critical."] Critical, #[doc = "High."] High, #[doc = "Medium."] Medium, #[doc = "Low."] Low, #[doc = "Ok."] Ok }
-#[derive(Clone, Debug)]#[doc = "Finding."] pub struct Finding {
-    #[doc = "Adapter."] pub adapter: String, #[doc = "Check."] pub check: String, #[doc = "Severity."] pub severity: Severity,
-    #[doc = "Message."] pub message: String, #[doc = "Timestamp wall ms."] pub timestamp_wall_ms: u64,
+pub enum Severity { Critical, High, Medium, Low, Ok }
+#[derive(Clone, Debug)]pub struct Finding {
+    pub adapter: String, pub check: String, pub severity: Severity,
+    pub message: String, pub timestamp_wall_ms: u64,
 }
-#[derive(Clone, Debug)]#[doc = "Audit Summary."] pub struct AuditSummary {
-    #[doc = "Total."] pub total: usize, #[doc = "Issues."] pub issues: usize, #[doc = "By severity."] pub by_severity: BTreeMap<String,usize>,
+#[derive(Clone, Debug)]pub struct AuditSummary {
+    pub total: usize, pub issues: usize, pub by_severity: BTreeMap<String,usize>,
 }
-#[derive(Clone, Debug)]#[doc = "Audit Report."] pub struct AuditReport {
-    #[doc = "Findings."] pub findings: Vec<Finding>, #[doc = "Summary."] pub summary: AuditSummary,
-    #[doc = "Latency ms."] pub latency_ms: u64, #[doc = "Audit id."] pub audit_id: u64,
+#[derive(Clone, Debug)]pub struct AuditReport {
+    pub findings: Vec<Finding>, pub summary: AuditSummary,
+    pub latency_ms: u64, pub audit_id: u64,
 }
-#[derive(Clone, Debug)]#[doc = "Emergency Entry."] pub struct EmergencyEntry {
-    #[doc = "Critical findings."] pub critical_findings: Vec<Finding>, #[doc = "Wall ms."] pub wall_ms: u64,
+#[derive(Clone, Debug)]pub struct EmergencyEntry {
+    pub critical_findings: Vec<Finding>, pub wall_ms: u64,
 }
-#[derive(Clone, Debug)]#[doc = "Journal Event."] pub enum JournalEvent {
-    #[doc = "Initialized."] Initialized { #[doc = "Chain."] chain: String, #[doc = "Adapters."] adapters: usize, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Audit Completed."] AuditCompleted { #[doc = "Audit id."] audit_id: u64, #[doc = "Findings."] findings: usize, #[doc = "Issues."] issues: usize,
-        #[doc = "Critical count."] critical_count: usize, #[doc = "Critical hash."] critical_hash: Option<String>, #[doc = "Audit ms."] audit_ms: u64,
-        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Flushed."] Flushed { #[doc = "Total audits."] total_audits: u64, #[doc = "Emergency buffer size."] emergency_buffer_size: usize,
-        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+#[derive(Clone, Debug)]pub enum JournalEvent {
+    Initialized { chain: String, adapters: usize, wall_ms: u64, mono_ms: u64 },
+    AuditCompleted { audit_id: u64, findings: usize, issues: usize,
+        critical_count: usize, critical_hash: Option<String>, audit_ms: u64,
+        wall_ms: u64, mono_ms: u64 },
+    Flushed { total_audits: u64, emergency_buffer_size: usize,
+        wall_ms: u64, mono_ms: u64 },
 }
-#[derive(Clone, Debug, Default)]#[doc = "Running Moments."] pub struct RunningMoments {
-    #[doc = "Count."] pub count: u64, #[doc = "Mean milli."] pub mean_milli: i128, #[doc = "M2 milli squared."] pub m2_milli_squared: u128,
+#[derive(Clone, Debug, Default)]pub struct RunningMoments {
+    pub count: u64, pub mean_milli: i128, pub m2_milli_squared: u128,
 }
 impl RunningMoments {
     fn push(&mut self, value: u64) {
@@ -93,11 +91,11 @@ impl RunningMoments {
         let d2 = value - self.mean_milli; self.m2_milli_squared += d.saturating_mul(d2).unsigned_abs();
     }
 }
-#[derive(Clone, Debug)]#[doc = "Auditor Status."] pub struct AuditorStatus {
-    #[doc = "Component."] pub component: &'static str, #[doc = "Version."] pub version: &'static str, #[doc = "Healthy."] pub healthy: bool,
-    #[doc = "Active chain."] pub active_chain: String, #[doc = "Registered adapters."] pub registered_adapters: usize, #[doc = "Total audits."] pub total_audits: u64,
-    #[doc = "Average audit ms milli."] pub average_audit_ms_milli: i128, #[doc = "Emergency buffer size."] pub emergency_buffer_size: usize,
-    #[doc = "Shutting down."] pub shutting_down: bool, #[doc = "Uptime ms."] pub uptime_ms: u64, #[doc = "Wall ms."] pub wall_ms: u64,
+#[derive(Clone, Debug)]pub struct AuditorStatus {
+    pub component: &'static str, pub version: &'static str, pub healthy: bool,
+    pub active_chain: String, pub registered_adapters: usize, pub total_audits: u64,
+    pub average_audit_ms_milli: i128, pub emergency_buffer_size: usize,
+    pub shutting_down: bool, pub uptime_ms: u64, pub wall_ms: u64,
 }
 struct State {
     adapters: BTreeMap<String,Arc<dyn AuditableAdapter>>,
@@ -105,12 +103,12 @@ struct State {
     healthy: bool, auditing: bool, shutting_down: bool,
     flush: Option<Result<(),AuditorError>>,
 }
-#[doc = "Passive Auditor Engine."] pub struct PassiveAuditorEngine {
+pub struct PassiveAuditorEngine {
     chain: String, profiles: Arc<dyn ChainProfileSource>, digest: Arc<dyn Digest>,
     journal: Arc<dyn Journal>, policy: AuditorPolicy, state: Mutex<State>, started: Instant,
 }
 impl PassiveAuditorEngine {
-    #[doc = "New."] pub fn new(chain: &str, profiles: Arc<dyn ChainProfileSource>, digest: Arc<dyn Digest>,
+    pub fn new(chain: &str, profiles: Arc<dyn ChainProfileSource>, digest: Arc<dyn Digest>,
         journal: Arc<dyn Journal>, policy: AuditorPolicy) -> Result<Self,AuditorError> {
         if chain.trim().is_empty() || policy.audit_timeout.is_zero()
             || policy.maximum_findings == 0 || policy.maximum_emergency_entries == 0 {
@@ -126,11 +124,11 @@ impl PassiveAuditorEngine {
             engine.policy.journal_timeout)?;
         Ok(engine)
     }
-    #[doc = "Register adapter."] pub fn register_adapter(&self, name: &str, adapter: Arc<dyn AuditableAdapter>) -> bool {
+    pub fn register_adapter(&self, name: &str, adapter: Arc<dyn AuditableAdapter>) -> bool {
         let name = name.trim().to_ascii_lowercase(); if name.is_empty() { return false; }
         self.state.lock().map(|mut s| { s.adapters.insert(name,adapter); true }).unwrap_or(false)
     }
-    #[doc = "Run all."] pub fn run_all(&self) -> Result<AuditReport,AuditorError> {
+    pub fn run_all(&self) -> Result<AuditReport,AuditorError> {
         let started = Instant::now();
         let adapters = { let mut s=self.state.lock().map_err(|_|AuditorError("lock poisoned".into()))?;
             if s.shutting_down { return Err(AuditorError("auditor shutting down".into())); }
@@ -183,9 +181,9 @@ impl PassiveAuditorEngine {
             out.push(finding(&name,"HIERARCHY_DEGRADATION",if h.level==3{Severity::Critical}else{Severity::High},"valuation hierarchy degraded"));
         }} out
     }
-    #[doc = "Emergency buffer."] pub fn emergency_buffer(&self)->Vec<EmergencyEntry>{self.state.lock().map(|s|s.emergency.iter().cloned().collect()).unwrap_or_default()}
-    #[doc = "Status."] pub fn status(&self)->AuditorStatus{let s=self.state.lock().unwrap();AuditorStatus{component:"PassiveAuditorEngine",version:VERSION,healthy:s.healthy&&!s.shutting_down,active_chain:self.chain.clone(),registered_adapters:s.adapters.len(),total_audits:s.audits,average_audit_ms_milli:s.latency.mean_milli,emergency_buffer_size:s.emergency.len(),shutting_down:s.shutting_down,uptime_ms:ms(self.started.elapsed()),wall_ms:wall()}}
-    #[doc = "Flush."] pub fn flush(&self)->Result<(),AuditorError>{let adapters={let mut s=self.state.lock().unwrap();if let Some(r)=&s.flush{return r.clone()}s.shutting_down=true;s.adapters.values().cloned().collect::<Vec<_>>()};for a in adapters{let _=a.close(self.policy.audit_timeout);}let s=self.state.lock().unwrap();let event=JournalEvent::Flushed{total_audits:s.audits,emergency_buffer_size:s.emergency.len(),wall_ms:wall(),mono_ms:ms(self.started.elapsed())};drop(s);let r=self.journal.append(&event,self.policy.journal_timeout);self.state.lock().unwrap().flush=Some(r.clone());r}
+    pub fn emergency_buffer(&self)->Vec<EmergencyEntry>{self.state.lock().map(|s|s.emergency.iter().cloned().collect()).unwrap_or_default()}
+    pub fn status(&self)->AuditorStatus{let s=self.state.lock().unwrap();AuditorStatus{component:"PassiveAuditorEngine",version:VERSION,healthy:s.healthy&&!s.shutting_down,active_chain:self.chain.clone(),registered_adapters:s.adapters.len(),total_audits:s.audits,average_audit_ms_milli:s.latency.mean_milli,emergency_buffer_size:s.emergency.len(),shutting_down:s.shutting_down,uptime_ms:ms(self.started.elapsed()),wall_ms:wall()}}
+    pub fn flush(&self)->Result<(),AuditorError>{let adapters={let mut s=self.state.lock().unwrap();if let Some(r)=&s.flush{return r.clone()}s.shutting_down=true;s.adapters.values().cloned().collect::<Vec<_>>()};for a in adapters{let _=a.close(self.policy.audit_timeout);}let s=self.state.lock().unwrap();let event=JournalEvent::Flushed{total_audits:s.audits,emergency_buffer_size:s.emergency.len(),wall_ms:wall(),mono_ms:ms(self.started.elapsed())};drop(s);let r=self.journal.append(&event,self.policy.journal_timeout);self.state.lock().unwrap().flush=Some(r.clone());r}
 }
 fn finding(adapter:&str,check:&str,severity:Severity,message:&str)->Finding{Finding{adapter:adapter.into(),check:check.into(),severity,message:message.into(),timestamp_wall_ms:wall()}}
 fn summarize(f:&[Finding])->AuditSummary{let mut map=BTreeMap::new();for v in f{*map.entry(format!("{:?}",v.severity)).or_insert(0)+=1;}AuditSummary{total:f.len(),issues:f.iter().filter(|v|v.severity!=Severity::Ok).count(),by_severity:map}}

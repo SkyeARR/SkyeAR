@@ -1,7 +1,5 @@
 //! The binary is the lane proof. A zero exit without `restrict_self: 0` is a failure.
 //! On an ENOSYS kernel the enforce lane must exit 3, not 0.
-//!
-//! Posture: This test is the lane proof. A zero exit without restrict_self: 0 is a failure. It is not the desk and it does not send.
 
 #![cfg(target_os = "linux")]
 

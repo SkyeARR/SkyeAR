@@ -21,8 +21,6 @@
 //! trap. The precedence test does, and it checks that the veto pipe stays
 //! empty. If this broker dies, the kernel returns `ENOSYS` and the syscall
 //! does not run.
-//!
-//! Posture: SECCOMP_RET_USER_NOTIF asks a different process. That process is forked before the filter is installed. A veto here is not a trading halt.
 
 #![allow(unsafe_op_in_unsafe_fn)]
 

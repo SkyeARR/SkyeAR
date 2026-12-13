@@ -3,8 +3,6 @@
 //! Preserves the name and public API identity while moving HTTP transport, UUIDs,
 //! authentication secrets, module calls, backtesting, agent missions, exploration,
 //! evolution proposals, clocks, and logging behind explicit ports.
-//!
-//! Posture: REST dispatch. It does not run port_model::untrusted_reason on invoke bodies. skye does not bind this listener. A route that proposes a change does not apply capital by itself.
 
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
@@ -12,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq;
 
-#[doc = "NAME."] pub const NAME: &str = "skyear_api";
-#[doc = "VERSION."] pub const VERSION: &str = "1.1-rust";
+pub const NAME: &str = "skyear_api";
+pub const VERSION: &str = "1.1-rust";
 
 /// Routes that also require the operator-grant credential. A normal API key
 /// alone is not enough; the grant is checked in addition to the key.
@@ -30,17 +28,17 @@ const BEARER_PREFIX: &str = "Bearer ";
 const MIN_OPERATOR_GRANT_BYTES: usize = 32;
 
 #[derive(Clone, Debug)]
-#[doc = "Api Policy."] pub struct ApiPolicy {
-    #[doc = "Cors origin."] pub cors_origin: String,
-    #[doc = "Api key."] pub api_key: Option<String>,
-    #[doc = "Operator grant."] pub operator_grant: Option<String>,
-    #[doc = "Request body limit."] pub request_body_limit: usize,
-    #[doc = "Request body timeout."] pub request_body_timeout: Duration,
-    #[doc = "Post requests per second."] pub post_requests_per_second: u32,
-    #[doc = "Action timeout."] pub action_timeout: Duration,
-    #[doc = "Shutdown timeout."] pub shutdown_timeout: Duration,
-    #[doc = "Max identifier len."] pub max_identifier_len: usize,
-    #[doc = "Max header bytes."] pub max_header_bytes: usize,
+pub struct ApiPolicy {
+    pub cors_origin: String,
+    pub api_key: Option<String>,
+    pub operator_grant: Option<String>,
+    pub request_body_limit: usize,
+    pub request_body_timeout: Duration,
+    pub post_requests_per_second: u32,
+    pub action_timeout: Duration,
+    pub shutdown_timeout: Duration,
+    pub max_identifier_len: usize,
+    pub max_header_bytes: usize,
 }
 impl Default for ApiPolicy {
     fn default() -> Self {
@@ -56,52 +54,52 @@ impl Default for ApiPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-#[doc = "Method."] pub enum Method { #[doc = "Get."] Get, #[doc = "Post."] Post, #[doc = "Options."] Options }
+pub enum Method { Get, Post, Options }
 #[derive(Clone, Debug)]
-#[doc = "Request."] pub struct Request {
-    #[doc = "Method."] pub method: Method,
-    #[doc = "Path."] pub path: String,
-    #[doc = "Authorization."] pub authorization: Option<String>,
-    #[doc = "Operator grant."] pub operator_grant: Option<String>,
-    #[doc = "Correlation id."] pub correlation_id: String,
+pub struct Request {
+    pub method: Method,
+    pub path: String,
+    pub authorization: Option<String>,
+    pub operator_grant: Option<String>,
+    pub correlation_id: String,
     /// Raw body size in bytes, measured by the transport before parsing.
     pub body_bytes: usize,
     /// Time the transport spent receiving the body.
     pub receive_elapsed: Duration,
     /// Total size of the request headers in bytes.
     pub header_bytes: usize,
-    #[doc = "Body."] pub body: BTreeMap<String, Value>,
+    pub body: BTreeMap<String, Value>,
 }
 #[derive(Clone, Debug)]
-#[doc = "Value."] pub enum Value {
-    #[doc = "Null."] Null, #[doc = "Bool."] Bool(bool), #[doc = "Integer."] Integer(i128), #[doc = "Text."] Text(String),
-    #[doc = "Array."] Array(Vec<Value>), #[doc = "Object."] Object(BTreeMap<String,Value>),
+pub enum Value {
+    Null, Bool(bool), Integer(i128), Text(String),
+    Array(Vec<Value>), Object(BTreeMap<String,Value>),
 }
 #[derive(Clone, Debug)]
-#[doc = "Response."] pub struct Response {
-    #[doc = "Status."] pub status: u16,
-    #[doc = "Headers."] pub headers: BTreeMap<String,String>,
-    #[doc = "Body."] pub body: BTreeMap<String,Value>,
+pub struct Response {
+    pub status: u16,
+    pub headers: BTreeMap<String,String>,
+    pub body: BTreeMap<String,Value>,
 }
-#[derive(Clone, Debug)]#[doc = "Api Error."] pub struct ApiError { #[doc = "Status."] pub status: u16, #[doc = "Message."] pub message: String }
+#[derive(Clone, Debug)]pub struct ApiError { pub status: u16, pub message: String }
 
-#[doc = "Contract for api module."] pub trait ApiModule: Send + Sync + 'static {
-    #[doc = "Key."] fn key(&self) -> &str;
-    #[doc = "Status."] fn status(&self) -> Result<BTreeMap<String,Value>,ApiError>;
-    #[doc = "Health check."] fn health_check(&self) -> Result<bool,ApiError>;
-    #[doc = "Invoke."] fn invoke(&self, operation: &str, body: &BTreeMap<String,Value>,
+pub trait ApiModule: Send + Sync + 'static {
+    fn key(&self) -> &str;
+    fn status(&self) -> Result<BTreeMap<String,Value>,ApiError>;
+    fn health_check(&self) -> Result<bool,ApiError>;
+    fn invoke(&self, operation: &str, body: &BTreeMap<String,Value>,
         timeout: Duration) -> Result<BTreeMap<String,Value>,ApiError>;
 }
-#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
-    #[doc = "Append."] fn append(&self, event: &JournalEvent) -> Result<(),ApiError>;
+pub trait Journal: Send + Sync + 'static {
+    fn append(&self, event: &JournalEvent) -> Result<(),ApiError>;
 }
-#[derive(Clone, Debug)]#[doc = "Journal Event."] pub enum JournalEvent {
-    #[doc = "Request Completed."] RequestCompleted { #[doc = "Method."] method: Method, #[doc = "Path."] path: String, #[doc = "Status."] status: u16,
-        #[doc = "Elapsed micros."] elapsed_micros: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64, #[doc = "Correlation id."] correlation_id: String },
-    #[doc = "Internal Error."] InternalError { #[doc = "Path."] path: String, #[doc = "Detail."] detail: String, #[doc = "Correlation id."] correlation_id: String,
-        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Started."] Started { #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Stopped."] Stopped { #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+#[derive(Clone, Debug)]pub enum JournalEvent {
+    RequestCompleted { method: Method, path: String, status: u16,
+        elapsed_micros: u64, wall_ms: u64, mono_ms: u64, correlation_id: String },
+    InternalError { path: String, detail: String, correlation_id: String,
+        wall_ms: u64, mono_ms: u64 },
+    Started { wall_ms: u64, mono_ms: u64 },
+    Stopped { wall_ms: u64, mono_ms: u64 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -114,19 +112,18 @@ struct State {
     total_requests: u64,
     errors: u64,
 }
-#[derive(Clone, Debug)]#[doc = "Api Status."] pub struct ApiStatus {
-    #[doc = "Component."] pub component: &'static str,
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Running."] pub running: bool,
-    #[doc = "Shutting down."] pub shutting_down: bool,
-    #[doc = "Registered modules."] pub registered_modules: Vec<String>,
-    #[doc = "Total requests."] pub total_requests: u64,
-    #[doc = "Errors."] pub errors: u64,
-    #[doc = "Uptime ms."] pub uptime_ms: u64,
-    #[doc = "Wall ms."] pub wall_ms: u64,
+#[derive(Clone, Debug)]pub struct ApiStatus {
+    pub component: &'static str,
+    pub version: &'static str,
+    pub running: bool,
+    pub shutting_down: bool,
+    pub registered_modules: Vec<String>,
+    pub total_requests: u64,
+    pub errors: u64,
+    pub uptime_ms: u64,
+    pub wall_ms: u64,
 }
 
-#[doc = "Skyear api."] #[allow(non_camel_case_types)]
 pub struct skyear_api {
     journal: Arc<dyn Journal>,
     policy: ApiPolicy,
@@ -134,7 +131,7 @@ pub struct skyear_api {
     started: Instant,
 }
 impl skyear_api {
-    #[doc = "New."] pub fn new(journal: Arc<dyn Journal>, policy: ApiPolicy) -> Result<Self,ApiError> {
+    pub fn new(journal: Arc<dyn Journal>, policy: ApiPolicy) -> Result<Self,ApiError> {
         if policy.request_body_limit == 0 || policy.request_body_timeout.is_zero()
             || policy.post_requests_per_second == 0 || policy.action_timeout.is_zero()
             || policy.max_header_bytes == 0 {
@@ -156,7 +153,7 @@ impl skyear_api {
             started: Instant::now() })
     }
 
-    #[doc = "Register module."] pub fn register_module(&self, name: &str, module: Arc<dyn ApiModule>) -> bool {
+    pub fn register_module(&self, name: &str, module: Arc<dyn ApiModule>) -> bool {
         let name = name.trim();
         if name.is_empty() || name.len() > self.policy.max_identifier_len
             || name.bytes().any(|b|b.is_ascii_control()) { return false; }
@@ -164,7 +161,7 @@ impl skyear_api {
             .unwrap_or(false)
     }
 
-    #[doc = "Start api."] pub fn start_api(&self) -> Result<(),ApiError> {
+    pub fn start_api(&self) -> Result<(),ApiError> {
         let mut state = self.state.lock().map_err(|_|internal("API lock poisoned"))?;
         if state.shutting_down { return Err(internal("API is shutting down")); }
         state.running = true; drop(state);
@@ -172,7 +169,7 @@ impl skyear_api {
             wall_ms: wall(), mono_ms: ms(self.started.elapsed()) })
     }
 
-    #[doc = "Handle."] pub fn handle(&self, request: &Request) -> Response {
+    pub fn handle(&self, request: &Request) -> Response {
         let started = Instant::now();
         let path = request.path.split('?').next().unwrap_or(&request.path).to_owned();
         let result = self.pre_dispatch(request).and_then(|()| self.dispatch(request,&path));
@@ -296,8 +293,8 @@ impl skyear_api {
     fn response(&self,status:u16,body:BTreeMap<String,Value>,id:&str)->Response{let mut headers=self.headers(id);headers.insert("Content-Type".into(),"application/json".into());Response{status,headers,body}}
     fn error_response(&self,status:u16,message:&str,id:&str)->Response{self.response(status,BTreeMap::from([("error".into(),Value::Text(message.into())),("correlationId".into(),Value::Text(id.into()))]),id)}
     fn headers(&self,id:&str)->BTreeMap<String,String>{let mut h=BTreeMap::from([("Access-Control-Allow-Methods".into(),"GET, POST, OPTIONS".into()),("Access-Control-Allow-Headers".into(),"Content-Type, Authorization, X-Operator-Grant, X-Correlation-Id".into()),("X-Content-Type-Options".into(),"nosniff".into()),("X-Correlation-Id".into(),id.into()),("Vary".into(),"Origin".into())]);if !self.policy.cors_origin.is_empty(){h.insert("Access-Control-Allow-Origin".into(),self.policy.cors_origin.clone());}h}
-    #[doc = "Get skye status."] pub fn get_skye_status(&self)->ApiStatus{let s=self.state.lock().unwrap();ApiStatus{component:NAME,version:VERSION,running:s.running,shutting_down:s.shutting_down,registered_modules:s.modules.keys().cloned().collect(),total_requests:s.total_requests,errors:s.errors,uptime_ms:ms(self.started.elapsed()),wall_ms:wall()}}
-    #[doc = "Stop api."] pub fn stop_api(&self)->Result<(),ApiError>{let mut s=self.state.lock().map_err(|_|internal("API lock poisoned"))?;if s.shutting_down{return Ok(())}s.shutting_down=true;s.running=false;s.buckets.clear();drop(s);self.journal.append(&JournalEvent::Stopped{wall_ms:wall(),mono_ms:ms(self.started.elapsed())})}
+    pub fn get_skye_status(&self)->ApiStatus{let s=self.state.lock().unwrap();ApiStatus{component:NAME,version:VERSION,running:s.running,shutting_down:s.shutting_down,registered_modules:s.modules.keys().cloned().collect(),total_requests:s.total_requests,errors:s.errors,uptime_ms:ms(self.started.elapsed()),wall_ms:wall()}}
+    pub fn stop_api(&self)->Result<(),ApiError>{let mut s=self.state.lock().map_err(|_|internal("API lock poisoned"))?;if s.shutting_down{return Ok(())}s.shutting_down=true;s.running=false;s.buckets.clear();drop(s);self.journal.append(&JournalEvent::Stopped{wall_ms:wall(),mono_ms:ms(self.started.elapsed())})}
 }
 fn bearer_eq(header:Option<&str>,expected:&str)->bool{
     let raw=match header.and_then(|h|h.strip_prefix(BEARER_PREFIX)){Some(r)=>r,None=>return false};

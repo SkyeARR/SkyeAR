@@ -9,8 +9,6 @@
 //! candidates, latency samples, tip samples, leaders, and histories all have explicit
 //! capacities. Monetary values are atomic native units rather than chain-specific
 //! names. Time-dependent eviction uses monotonic time only.
-//!
-//! Posture: Records rival observations. It does not submit an order and skye does not call it. A bait assessment is not a broadcast.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::error::Error;
@@ -18,24 +16,24 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[doc = "VERSION."] pub const VERSION: &str = "2.0-rust";
-#[doc = "PPM SCALE."] pub const PPM_SCALE: i64 = 1_000_000;
+pub const VERSION: &str = "2.0-rust";
+pub const PPM_SCALE: i64 = 1_000_000;
 
 #[derive(Clone, Debug)]
-#[doc = "Competitive Intel Config."] pub struct CompetitiveIntelConfig {
-    #[doc = "Rival capacity."] pub rival_capacity: usize,
-    #[doc = "Eviction age."] pub eviction_age: Duration,
-    #[doc = "Auto discover enabled."] pub auto_discover_enabled: bool,
-    #[doc = "Auto discover threshold."] pub auto_discover_threshold: u32,
-    #[doc = "Auto discover window."] pub auto_discover_window: Duration,
-    #[doc = "Tip capacity."] pub tip_capacity: usize,
-    #[doc = "Latency capacity per rival."] pub latency_capacity_per_rival: usize,
-    #[doc = "Leader capacity."] pub leader_capacity: usize,
-    #[doc = "Ema alpha ppm."] pub ema_alpha_ppm: i64,
-    #[doc = "Bait threshold ppm."] pub bait_threshold_ppm: i64,
-    #[doc = "Journal timeout."] pub journal_timeout: Duration,
-    #[doc = "Emergency capacity."] pub emergency_capacity: usize,
-    #[doc = "Max identifier len."] pub max_identifier_len: usize,
+pub struct CompetitiveIntelConfig {
+    pub rival_capacity: usize,
+    pub eviction_age: Duration,
+    pub auto_discover_enabled: bool,
+    pub auto_discover_threshold: u32,
+    pub auto_discover_window: Duration,
+    pub tip_capacity: usize,
+    pub latency_capacity_per_rival: usize,
+    pub leader_capacity: usize,
+    pub ema_alpha_ppm: i64,
+    pub bait_threshold_ppm: i64,
+    pub journal_timeout: Duration,
+    pub emergency_capacity: usize,
+    pub max_identifier_len: usize,
 }
 impl Default for CompetitiveIntelConfig {
     fn default() -> Self {
@@ -77,23 +75,23 @@ impl CompetitiveIntelConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Error Kind."] pub enum ErrorKind {
-    #[doc = "Invalid Input."] InvalidInput,
-    #[doc = "Capacity."] Capacity,
-    #[doc = "Arithmetic."] Arithmetic,
-    #[doc = "Persistence."] Persistence,
-    #[doc = "Conflict."] Conflict,
-    #[doc = "Shutting Down."] ShuttingDown,
-    #[doc = "Poisoned."] Poisoned,
+pub enum ErrorKind {
+    InvalidInput,
+    Capacity,
+    Arithmetic,
+    Persistence,
+    Conflict,
+    ShuttingDown,
+    Poisoned,
 }
 #[derive(Clone, Debug)]
-#[doc = "Intel Error."] pub struct IntelError {
-    #[doc = "Kind."] pub kind: ErrorKind,
-    #[doc = "Message."] pub message: String,
-    #[doc = "Retryable."] pub retryable: bool,
+pub struct IntelError {
+    pub kind: ErrorKind,
+    pub message: String,
+    pub retryable: bool,
 }
 impl IntelError {
-    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -110,26 +108,26 @@ impl fmt::Display for IntelError {
 impl Error for IntelError {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Rival Flags."] pub struct RivalFlags(u16);
+pub struct RivalFlags(u16);
 impl RivalFlags {
-    #[doc = "ACTIVE."] pub const ACTIVE: u16 = 0x01;
-    #[doc = "AUTO DISCOVERED."] pub const AUTO_DISCOVERED: u16 = 0x02;
-    #[doc = "CONFIGURED."] pub const CONFIGURED: u16 = 0x04;
-    #[doc = "BLACKLISTED."] pub const BLACKLISTED: u16 = 0x08;
-    #[doc = "PREDATORY."] pub const PREDATORY: u16 = 0x10;
+    pub const ACTIVE: u16 = 0x01;
+    pub const AUTO_DISCOVERED: u16 = 0x02;
+    pub const CONFIGURED: u16 = 0x04;
+    pub const BLACKLISTED: u16 = 0x08;
+    pub const PREDATORY: u16 = 0x10;
 
-    #[doc = "New."] pub fn new(bits: u16) -> Self { Self(bits) }
-    #[doc = "Contains."] pub fn contains(self, flag: u16) -> bool { self.0 & flag != 0 }
-    #[doc = "Insert."] pub fn insert(&mut self, flag: u16) { self.0 |= flag; }
-    #[doc = "Bits."] pub fn bits(self) -> u16 { self.0 }
+    pub fn new(bits: u16) -> Self { Self(bits) }
+    pub fn contains(self, flag: u16) -> bool { self.0 & flag != 0 }
+    pub fn insert(&mut self, flag: u16) { self.0 |= flag; }
+    pub fn bits(self) -> u16 { self.0 }
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Rival Observation."] pub struct RivalObservation {
-    #[doc = "Tip atomic."] pub tip_atomic: u128,
-    #[doc = "Sequence."] pub sequence: u64,
-    #[doc = "Won."] pub won: bool,
-    #[doc = "Latency."] pub latency: Option<Duration>,
+pub struct RivalObservation {
+    pub tip_atomic: u128,
+    pub sequence: u64,
+    pub won: bool,
+    pub latency: Option<Duration>,
 }
 #[derive(Clone, Debug)]
 struct RivalRecord {
@@ -148,77 +146,77 @@ struct RivalRecord {
     flags: RivalFlags,
 }
 #[derive(Clone, Debug)]
-#[doc = "Rival Profile."] pub struct RivalProfile {
-    #[doc = "Identity."] pub identity: String,
-    #[doc = "Tip aggression ppm."] pub tip_aggression_ppm: i64,
-    #[doc = "Bid count."] pub bid_count: u64,
-    #[doc = "Last seen sequence."] pub last_seen_sequence: u64,
-    #[doc = "Age ms."] pub age_ms: u64,
-    #[doc = "Idle ms."] pub idle_ms: u64,
-    #[doc = "Win rate ppm."] pub win_rate_ppm: i64,
-    #[doc = "Average tip atomic."] pub average_tip_atomic: u128,
-    #[doc = "Maximum tip atomic."] pub maximum_tip_atomic: u128,
-    #[doc = "Escalation atomic."] pub escalation_atomic: u128,
-    #[doc = "Latency p50 micros."] pub latency_p50_micros: u64,
-    #[doc = "Latency p90 micros."] pub latency_p90_micros: u64,
-    #[doc = "Flags."] pub flags: RivalFlags,
+pub struct RivalProfile {
+    pub identity: String,
+    pub tip_aggression_ppm: i64,
+    pub bid_count: u64,
+    pub last_seen_sequence: u64,
+    pub age_ms: u64,
+    pub idle_ms: u64,
+    pub win_rate_ppm: i64,
+    pub average_tip_atomic: u128,
+    pub maximum_tip_atomic: u128,
+    pub escalation_atomic: u128,
+    pub latency_p50_micros: u64,
+    pub latency_p90_micros: u64,
+    pub flags: RivalFlags,
 }
 
 #[derive(Clone, Debug)]
 struct DiscoveryCandidate { count: u32, window_started: Instant, last_seen: Instant }
 
 #[derive(Clone, Debug)]
-#[doc = "Auction Status."] pub struct AuctionStatus { #[doc = "Tip atomic."] pub tip_atomic: u128 }
+pub struct AuctionStatus { pub tip_atomic: u128 }
 #[derive(Clone, Debug, Default)]
-#[doc = "Distribution Stats."] pub struct DistributionStats {
-    #[doc = "Median."] pub median: u128,
-    #[doc = "P75."] pub p75: u128,
-    #[doc = "P90."] pub p90: u128,
-    #[doc = "Maximum."] pub maximum: u128,
-    #[doc = "Minimum."] pub minimum: u128,
-    #[doc = "Count."] pub count: usize,
+pub struct DistributionStats {
+    pub median: u128,
+    pub p75: u128,
+    pub p90: u128,
+    pub maximum: u128,
+    pub minimum: u128,
+    pub count: usize,
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Bait Signal."] pub struct BaitSignal {
-    #[doc = "Signer."] pub signer: Option<String>,
-    #[doc = "Slippage bps."] pub slippage_bps: Option<u16>,
-    #[doc = "Amount atomic."] pub amount_atomic: Option<u128>,
-    #[doc = "Self transfer."] pub self_transfer: bool,
-    #[doc = "Markers."] pub markers: Vec<String>,
+pub struct BaitSignal {
+    pub signer: Option<String>,
+    pub slippage_bps: Option<u16>,
+    pub amount_atomic: Option<u128>,
+    pub self_transfer: bool,
+    pub markers: Vec<String>,
 }
 #[derive(Clone, Debug)]
-#[doc = "Bait Assessment."] pub struct BaitAssessment {
-    #[doc = "Probable bait."] pub probable_bait: bool,
-    #[doc = "Confidence ppm."] pub confidence_ppm: i64,
-    #[doc = "Reasons."] pub reasons: Vec<&'static str>,
+pub struct BaitAssessment {
+    pub probable_bait: bool,
+    pub confidence_ppm: i64,
+    pub reasons: Vec<&'static str>,
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Pending Order."] pub struct PendingOrder {
-    #[doc = "Venue id."] pub venue_id: String,
-    #[doc = "Sequence."] pub sequence: u64,
-    #[doc = "Amount atomic."] pub amount_atomic: u128,
-    #[doc = "Tip atomic."] pub tip_atomic: u128,
-    #[doc = "Signer."] pub signer: Option<String>,
+pub struct PendingOrder {
+    pub venue_id: String,
+    pub sequence: u64,
+    pub amount_atomic: u128,
+    pub tip_atomic: u128,
+    pub signer: Option<String>,
 }
-#[doc = "Contract for competition source."] pub trait CompetitionSource: Send + Sync + 'static {
-    #[doc = "Orders for venue."] fn orders_for_venue(&self, venue_id: &str, sequence: u64, limit: usize)
+pub trait CompetitionSource: Send + Sync + 'static {
+    fn orders_for_venue(&self, venue_id: &str, sequence: u64, limit: usize)
         -> Result<Vec<PendingOrder>, IntelError>;
 }
 #[derive(Clone, Debug, Default)]
-#[doc = "Competition Assessment."] pub struct CompetitionAssessment {
-    #[doc = "Competitor count."] pub competitor_count: usize,
-    #[doc = "Total volume atomic."] pub total_volume_atomic: u128,
-    #[doc = "Maximum tip atomic."] pub maximum_tip_atomic: u128,
-    #[doc = "Rival signers."] pub rival_signers: Vec<String>,
+pub struct CompetitionAssessment {
+    pub competitor_count: usize,
+    pub total_volume_atomic: u128,
+    pub maximum_tip_atomic: u128,
+    pub rival_signers: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Leader Observation."] pub struct LeaderObservation {
-    #[doc = "Average tip atomic."] pub average_tip_atomic: u128,
-    #[doc = "Transaction count."] pub transaction_count: u64,
-    #[doc = "Sequence."] pub sequence: u64,
+pub struct LeaderObservation {
+    pub average_tip_atomic: u128,
+    pub transaction_count: u64,
+    pub sequence: u64,
 }
 #[derive(Clone, Debug)]
 struct LeaderRecord {
@@ -230,59 +228,59 @@ struct LeaderRecord {
     last_seen: Instant,
 }
 #[derive(Clone, Debug)]
-#[doc = "Leader Preference."] pub struct LeaderPreference {
-    #[doc = "Leader identity."] pub leader_identity: String,
-    #[doc = "Average tip atomic."] pub average_tip_atomic: u128,
-    #[doc = "Average transaction count ppm."] pub average_transaction_count_ppm: i64,
-    #[doc = "Tip priority ppm."] pub tip_priority_ppm: i64,
-    #[doc = "Last sequence."] pub last_sequence: u64,
-    #[doc = "Observations."] pub observations: u64,
+pub struct LeaderPreference {
+    pub leader_identity: String,
+    pub average_tip_atomic: u128,
+    pub average_transaction_count_ppm: i64,
+    pub tip_priority_ppm: i64,
+    pub last_sequence: u64,
+    pub observations: u64,
 }
 
 #[derive(Clone, Debug, Default)]
-#[doc = "Intel Counters."] pub struct IntelCounters {
-    #[doc = "Rivals created."] pub rivals_created: u64,
-    #[doc = "Rivals evicted."] pub rivals_evicted: u64,
-    #[doc = "Rivals auto discovered."] pub rivals_auto_discovered: u64,
-    #[doc = "Tips recorded."] pub tips_recorded: u64,
-    #[doc = "Latency samples."] pub latency_samples: u64,
-    #[doc = "Bait detected."] pub bait_detected: u64,
-    #[doc = "Competition queries."] pub competition_queries: u64,
-    #[doc = "Leader predictions."] pub leader_predictions: u64,
-    #[doc = "Observations."] pub observations: u64,
+pub struct IntelCounters {
+    pub rivals_created: u64,
+    pub rivals_evicted: u64,
+    pub rivals_auto_discovered: u64,
+    pub tips_recorded: u64,
+    pub latency_samples: u64,
+    pub bait_detected: u64,
+    pub competition_queries: u64,
+    pub leader_predictions: u64,
+    pub observations: u64,
 }
 #[derive(Clone, Debug)]
-#[doc = "Journal Event."] pub enum JournalEvent {
-    #[doc = "Initialized."] Initialized { #[doc = "Rival capacity."] rival_capacity: usize, #[doc = "Configured rivals."] configured_rivals: usize,
-        #[doc = "Eviction age ms."] eviction_age_ms: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Rival Discovered."] RivalDiscovered { #[doc = "Identity."] identity: String, #[doc = "Frequency."] frequency: u32, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Rival Blacklisted."] RivalBlacklisted { #[doc = "Identity."] identity: String, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Rival Evicted."] RivalEvicted { #[doc = "Identity."] identity: String, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Flushed."] Flushed { #[doc = "Rivals."] rivals: usize, #[doc = "Leaders."] leaders: usize, #[doc = "Counters."] counters: IntelCounters,
-        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+pub enum JournalEvent {
+    Initialized { rival_capacity: usize, configured_rivals: usize,
+        eviction_age_ms: u64, wall_ms: u64, mono_ms: u64 },
+    RivalDiscovered { identity: String, frequency: u32, wall_ms: u64, mono_ms: u64 },
+    RivalBlacklisted { identity: String, wall_ms: u64, mono_ms: u64 },
+    RivalEvicted { identity: String, wall_ms: u64, mono_ms: u64 },
+    Flushed { rivals: usize, leaders: usize, counters: IntelCounters,
+        wall_ms: u64, mono_ms: u64 },
 }
-#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
-    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), IntelError>;
-    #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
+pub trait Journal: Send + Sync + 'static {
+    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), IntelError>;
+    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
         -> Result<(), IntelError>;
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Competitive Intel Status."] pub struct CompetitiveIntelStatus {
-    #[doc = "Component."] pub component: &'static str,
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Healthy."] pub healthy: bool,
-    #[doc = "Shutting down."] pub shutting_down: bool,
-    #[doc = "Rivals."] pub rivals: usize,
-    #[doc = "Configured rivals."] pub configured_rivals: usize,
-    #[doc = "Blacklisted rivals."] pub blacklisted_rivals: usize,
-    #[doc = "Leaders."] pub leaders: usize,
-    #[doc = "Discovery candidates."] pub discovery_candidates: usize,
-    #[doc = "Tip samples."] pub tip_samples: usize,
-    #[doc = "Counters."] pub counters: IntelCounters,
-    #[doc = "Emergency depth."] pub emergency_depth: usize,
-    #[doc = "Uptime ms."] pub uptime_ms: u64,
-    #[doc = "Wall ms."] pub wall_ms: u64,
+pub struct CompetitiveIntelStatus {
+    pub component: &'static str,
+    pub version: &'static str,
+    pub healthy: bool,
+    pub shutting_down: bool,
+    pub rivals: usize,
+    pub configured_rivals: usize,
+    pub blacklisted_rivals: usize,
+    pub leaders: usize,
+    pub discovery_candidates: usize,
+    pub tip_samples: usize,
+    pub counters: IntelCounters,
+    pub emergency_depth: usize,
+    pub uptime_ms: u64,
+    pub wall_ms: u64,
 }
 
 struct State {
@@ -302,7 +300,7 @@ struct State {
     flush_result: Option<Result<(), IntelError>>,
 }
 
-#[doc = "Competitive Intelligence."] pub struct CompetitiveIntelligence<J: Journal> {
+pub struct CompetitiveIntelligence<J: Journal> {
     journal: Arc<J>,
     competition_source: Option<Arc<dyn CompetitionSource>>,
     config: CompetitiveIntelConfig,
@@ -311,7 +309,7 @@ struct State {
     started: Instant,
 }
 impl<J: Journal> CompetitiveIntelligence<J> {
-    #[doc = "New."] pub fn new(journal: Arc<J>, competition_source: Option<Arc<dyn CompetitionSource>>,
+    pub fn new(journal: Arc<J>, competition_source: Option<Arc<dyn CompetitionSource>>,
         config: CompetitiveIntelConfig, configured_rivals: Vec<String>)
         -> Result<Self, IntelError> {
         let config = config.validate()?;
@@ -348,7 +346,7 @@ impl<J: Journal> CompetitiveIntelligence<J> {
         Ok(engine)
     }
 
-    #[doc = "Update rival."] pub fn update_rival(&self, identity: &str, observation: RivalObservation)
+    pub fn update_rival(&self, identity: &str, observation: RivalObservation)
         -> Result<(), IntelError> {
         self.ensure_running()?;
         let identity = validated(identity, self.config.max_identifier_len)?;
@@ -384,7 +382,7 @@ impl<J: Journal> CompetitiveIntelligence<J> {
         Ok(())
     }
 
-    #[doc = "Process signer."] pub fn process_signer(&self, identity: &str, sequence: u64)
+    pub fn process_signer(&self, identity: &str, sequence: u64)
         -> Result<bool, IntelError> {
         self.ensure_running()?;
         let identity = validated(identity, self.config.max_identifier_len)?;
@@ -428,13 +426,13 @@ impl<J: Journal> CompetitiveIntelligence<J> {
         } else { Ok(false) }
     }
 
-    #[doc = "Rival profile."] pub fn rival_profile(&self, identity: &str) -> Option<RivalProfile> {
+    pub fn rival_profile(&self, identity: &str) -> Option<RivalProfile> {
         let state = self.state.lock().ok()?;
         let index = *state.rival_index.get(identity)?;
         state.rivals[index].as_ref().map(profile_from)
     }
 
-    #[doc = "Rival profiles."] pub fn rival_profiles(&self) -> Vec<RivalProfile> {
+    pub fn rival_profiles(&self) -> Vec<RivalProfile> {
         let Ok(state) = self.state.lock() else { return Vec::new(); };
         state.rivals.iter().filter_map(|record| record.as_ref())
             .filter(|record| record.flags.contains(RivalFlags::ACTIVE)
@@ -442,7 +440,7 @@ impl<J: Journal> CompetitiveIntelligence<J> {
             .map(profile_from).collect()
     }
 
-    #[doc = "Top rivals by aggression."] pub fn top_rivals_by_aggression(&self, limit: usize) -> Vec<RivalProfile> {
+    pub fn top_rivals_by_aggression(&self, limit: usize) -> Vec<RivalProfile> {
         let mut profiles = self.rival_profiles();
         profiles.sort_by(|left, right| right.tip_aggression_ppm
             .cmp(&left.tip_aggression_ppm)
@@ -452,7 +450,7 @@ impl<J: Journal> CompetitiveIntelligence<J> {
         profiles
     }
 
-    #[doc = "Blacklist rival."] pub fn blacklist_rival(&self, identity: &str) -> Result<bool, IntelError> {
+    pub fn blacklist_rival(&self, identity: &str) -> Result<bool, IntelError> {
         self.ensure_running()?;
         let identity = validated(identity, self.config.max_identifier_len)?;
         let changed = {
@@ -471,7 +469,7 @@ impl<J: Journal> CompetitiveIntelligence<J> {
         Ok(changed)
     }
 
-    #[doc = "Evict stale."] pub fn evict_stale(&self) -> Result<usize, IntelError> {
+    pub fn evict_stale(&self) -> Result<usize, IntelError> {
         self.ensure_running()?;
         let evicted = {
             let mut state = self.state.lock().map_err(poison)?;
@@ -492,7 +490,7 @@ impl<J: Journal> CompetitiveIntelligence<J> {
         Ok(evicted.len())
     }
 
-    #[doc = "Record tip."] pub fn record_tip(&self, tip_atomic: u128) -> Result<bool, IntelError> {
+    pub fn record_tip(&self, tip_atomic: u128) -> Result<bool, IntelError> {
         self.ensure_running()?;
         if tip_atomic == 0 { return Ok(false); }
         let mut state = self.state.lock().map_err(poison)?;
@@ -501,7 +499,7 @@ impl<J: Journal> CompetitiveIntelligence<J> {
         Ok(true)
     }
 
-    #[doc = "Parse auction statuses."] pub fn parse_auction_statuses(&self, statuses: &[AuctionStatus])
+    pub fn parse_auction_statuses(&self, statuses: &[AuctionStatus])
         -> Result<usize, IntelError> {
         let mut accepted = 0usize;
         for status in statuses {
@@ -510,13 +508,13 @@ impl<J: Journal> CompetitiveIntelligence<J> {
         Ok(accepted)
     }
 
-    #[doc = "Tip stats."] pub fn tip_stats(&self) -> DistributionStats {
+    pub fn tip_stats(&self) -> DistributionStats {
         let values = self.state.lock().map(|state| state.tips.iter().copied().collect())
             .unwrap_or_default();
         distribution(values)
     }
 
-    #[doc = "Profile ingestion delta."] pub fn profile_ingestion_delta(&self, identity: &str, our_micros: u64,
+    pub fn profile_ingestion_delta(&self, identity: &str, our_micros: u64,
         rival_micros: u64) -> Result<(), IntelError> {
         self.ensure_running()?;
         let identity = validated(identity, self.config.max_identifier_len)?;
@@ -529,7 +527,7 @@ impl<J: Journal> CompetitiveIntelligence<J> {
             Duration::from_micros(delta))
     }
 
-    #[doc = "Detect bait."] pub fn detect_bait(&self, signal: &BaitSignal) -> BaitAssessment {
+    pub fn detect_bait(&self, signal: &BaitSignal) -> BaitAssessment {
         let known_rival = signal.signer.as_ref().map(|identity|
             self.state.lock().map(|state| state.rival_index.contains_key(identity))
                 .unwrap_or(false)).unwrap_or(false);
@@ -558,7 +556,7 @@ impl<J: Journal> CompetitiveIntelligence<J> {
         BaitAssessment { probable_bait, confidence_ppm: score, reasons }
     }
 
-    #[doc = "Evaluate competition."] pub fn evaluate_competition(&self, venue_id: &str, sequence: u64,
+    pub fn evaluate_competition(&self, venue_id: &str, sequence: u64,
         limit: usize) -> Result<CompetitionAssessment, IntelError> {
         self.ensure_running()?;
         let venue_id = validated(venue_id, self.config.max_identifier_len)?;
@@ -592,7 +590,7 @@ impl<J: Journal> CompetitiveIntelligence<J> {
         Ok(result)
     }
 
-    #[doc = "Record leader observation."] pub fn record_leader_observation(&self, identity: &str,
+    pub fn record_leader_observation(&self, identity: &str,
         observation: LeaderObservation) -> Result<(), IntelError> {
         self.ensure_running()?;
         let identity = validated(identity, self.config.max_identifier_len)?;
@@ -631,7 +629,7 @@ impl<J: Journal> CompetitiveIntelligence<J> {
         Ok(())
     }
 
-    #[doc = "Leader preference."] pub fn leader_preference(&self, identity: &str) -> Option<LeaderPreference> {
+    pub fn leader_preference(&self, identity: &str) -> Option<LeaderPreference> {
         let mut state = self.state.lock().ok()?;
         let record = state.leaders.get(identity)?.clone();
         state.counters.leader_predictions = state.counters.leader_predictions.saturating_add(1);
@@ -643,7 +641,7 @@ impl<J: Journal> CompetitiveIntelligence<J> {
             observations: record.observations })
     }
 
-    #[doc = "Status."] pub fn status(&self) -> CompetitiveIntelStatus {
+    pub fn status(&self) -> CompetitiveIntelStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         CompetitiveIntelStatus {
             component: "CompetitiveIntelligence",
@@ -665,7 +663,7 @@ impl<J: Journal> CompetitiveIntelligence<J> {
         }
     }
 
-    #[doc = "Flush."] pub fn flush(&self) -> Result<(), IntelError> {
+    pub fn flush(&self) -> Result<(), IntelError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {

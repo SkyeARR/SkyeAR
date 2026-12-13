@@ -10,8 +10,6 @@
 //! suppressed; dates come from an injected calendar; evidence failures are retained
 //! in a bounded queue; mutation and persistence are serialized; no singleton is
 //! exported; and shutdown is terminal/idempotent with one shared result.
-//!
-//! Posture: Rewrites prompt text under a bound. It does not call a model by itself and it does not send. skye does not call it. Untrusted text is not a grant.
 
 use std::collections::{HashSet, VecDeque};
 use std::error::Error;
@@ -19,22 +17,22 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[doc = "VERSION."] pub const VERSION: &str = "2.0-rust";
+pub const VERSION: &str = "2.0-rust";
 
-#[doc = "UNIVERSAL BASE PROMPT."] pub const UNIVERSAL_BASE_PROMPT: &str = "You are a decision-support assessment system. Evaluate whether an opportunity is worth acting on now using the supplied evidence and context. Key principles: timing matters; adverse behavior by originators or controlling parties is a strong exit signal; participation breadth and demand acceleration strengthen entry evidence; weak regimes require tighter filters and smaller exposure; and low-liquidity periods carry higher manipulation risk. Be concise and decisive. Return one verdict from the caller-defined verdict set.";
+pub const UNIVERSAL_BASE_PROMPT: &str = "You are a decision-support assessment system. Evaluate whether an opportunity is worth acting on now using the supplied evidence and context. Key principles: timing matters; adverse behavior by originators or controlling parties is a strong exit signal; participation breadth and demand acceleration strengthen entry evidence; weak regimes require tighter filters and smaller exposure; and low-liquidity periods carry higher manipulation risk. Be concise and decisive. Return one verdict from the caller-defined verdict set.";
 
 #[derive(Clone, Debug)]
-#[doc = "Prompt Evolution Config."] pub struct PromptEvolutionConfig {
-    #[doc = "Base prompt."] pub base_prompt: String,
-    #[doc = "Max prompt chars."] pub max_prompt_chars: usize,
-    #[doc = "Max insights."] pub max_insights: usize,
-    #[doc = "Max bullets per evolution."] pub max_bullets_per_evolution: usize,
-    #[doc = "Min sentence chars."] pub min_sentence_chars: usize,
-    #[doc = "Max sentence chars."] pub max_sentence_chars: usize,
-    #[doc = "Max input chars."] pub max_input_chars: usize,
-    #[doc = "Emergency capacity."] pub emergency_capacity: usize,
-    #[doc = "Persistence timeout."] pub persistence_timeout: Duration,
-    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+pub struct PromptEvolutionConfig {
+    pub base_prompt: String,
+    pub max_prompt_chars: usize,
+    pub max_insights: usize,
+    pub max_bullets_per_evolution: usize,
+    pub min_sentence_chars: usize,
+    pub max_sentence_chars: usize,
+    pub max_input_chars: usize,
+    pub emergency_capacity: usize,
+    pub persistence_timeout: Duration,
+    pub journal_timeout: Duration,
 }
 impl Default for PromptEvolutionConfig {
     fn default() -> Self {
@@ -76,22 +74,22 @@ impl PromptEvolutionConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Error Kind."] pub enum ErrorKind {
-    #[doc = "Invalid Input."] InvalidInput,
-    #[doc = "Persistence."] Persistence,
-    #[doc = "Capacity."] Capacity,
-    #[doc = "Calendar."] Calendar,
-    #[doc = "Shutting Down."] ShuttingDown,
-    #[doc = "Poisoned."] Poisoned,
+pub enum ErrorKind {
+    InvalidInput,
+    Persistence,
+    Capacity,
+    Calendar,
+    ShuttingDown,
+    Poisoned,
 }
 #[derive(Clone, Debug)]
-#[doc = "Prompt Evolution Error."] pub struct PromptEvolutionError {
-    #[doc = "Kind."] pub kind: ErrorKind,
-    #[doc = "Message."] pub message: String,
-    #[doc = "Retryable."] pub retryable: bool,
+pub struct PromptEvolutionError {
+    pub kind: ErrorKind,
+    pub message: String,
+    pub retryable: bool,
 }
 impl PromptEvolutionError {
-    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -108,58 +106,58 @@ impl fmt::Display for PromptEvolutionError {
 impl Error for PromptEvolutionError {}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[doc = "Insight."] pub struct Insight {
-    #[doc = "Day."] pub day: String,
-    #[doc = "Text."] pub text: String,
+pub struct Insight {
+    pub day: String,
+    pub text: String,
 }
 #[derive(Clone, Debug)]
-#[doc = "Stored Prompt State."] pub struct StoredPromptState {
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Insights."] pub insights: Vec<Insight>,
-    #[doc = "Updated wall ms."] pub updated_wall_ms: u64,
+pub struct StoredPromptState {
+    pub version: &'static str,
+    pub insights: Vec<Insight>,
+    pub updated_wall_ms: u64,
 }
-#[doc = "Contract for prompt state store."] pub trait PromptStateStore: Send + Sync + 'static {
-    #[doc = "Load primary or backup."] fn load_primary_or_backup(&self, timeout: Duration)
+pub trait PromptStateStore: Send + Sync + 'static {
+    fn load_primary_or_backup(&self, timeout: Duration)
         -> Result<Option<StoredPromptState>, PromptEvolutionError>;
-    #[doc = "Save atomic."] fn save_atomic(&self, state: &StoredPromptState, timeout: Duration)
+    fn save_atomic(&self, state: &StoredPromptState, timeout: Duration)
         -> Result<(), PromptEvolutionError>;
 }
-#[doc = "Contract for calendar."] pub trait Calendar: Send + Sync + 'static {
-    #[doc = "Current day."] fn current_day(&self) -> Result<String, PromptEvolutionError>;
+pub trait Calendar: Send + Sync + 'static {
+    fn current_day(&self) -> Result<String, PromptEvolutionError>;
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Journal Event."] pub enum JournalEvent {
-    #[doc = "Initialized."] Initialized { #[doc = "Insights."] insights: usize, #[doc = "Prompt chars."] prompt_chars: usize, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Evolved."] Evolved { #[doc = "New bullets."] new_bullets: usize, #[doc = "Total insights."] total_insights: usize,
-        #[doc = "Prompt chars."] prompt_chars: usize, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Flushed."] Flushed { #[doc = "Insights."] insights: usize, #[doc = "Prompt chars."] prompt_chars: usize, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+pub enum JournalEvent {
+    Initialized { insights: usize, prompt_chars: usize, wall_ms: u64, mono_ms: u64 },
+    Evolved { new_bullets: usize, total_insights: usize,
+        prompt_chars: usize, wall_ms: u64, mono_ms: u64 },
+    Flushed { insights: usize, prompt_chars: usize, wall_ms: u64, mono_ms: u64 },
 }
-#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
-    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration)
+pub trait Journal: Send + Sync + 'static {
+    fn log(&self, event: &JournalEvent, timeout: Duration)
         -> Result<(), PromptEvolutionError>;
-    #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
+    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
         -> Result<(), PromptEvolutionError>;
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Evolution Outcome."] pub struct EvolutionOutcome {
-    #[doc = "Added."] pub added: usize,
-    #[doc = "Duplicates."] pub duplicates: usize,
-    #[doc = "Total insights."] pub total_insights: usize,
-    #[doc = "Prompt chars."] pub prompt_chars: usize,
+pub struct EvolutionOutcome {
+    pub added: usize,
+    pub duplicates: usize,
+    pub total_insights: usize,
+    pub prompt_chars: usize,
 }
 #[derive(Clone, Debug)]
-#[doc = "Prompt Evolution Status."] pub struct PromptEvolutionStatus {
-    #[doc = "Component."] pub component: &'static str,
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Healthy."] pub healthy: bool,
-    #[doc = "Shutting down."] pub shutting_down: bool,
-    #[doc = "Insights."] pub insights: usize,
-    #[doc = "Prompt chars."] pub prompt_chars: usize,
-    #[doc = "Emergency depth."] pub emergency_depth: usize,
-    #[doc = "Uptime ms."] pub uptime_ms: u64,
-    #[doc = "Wall ms."] pub wall_ms: u64,
+pub struct PromptEvolutionStatus {
+    pub component: &'static str,
+    pub version: &'static str,
+    pub healthy: bool,
+    pub shutting_down: bool,
+    pub insights: usize,
+    pub prompt_chars: usize,
+    pub emergency_depth: usize,
+    pub uptime_ms: u64,
+    pub wall_ms: u64,
 }
 
 struct State {
@@ -173,7 +171,7 @@ struct State {
     flush_result: Option<Result<(), PromptEvolutionError>>,
 }
 
-#[doc = "Prompt Evolution."] pub struct PromptEvolution<S, C, J>
+pub struct PromptEvolution<S, C, J>
 where S: PromptStateStore, C: Calendar, J: Journal
 {
     store: Arc<S>,
@@ -189,7 +187,7 @@ where S: PromptStateStore, C: Calendar, J: Journal
 impl<S, C, J> PromptEvolution<S, C, J>
 where S: PromptStateStore, C: Calendar, J: Journal
 {
-    #[doc = "New."] pub fn new(store: Arc<S>, calendar: Arc<C>, journal: Arc<J>,
+    pub fn new(store: Arc<S>, calendar: Arc<C>, journal: Arc<J>,
         config: PromptEvolutionConfig) -> Result<Self, PromptEvolutionError>
     {
         let config = config.validate()?;
@@ -224,19 +222,19 @@ where S: PromptStateStore, C: Calendar, J: Journal
         Ok(engine)
     }
 
-    #[doc = "Prompt."] pub fn prompt(&self) -> String {
+    pub fn prompt(&self) -> String {
         self.current_prompt.read()
             .map(|value| value.clone())
             .unwrap_or_else(|_| self.config.base_prompt.clone())
     }
 
-    #[doc = "Insights."] pub fn insights(&self) -> Vec<Insight> {
+    pub fn insights(&self) -> Vec<Insight> {
         self.state.lock()
             .map(|state| state.insights.iter().cloned().collect())
             .unwrap_or_default()
     }
 
-    #[doc = "Evolve."] pub fn evolve(&self, insight_text: &str)
+    pub fn evolve(&self, insight_text: &str)
         -> Result<EvolutionOutcome, PromptEvolutionError>
     {
         self.ensure_running()?;
@@ -293,7 +291,7 @@ where S: PromptStateStore, C: Calendar, J: Journal
             prompt_chars: prompt.chars().count() })
     }
 
-    #[doc = "Status."] pub fn status(&self) -> PromptEvolutionStatus {
+    pub fn status(&self) -> PromptEvolutionStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         PromptEvolutionStatus {
             component: "PromptEvolution",
@@ -308,7 +306,7 @@ where S: PromptStateStore, C: Calendar, J: Journal
         }
     }
 
-    #[doc = "Flush."] pub fn flush(&self) -> Result<(), PromptEvolutionError> {
+    pub fn flush(&self) -> Result<(), PromptEvolutionError> {
         {
             let mut state = self.state.lock().map_err(poison)?;
             if let Some(result) = &state.flush_result { return result.clone(); }

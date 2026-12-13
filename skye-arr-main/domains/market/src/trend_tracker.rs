@@ -10,39 +10,37 @@
 //! uses monotonic time only for uptime. The source claimed Welford slope confidence,
 //! but its implementation used ordinary linear regression and exposed only R-squared;
 //! this rewrite documents and implements the actual behavior.
-//!
-//! Posture: Short-horizon trend from injected points. skye does not call it. It does not look ahead by itself and it does not send.
 
 use std::error::Error;
 use std::fmt;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[doc = "SCHEMA VERSION."] pub const SCHEMA_VERSION: &str = "1.1-rust";
-#[doc = "DEFAULT WINDOW SIZE."] pub const DEFAULT_WINDOW_SIZE: usize = 12;
-#[doc = "DEFAULT SLOPE THRESHOLD."] pub const DEFAULT_SLOPE_THRESHOLD: f64 = 0.005;
+pub const SCHEMA_VERSION: &str = "1.1-rust";
+pub const DEFAULT_WINDOW_SIZE: usize = 12;
+pub const DEFAULT_SLOPE_THRESHOLD: f64 = 0.005;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Trend."] pub enum Trend {
-    #[doc = "Up."] Up,
-    #[doc = "Down."] Down,
-    #[doc = "Flat."] Flat,
-    #[doc = "Insufficient Data."] InsufficientData,
+pub enum Trend {
+    Up,
+    Down,
+    Flat,
+    InsufficientData,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Error Kind."] pub enum ErrorKind {
-    #[doc = "Invalid Window."] InvalidWindow,
-    #[doc = "Invalid Threshold."] InvalidThreshold,
-    #[doc = "Non Finite Sample."] NonFiniteSample,
-    #[doc = "Counter Overflow."] CounterOverflow,
-    #[doc = "Invalid Snapshot."] InvalidSnapshot,
-    #[doc = "Numeric Overflow."] NumericOverflow,
+pub enum ErrorKind {
+    InvalidWindow,
+    InvalidThreshold,
+    NonFiniteSample,
+    CounterOverflow,
+    InvalidSnapshot,
+    NumericOverflow,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[doc = "Trend Error."] pub struct TrendError {
-    #[doc = "Kind."] pub kind: ErrorKind,
-    #[doc = "Message."] pub message: &'static str,
+pub struct TrendError {
+    pub kind: ErrorKind,
+    pub message: &'static str,
 }
 impl TrendError {
     const fn new(kind: ErrorKind, message: &'static str) -> Self {
@@ -57,11 +55,11 @@ impl fmt::Display for TrendError {
 impl Error for TrendError {}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[doc = "Regression."] pub struct Regression {
-    #[doc = "Slope."] pub slope: f64,
-    #[doc = "Intercept."] pub intercept: f64,
-    #[doc = "R squared."] pub r_squared: f64,
-    #[doc = "Mean."] pub mean: f64,
+pub struct Regression {
+    pub slope: f64,
+    pub intercept: f64,
+    pub r_squared: f64,
+    pub mean: f64,
 }
 impl Default for Regression {
     fn default() -> Self {
@@ -70,43 +68,43 @@ impl Default for Regression {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[doc = "Trend Snapshot."] pub struct TrendSnapshot {
-    #[doc = "Trend."] pub trend: Trend,
-    #[doc = "Slope."] pub slope: f64,
-    #[doc = "Intercept."] pub intercept: f64,
-    #[doc = "R squared."] pub r_squared: f64,
-    #[doc = "Window size."] pub window_size: usize,
-    #[doc = "Samples in window."] pub samples_in_window: usize,
-    #[doc = "Mean."] pub mean: f64,
-    #[doc = "Total updates."] pub total_updates: u64,
+pub struct TrendSnapshot {
+    pub trend: Trend,
+    pub slope: f64,
+    pub intercept: f64,
+    pub r_squared: f64,
+    pub window_size: usize,
+    pub samples_in_window: usize,
+    pub mean: f64,
+    pub total_updates: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-#[doc = "Stored Trend State."] pub struct StoredTrendState {
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Window size."] pub window_size: usize,
-    #[doc = "Slope threshold."] pub slope_threshold: f64,
-    #[doc = "Values."] pub values: Vec<f64>,
-    #[doc = "Total updates."] pub total_updates: u64,
+pub struct StoredTrendState {
+    pub version: &'static str,
+    pub window_size: usize,
+    pub slope_threshold: f64,
+    pub values: Vec<f64>,
+    pub total_updates: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-#[doc = "Trend Status."] pub struct TrendStatus {
-    #[doc = "Component."] pub component: &'static str,
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Trend."] pub trend: Trend,
-    #[doc = "Slope."] pub slope: f64,
-    #[doc = "R squared."] pub r_squared: f64,
-    #[doc = "Mean."] pub mean: f64,
-    #[doc = "Window size."] pub window_size: usize,
-    #[doc = "Samples in window."] pub samples_in_window: usize,
-    #[doc = "Total updates."] pub total_updates: u64,
-    #[doc = "Uptime ms."] pub uptime_ms: u64,
-    #[doc = "Wall clock ms."] pub wall_clock_ms: u64,
-    #[doc = "Monotonic ns."] pub monotonic_ns: u64,
+pub struct TrendStatus {
+    pub component: &'static str,
+    pub version: &'static str,
+    pub trend: Trend,
+    pub slope: f64,
+    pub r_squared: f64,
+    pub mean: f64,
+    pub window_size: usize,
+    pub samples_in_window: usize,
+    pub total_updates: u64,
+    pub uptime_ms: u64,
+    pub wall_clock_ms: u64,
+    pub monotonic_ns: u64,
 }
 
-#[doc = "Trend Tracker."] pub struct TrendTracker {
+pub struct TrendTracker {
     buffer: Box<[f64]>,
     head: usize,
     count: usize,
@@ -118,11 +116,11 @@ impl Default for Regression {
 }
 
 impl TrendTracker {
-    #[doc = "New."] pub fn new(window_size: usize) -> Result<Self, TrendError> {
+    pub fn new(window_size: usize) -> Result<Self, TrendError> {
         Self::with_threshold(window_size, DEFAULT_SLOPE_THRESHOLD)
     }
 
-    #[doc = "With threshold."] pub fn with_threshold(
+    pub fn with_threshold(
         window_size: usize,
         slope_threshold: f64,
     ) -> Result<Self, TrendError> {
@@ -150,7 +148,7 @@ impl TrendTracker {
         })
     }
 
-    #[doc = "Update."] pub fn update(&mut self, value: f64) -> Result<(), TrendError> {
+    pub fn update(&mut self, value: f64) -> Result<(), TrendError> {
         if !value.is_finite() {
             return Err(TrendError::new(
                 ErrorKind::NonFiniteSample,
@@ -168,7 +166,7 @@ impl TrendTracker {
         Ok(())
     }
 
-    #[doc = "Extend."] pub fn extend<I>(&mut self, samples: I) -> Result<(), TrendError>
+    pub fn extend<I>(&mut self, samples: I) -> Result<(), TrendError>
     where
         I: IntoIterator<Item = f64>,
     {
@@ -178,7 +176,7 @@ impl TrendTracker {
         Ok(())
     }
 
-    #[doc = "Trend."] pub fn trend(&mut self) -> Result<Trend, TrendError> {
+    pub fn trend(&mut self) -> Result<Trend, TrendError> {
         if self.count < 2 {
             return Ok(Trend::InsufficientData);
         }
@@ -192,15 +190,15 @@ impl TrendTracker {
         })
     }
 
-    #[doc = "Slope."] pub fn slope(&mut self) -> Result<f64, TrendError> {
+    pub fn slope(&mut self) -> Result<f64, TrendError> {
         Ok(self.compute()?.slope)
     }
 
-    #[doc = "R squared."] pub fn r_squared(&mut self) -> Result<f64, TrendError> {
+    pub fn r_squared(&mut self) -> Result<f64, TrendError> {
         Ok(self.compute()?.r_squared)
     }
 
-    #[doc = "Snapshot."] pub fn snapshot(&mut self) -> Result<TrendSnapshot, TrendError> {
+    pub fn snapshot(&mut self) -> Result<TrendSnapshot, TrendError> {
         let regression = self.compute()?;
         let trend = if self.count < 2 {
             Trend::InsufficientData
@@ -223,7 +221,7 @@ impl TrendTracker {
         })
     }
 
-    #[doc = "Stored state."] pub fn stored_state(&self) -> StoredTrendState {
+    pub fn stored_state(&self) -> StoredTrendState {
         StoredTrendState {
             version: SCHEMA_VERSION,
             window_size: self.window_size,
@@ -233,7 +231,7 @@ impl TrendTracker {
         }
     }
 
-    #[doc = "Restore."] pub fn restore(&mut self, state: StoredTrendState) -> Result<(), TrendError> {
+    pub fn restore(&mut self, state: StoredTrendState) -> Result<(), TrendError> {
         if state.window_size != self.window_size
             || !state.slope_threshold.is_finite()
             || state.slope_threshold < 0.0
@@ -260,7 +258,7 @@ impl TrendTracker {
         Ok(())
     }
 
-    #[doc = "Values."] pub fn values(&self) -> Vec<f64> {
+    pub fn values(&self) -> Vec<f64> {
         let mut output = Vec::with_capacity(self.count);
         for index in 0..self.count {
             output.push(self.buffer[
@@ -270,7 +268,7 @@ impl TrendTracker {
         output
     }
 
-    #[doc = "Status."] pub fn status(&mut self) -> Result<TrendStatus, TrendError> {
+    pub fn status(&mut self) -> Result<TrendStatus, TrendError> {
         let snapshot = self.snapshot()?;
         Ok(TrendStatus {
             component: "TrendTracker",

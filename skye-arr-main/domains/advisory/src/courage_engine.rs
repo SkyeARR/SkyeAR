@@ -10,8 +10,6 @@
 //! currently open position can be closed; counters use checked/saturating arithmetic;
 //! journal failures are buffered within a fixed bound; mutable singleton exports are
 //! removed; and shutdown is terminal and idempotent.
-//!
-//! Posture: Size and hold modifiers from a courage state. lineage does not call it. The modifier is not applied to a live order by this file.
 
 use std::collections::{HashSet, VecDeque};
 use std::error::Error;
@@ -19,19 +17,19 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[doc = "VERSION."] pub const VERSION: &str = "2.1-rust";
-#[doc = "PROFIT HISTORY CAPACITY."] pub const PROFIT_HISTORY_CAPACITY: usize = 128;
-#[doc = "OUTCOME HISTORY CAPACITY."] pub const OUTCOME_HISTORY_CAPACITY: usize = 128;
-#[doc = "RATE SCALE."] pub const RATE_SCALE: i128 = 1_000_000;
+pub const VERSION: &str = "2.1-rust";
+pub const PROFIT_HISTORY_CAPACITY: usize = 128;
+pub const OUTCOME_HISTORY_CAPACITY: usize = 128;
+pub const RATE_SCALE: i128 = 1_000_000;
 
 #[derive(Clone, Debug)]
-#[doc = "Execution Profile."] pub struct ExecutionProfile {
-    #[doc = "Native symbol."] pub native_symbol: String,
-    #[doc = "Native decimals."] pub native_decimals: u8,
-    #[doc = "Explore size native micro."] pub explore_size_native_micro: i128,
-    #[doc = "Max hold."] pub max_hold: Duration,
-    #[doc = "Max signal age."] pub max_signal_age: Duration,
-    #[doc = "Slippage bps."] pub slippage_bps: u16,
+pub struct ExecutionProfile {
+    pub native_symbol: String,
+    pub native_decimals: u8,
+    pub explore_size_native_micro: i128,
+    pub max_hold: Duration,
+    pub max_signal_age: Duration,
+    pub slippage_bps: u16,
 }
 impl ExecutionProfile {
     fn validate(mut self, max_identifier_len: usize) -> Result<Self, CourageError> {
@@ -45,17 +43,17 @@ impl ExecutionProfile {
         Ok(self)
     }
 }
-#[doc = "Contract for execution profile source."] pub trait ExecutionProfileSource: Send + Sync + 'static {
-    #[doc = "Load."] fn load(&self, timeout: Duration) -> Result<ExecutionProfile, CourageError>;
+pub trait ExecutionProfileSource: Send + Sync + 'static {
+    fn load(&self, timeout: Duration) -> Result<ExecutionProfile, CourageError>;
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Courage Config."] pub struct CourageConfig {
-    #[doc = "Profile timeout."] pub profile_timeout: Duration,
-    #[doc = "Journal timeout."] pub journal_timeout: Duration,
-    #[doc = "Emergency capacity."] pub emergency_capacity: usize,
-    #[doc = "Idempotency capacity."] pub idempotency_capacity: usize,
-    #[doc = "Max identifier len."] pub max_identifier_len: usize,
+pub struct CourageConfig {
+    pub profile_timeout: Duration,
+    pub journal_timeout: Duration,
+    pub emergency_capacity: usize,
+    pub idempotency_capacity: usize,
+    pub max_identifier_len: usize,
 }
 impl Default for CourageConfig {
     fn default() -> Self {
@@ -77,14 +75,14 @@ impl CourageConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Error Kind."] pub enum ErrorKind {
-    #[doc = "Invalid Input."] InvalidInput, #[doc = "Profile."] Profile, #[doc = "Persistence."] Persistence, #[doc = "Capacity."] Capacity, #[doc = "Conflict."] Conflict,
-    #[doc = "Arithmetic."] Arithmetic, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned,
+pub enum ErrorKind {
+    InvalidInput, Profile, Persistence, Capacity, Conflict,
+    Arithmetic, ShuttingDown, Poisoned,
 }
 #[derive(Clone, Debug)]
-#[doc = "Courage Error."] pub struct CourageError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
+pub struct CourageError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
 impl CourageError {
-    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -101,7 +99,7 @@ impl fmt::Display for CourageError {
 impl Error for CourageError {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc = "Regime."] pub enum Regime { #[doc = "Bull Yield."] BullYield, #[doc = "Bull."] Bull, #[doc = "Neutral."] Neutral, #[doc = "Bear."] Bear, #[doc = "Unknown."] Unknown }
+pub enum Regime { BullYield, Bull, Neutral, Bear, Unknown }
 impl Regime {
     fn multiplier_ppm(self) -> i128 {
         match self { Self::BullYield => 2_000_000, Self::Bull => 1_500_000,
@@ -109,85 +107,85 @@ impl Regime {
     }
 }
 #[derive(Clone, Debug)]
-#[doc = "Explore Signal."] pub struct ExploreSignal {
-    #[doc = "Signal id."] pub signal_id: String,
-    #[doc = "Observed wall ms."] pub observed_wall_ms: u64,
+pub struct ExploreSignal {
+    pub signal_id: String,
+    pub observed_wall_ms: u64,
 }
 #[derive(Clone, Debug)]
-#[doc = "Explore Reason."] pub enum ExploreReason { #[doc = "Approved."] Approved, #[doc = "Position Open."] PositionOpen, #[doc = "Stale Signal."] StaleSignal, #[doc = "Future Signal."] FutureSignal }
+pub enum ExploreReason { Approved, PositionOpen, StaleSignal, FutureSignal }
 #[derive(Clone, Debug)]
-#[doc = "Explore Decision."] pub struct ExploreDecision {
-    #[doc = "Proceed."] pub proceed: bool,
-    #[doc = "Reason."] pub reason: ExploreReason,
-    #[doc = "Proposed size native micro."] pub proposed_size_native_micro: i128,
-    #[doc = "Max hold ms."] pub max_hold_ms: u64,
-    #[doc = "Slippage bps."] pub slippage_bps: u16,
-    #[doc = "Native symbol."] pub native_symbol: String,
-    #[doc = "Regime."] pub regime: Regime,
+pub struct ExploreDecision {
+    pub proceed: bool,
+    pub reason: ExploreReason,
+    pub proposed_size_native_micro: i128,
+    pub max_hold_ms: u64,
+    pub slippage_bps: u16,
+    pub native_symbol: String,
+    pub regime: Regime,
 }
 #[derive(Clone, Debug)]
-#[doc = "Open Position."] pub struct OpenPosition {
-    #[doc = "Position id."] pub position_id: String,
-    #[doc = "Asset id."] pub asset_id: String,
-    #[doc = "Regime."] pub regime: Regime,
-    #[doc = "Size native micro."] pub size_native_micro: i128,
-    #[doc = "Opened wall ms."] pub opened_wall_ms: u64,
+pub struct OpenPosition {
+    pub position_id: String,
+    pub asset_id: String,
+    pub regime: Regime,
+    pub size_native_micro: i128,
+    pub opened_wall_ms: u64,
     opened_mono: Instant,
 }
 #[derive(Clone, Debug)]
-#[doc = "Explore Outcome."] pub struct ExploreOutcome {
-    #[doc = "Outcome id."] pub outcome_id: String,
-    #[doc = "Position id."] pub position_id: String,
-    #[doc = "Profit native micro."] pub profit_native_micro: i128,
+pub struct ExploreOutcome {
+    pub outcome_id: String,
+    pub position_id: String,
+    pub profit_native_micro: i128,
 }
 #[derive(Clone, Debug)]
-#[doc = "Outcome Result."] pub enum OutcomeResult { #[doc = "Applied."] Applied, #[doc = "Duplicate."] Duplicate }
+pub enum OutcomeResult { Applied, Duplicate }
 
 #[derive(Clone, Debug)]
-#[doc = "Journal Event."] pub enum JournalEvent {
-    #[doc = "Initialized."] Initialized { #[doc = "Native symbol."] native_symbol: String, #[doc = "Explore size native micro."] explore_size_native_micro: i128,
-        #[doc = "Max hold ms."] max_hold_ms: u64, #[doc = "Slippage bps."] slippage_bps: u16, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Freshness Blocked."] FreshnessBlocked { #[doc = "Signal id."] signal_id: String, #[doc = "Gap ms."] gap_ms: u64,
-        #[doc = "Reason."] reason: ExploreReason, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Position Opened."] PositionOpened { #[doc = "Position id."] position_id: String, #[doc = "Asset id."] asset_id: String, #[doc = "Regime."] regime: Regime,
-        #[doc = "Size native micro."] size_native_micro: i128, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Outcome Recorded."] OutcomeRecorded { #[doc = "Outcome id."] outcome_id: String, #[doc = "Position id."] position_id: String,
-        #[doc = "Profit native micro."] profit_native_micro: i128, #[doc = "Win."] win: bool, #[doc = "Total explores."] total_explores: u64,
-        #[doc = "Native symbol."] native_symbol: String, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
-    #[doc = "Flushed."] Flushed { #[doc = "Total explores."] total_explores: u64, #[doc = "Total profit native micro."] total_profit_native_micro: i128,
-        #[doc = "Open position."] open_position: bool, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+pub enum JournalEvent {
+    Initialized { native_symbol: String, explore_size_native_micro: i128,
+        max_hold_ms: u64, slippage_bps: u16, wall_ms: u64, mono_ms: u64 },
+    FreshnessBlocked { signal_id: String, gap_ms: u64,
+        reason: ExploreReason, wall_ms: u64, mono_ms: u64 },
+    PositionOpened { position_id: String, asset_id: String, regime: Regime,
+        size_native_micro: i128, wall_ms: u64, mono_ms: u64 },
+    OutcomeRecorded { outcome_id: String, position_id: String,
+        profit_native_micro: i128, win: bool, total_explores: u64,
+        native_symbol: String, wall_ms: u64, mono_ms: u64 },
+    Flushed { total_explores: u64, total_profit_native_micro: i128,
+        open_position: bool, wall_ms: u64, mono_ms: u64 },
 }
-#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
-    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), CourageError>;
-    #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
+pub trait Journal: Send + Sync + 'static {
+    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), CourageError>;
+    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
         -> Result<(), CourageError>;
 }
 
 #[derive(Clone, Debug)]
-#[doc = "Courage Stats."] pub struct CourageStats {
-    #[doc = "Native symbol."] pub native_symbol: String,
-    #[doc = "Explore size native micro."] pub explore_size_native_micro: i128,
-    #[doc = "Max hold ms."] pub max_hold_ms: u64,
-    #[doc = "Total explores."] pub total_explores: u64,
-    #[doc = "Total wins."] pub total_wins: u64,
-    #[doc = "Total losses."] pub total_losses: u64,
-    #[doc = "Total profit native micro."] pub total_profit_native_micro: i128,
-    #[doc = "Win rate ppm."] pub win_rate_ppm: i128,
-    #[doc = "Average profit native micro."] pub average_profit_native_micro: Option<i128>,
-    #[doc = "Median profit native micro."] pub median_profit_native_micro: Option<i128>,
-    #[doc = "Has open position."] pub has_open_position: bool,
-    #[doc = "Open position age ms."] pub open_position_age_ms: Option<u64>,
+pub struct CourageStats {
+    pub native_symbol: String,
+    pub explore_size_native_micro: i128,
+    pub max_hold_ms: u64,
+    pub total_explores: u64,
+    pub total_wins: u64,
+    pub total_losses: u64,
+    pub total_profit_native_micro: i128,
+    pub win_rate_ppm: i128,
+    pub average_profit_native_micro: Option<i128>,
+    pub median_profit_native_micro: Option<i128>,
+    pub has_open_position: bool,
+    pub open_position_age_ms: Option<u64>,
 }
 #[derive(Clone, Debug)]
-#[doc = "Courage Status."] pub struct CourageStatus {
-    #[doc = "Component."] pub component: &'static str,
-    #[doc = "Version."] pub version: &'static str,
-    #[doc = "Healthy."] pub healthy: bool,
-    #[doc = "Shutting down."] pub shutting_down: bool,
-    #[doc = "Stats."] pub stats: CourageStats,
-    #[doc = "Emergency depth."] pub emergency_depth: usize,
-    #[doc = "Uptime ms."] pub uptime_ms: u64,
-    #[doc = "Wall ms."] pub wall_ms: u64,
+pub struct CourageStatus {
+    pub component: &'static str,
+    pub version: &'static str,
+    pub healthy: bool,
+    pub shutting_down: bool,
+    pub stats: CourageStats,
+    pub emergency_depth: usize,
+    pub uptime_ms: u64,
+    pub wall_ms: u64,
 }
 
 struct State {
@@ -208,7 +206,7 @@ struct State {
     flush_result: Option<Result<(), CourageError>>,
 }
 
-#[doc = "Courage Engine."] pub struct CourageEngine<J: Journal> {
+pub struct CourageEngine<J: Journal> {
     profile: ExecutionProfile,
     journal: Arc<J>,
     config: CourageConfig,
@@ -217,7 +215,7 @@ struct State {
     started: Instant,
 }
 impl<J: Journal> CourageEngine<J> {
-    #[doc = "New."] pub fn new<P: ExecutionProfileSource>(profile_source: &P, journal: Arc<J>,
+    pub fn new<P: ExecutionProfileSource>(profile_source: &P, journal: Arc<J>,
         config: CourageConfig) -> Result<Self, CourageError> {
         let config = config.validate()?;
         let profile = profile_source.load(config.profile_timeout)?
@@ -239,7 +237,7 @@ impl<J: Journal> CourageEngine<J> {
         Ok(engine)
     }
 
-    #[doc = "Should explore."] pub fn should_explore(&self, signal: &ExploreSignal, regime: Regime)
+    pub fn should_explore(&self, signal: &ExploreSignal, regime: Regime)
         -> Result<ExploreDecision, CourageError> {
         self.ensure_running()?;
         let signal_id = validated(&signal.signal_id, self.config.max_identifier_len)?;
@@ -264,7 +262,7 @@ impl<J: Journal> CourageEngine<J> {
         Ok(self.decision(true, ExploreReason::Approved, size, regime))
     }
 
-    #[doc = "Open position."] pub fn open_position(&self, position_id: &str, asset_id: &str, regime: Regime,
+    pub fn open_position(&self, position_id: &str, asset_id: &str, regime: Regime,
         size_native_micro: i128) -> Result<(), CourageError> {
         self.ensure_running()?;
         let position_id = validated(position_id, self.config.max_identifier_len)?;
@@ -288,7 +286,7 @@ impl<J: Journal> CourageEngine<J> {
         Ok(())
     }
 
-    #[doc = "Record outcome."] pub fn record_outcome(&self, outcome: ExploreOutcome)
+    pub fn record_outcome(&self, outcome: ExploreOutcome)
         -> Result<OutcomeResult, CourageError> {
         self.ensure_running()?;
         let outcome_id = validated(&outcome.outcome_id, self.config.max_identifier_len)?;
@@ -328,17 +326,17 @@ impl<J: Journal> CourageEngine<J> {
         Ok(OutcomeResult::Applied)
     }
 
-    #[doc = "Open position expired."] pub fn open_position_expired(&self) -> bool {
+    pub fn open_position_expired(&self) -> bool {
         self.state.lock().ok().and_then(|state| state.open_position.as_ref()
             .map(|position| position.opened_mono.elapsed() > self.profile.max_hold)).unwrap_or(false)
     }
 
-    #[doc = "Stats."] pub fn stats(&self) -> CourageStats {
+    pub fn stats(&self) -> CourageStats {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         stats_from(&state, &self.profile)
     }
 
-    #[doc = "Status."] pub fn status(&self) -> CourageStatus {
+    pub fn status(&self) -> CourageStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         CourageStatus { component: "CourageEngine", version: VERSION,
             healthy: state.healthy && !state.shutting_down,
@@ -347,7 +345,7 @@ impl<J: Journal> CourageEngine<J> {
             uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
     }
 
-    #[doc = "Flush."] pub fn flush(&self) -> Result<(), CourageError> {
+    pub fn flush(&self) -> Result<(), CourageError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {
