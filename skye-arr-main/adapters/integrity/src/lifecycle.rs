@@ -12,6 +12,8 @@
 //!
 //! Timestamps are UTC. `chrono::Local` would read timezone files outside
 //! the watched tree after Landlock is applied.
+//!
+//! Posture: signalfd for SIGINT and SIGTERM. Installing the receiver does not create a second thread by itself. This is the watchdog process, not the desk.
 
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::Utc;

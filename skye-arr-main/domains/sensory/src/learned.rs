@@ -4,6 +4,8 @@
 //! the desk. Journaling, dual-signing, operator grant, and degraded-mode
 //! behavior are identical to the deterministic policy because both are
 //! driven through the same [`crate::SensoryDesk`].
+//!
+//! Posture: Feature learned-policy is off by default. A model loads only from a dual-signed artifact and is evaluated, not trained. skye does not load it.
 
 #![forbid(unsafe_code)]
 

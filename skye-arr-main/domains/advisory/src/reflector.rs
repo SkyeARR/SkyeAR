@@ -4,6 +4,7 @@
 //! then restricted to an allowlist before they can affect a policy proposal.
 //! Anything else is the bucket `untrusted`. The proposal text never includes
 //! the raw reason.
+//! Posture: Proposes a temporary policy from gate evidence. It does not install that policy and it does not send. skye does not call it.
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};

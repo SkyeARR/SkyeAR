@@ -3,26 +3,28 @@
 //! Scans configured source units and rejects forbidden dependency directions using
 //! pattern-based path rules and forbidden imported symbols. Filesystem traversal,
 //! parsing, journaling, and process termination are external adapters.
+//!
+//! Posture: Rejects forbidden import directions in the sources it is given. skye does not run the scan. A passing scan is not a confinement proof and not a send.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::error::Error;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "3.0-rust";
+#[doc = "VERSION."] pub const VERSION: &str = "3.0-rust";
 
 #[derive(Clone, Debug)]
-pub struct BoundaryPolicy {
-    pub strict: bool,
-    pub protected_roots: Vec<String>,
-    pub forbidden_path_fragments: Vec<String>,
-    pub forbidden_filename_patterns: Vec<String>,
-    pub forbidden_symbols: HashSet<String>,
-    pub maximum_file_bytes: usize,
-    pub maximum_violations: usize,
-    pub journal_timeout: Duration,
-    pub max_identifier_len: usize,
+#[doc = "Boundary Policy."] pub struct BoundaryPolicy {
+    #[doc = "Strict."] pub strict: bool,
+    #[doc = "Protected roots."] pub protected_roots: Vec<String>,
+    #[doc = "Forbidden path fragments."] pub forbidden_path_fragments: Vec<String>,
+    #[doc = "Forbidden filename patterns."] pub forbidden_filename_patterns: Vec<String>,
+    #[doc = "Forbidden symbols."] pub forbidden_symbols: HashSet<String>,
+    #[doc = "Maximum file bytes."] pub maximum_file_bytes: usize,
+    #[doc = "Maximum violations."] pub maximum_violations: usize,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for BoundaryPolicy {
     fn default() -> Self {
@@ -63,11 +65,11 @@ impl BoundaryPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind { InvalidInput, SourceRead, Parse, Persistence, StrictViolation, Poisoned }
+#[doc = "Error Kind."] pub enum ErrorKind { #[doc = "Invalid Input."] InvalidInput, #[doc = "Source Read."] SourceRead, #[doc = "Parse."] Parse, #[doc = "Persistence."] Persistence, #[doc = "Strict Violation."] StrictViolation, #[doc = "Poisoned."] Poisoned }
 #[derive(Clone, Debug)]
-pub struct BoundaryError { pub kind: ErrorKind, pub message: String }
+#[doc = "Boundary Error."] pub struct BoundaryError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String }
 impl BoundaryError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self { kind, message: bounded(message.into(), 512) }
     }
     fn invalid(message: impl Into<String>) -> Self { Self::new(ErrorKind::InvalidInput, message) }
@@ -78,70 +80,70 @@ impl fmt::Display for BoundaryError {
 impl Error for BoundaryError {}
 
 #[derive(Clone, Debug)]
-pub struct SourceUnit { pub path: String, pub content: String }
-pub trait SourceInventory: Send + Sync + 'static {
-    fn source_units(&self, roots: &[String], maximum_file_bytes: usize)
+#[doc = "Source Unit."] pub struct SourceUnit { #[doc = "Path."] pub path: String, #[doc = "Content."] pub content: String }
+#[doc = "Contract for source inventory."] pub trait SourceInventory: Send + Sync + 'static {
+    #[doc = "Source units."] fn source_units(&self, roots: &[String], maximum_file_bytes: usize)
         -> Result<Vec<SourceUnit>, BoundaryError>;
 }
 #[derive(Clone, Debug)]
-pub struct ImportReference {
-    pub source_path: String,
-    pub imported_path: Option<String>,
-    pub imported_symbols: Vec<String>,
-    pub line: usize,
+#[doc = "Import Reference."] pub struct ImportReference {
+    #[doc = "Source path."] pub source_path: String,
+    #[doc = "Imported path."] pub imported_path: Option<String>,
+    #[doc = "Imported symbols."] pub imported_symbols: Vec<String>,
+    #[doc = "Line."] pub line: usize,
 }
-pub trait ImportParser: Send + Sync + 'static {
-    fn parse(&self, unit: &SourceUnit) -> Result<Vec<ImportReference>, BoundaryError>;
+#[doc = "Contract for import parser."] pub trait ImportParser: Send + Sync + 'static {
+    #[doc = "Parse."] fn parse(&self, unit: &SourceUnit) -> Result<Vec<ImportReference>, BoundaryError>;
 }
-pub trait Journal: Send + Sync + 'static {
-    fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), BoundaryError>;
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Append."] fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), BoundaryError>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum ViolationKind { ForbiddenPath, ForbiddenFilename, ForbiddenSymbol }
+#[doc = "Violation Kind."] pub enum ViolationKind { #[doc = "Forbidden Path."] ForbiddenPath, #[doc = "Forbidden Filename."] ForbiddenFilename, #[doc = "Forbidden Symbol."] ForbiddenSymbol }
 #[derive(Clone, Debug)]
-pub struct BoundaryViolation {
-    pub file: String,
-    pub line: usize,
-    pub imported: String,
-    pub kind: ViolationKind,
-    pub hint: String,
+#[doc = "Boundary Violation."] pub struct BoundaryViolation {
+    #[doc = "File."] pub file: String,
+    #[doc = "Line."] pub line: usize,
+    #[doc = "Imported."] pub imported: String,
+    #[doc = "Kind."] pub kind: ViolationKind,
+    #[doc = "Hint."] pub hint: String,
 }
 #[derive(Clone, Debug)]
-pub struct ScanReport {
-    pub passed: bool,
-    pub strict: bool,
-    pub units_scanned: usize,
-    pub roots_scanned: usize,
-    pub patterns_active: usize,
-    pub violations: Vec<BoundaryViolation>,
-    pub scan_micros: u64,
-    pub wall_ms: u64,
+#[doc = "Scan Report."] pub struct ScanReport {
+    #[doc = "Passed."] pub passed: bool,
+    #[doc = "Strict."] pub strict: bool,
+    #[doc = "Units scanned."] pub units_scanned: usize,
+    #[doc = "Roots scanned."] pub roots_scanned: usize,
+    #[doc = "Patterns active."] pub patterns_active: usize,
+    #[doc = "Violations."] pub violations: Vec<BoundaryViolation>,
+    #[doc = "Scan micros."] pub scan_micros: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    CheckPassed { units_scanned: usize, roots_scanned: usize,
-        scan_micros: u64, wall_ms: u64, mono_ms: u64 },
-    ViolationsFound { violations: Vec<BoundaryViolation>,
-        scan_micros: u64, wall_ms: u64, mono_ms: u64 },
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Check Passed."] CheckPassed { #[doc = "Units scanned."] units_scanned: usize, #[doc = "Roots scanned."] roots_scanned: usize,
+        #[doc = "Scan micros."] scan_micros: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Violations Found."] ViolationsFound { #[doc = "Violations Found."] violations: Vec<BoundaryViolation>,
+        #[doc = "Scan micros."] scan_micros: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
 }
 #[derive(Clone, Debug)]
-pub struct BoundaryStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub strict: bool,
-    pub violations: usize,
-    pub scan_micros: u64,
-    pub last_scan_wall_ms: Option<u64>,
-    pub roots_scanned: usize,
-    pub patterns_active: usize,
-    pub uptime_ms: u64,
-    pub wall_ms: u64,
+#[doc = "Boundary Status."] pub struct BoundaryStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Strict."] pub strict: bool,
+    #[doc = "Violations."] pub violations: usize,
+    #[doc = "Scan micros."] pub scan_micros: u64,
+    #[doc = "Last scan wall ms."] pub last_scan_wall_ms: Option<u64>,
+    #[doc = "Roots scanned."] pub roots_scanned: usize,
+    #[doc = "Patterns active."] pub patterns_active: usize,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 
 struct State { violations: Vec<BoundaryViolation>, scan_micros: u64, last_scan_wall_ms: Option<u64> }
-pub struct ArchitectureBoundaryEnforcer {
+#[doc = "Architecture Boundary Enforcer."] pub struct ArchitectureBoundaryEnforcer {
     inventory: Arc<dyn SourceInventory>,
     parser: Arc<dyn ImportParser>,
     journal: Arc<dyn Journal>,
@@ -150,14 +152,14 @@ pub struct ArchitectureBoundaryEnforcer {
     started: Instant,
 }
 impl ArchitectureBoundaryEnforcer {
-    pub fn new(inventory: Arc<dyn SourceInventory>, parser: Arc<dyn ImportParser>,
+    #[doc = "New."] pub fn new(inventory: Arc<dyn SourceInventory>, parser: Arc<dyn ImportParser>,
         journal: Arc<dyn Journal>, policy: BoundaryPolicy) -> Result<Self, BoundaryError> {
         Ok(Self { inventory, parser, journal, policy: policy.validate()?,
             state: Mutex::new(State { violations: Vec::new(), scan_micros: 0,
                 last_scan_wall_ms: None }), started: Instant::now() })
     }
 
-    pub fn check_boundaries(&self) -> Result<ScanReport, BoundaryError> {
+    #[doc = "Check boundaries."] pub fn check_boundaries(&self) -> Result<ScanReport, BoundaryError> {
         let started = Instant::now();
         let units = self.inventory.source_units(&self.policy.protected_roots,
             self.policy.maximum_file_bytes)?;
@@ -227,10 +229,10 @@ impl ArchitectureBoundaryEnforcer {
                 format!("{} architecture boundary violation(s)", report.violations.len())))
         } else { Ok(report) }
     }
-    pub fn violations(&self) -> Vec<BoundaryViolation> {
+    #[doc = "Violations."] pub fn violations(&self) -> Vec<BoundaryViolation> {
         self.state.lock().map(|state| state.violations.clone()).unwrap_or_default()
     }
-    pub fn status(&self) -> BoundaryStatus {
+    #[doc = "Status."] pub fn status(&self) -> BoundaryStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         BoundaryStatus { component: "ArchitectureBoundaryEnforcer", version: VERSION,
             healthy: state.violations.is_empty(), strict: self.policy.strict,
@@ -242,7 +244,7 @@ impl ArchitectureBoundaryEnforcer {
                 + self.policy.forbidden_symbols.len(),
             uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
     }
-    pub fn flush(&self) -> Result<(), BoundaryError> { Ok(()) }
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), BoundaryError> { Ok(()) }
 }
 
 fn violation(reference: &ImportReference, imported: &str,

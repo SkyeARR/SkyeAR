@@ -2,21 +2,23 @@
 //!
 //! Converts a fixed quote-currency target to native atomic units using an injected
 //! price source, with per-asset request coalescing, fresh/stale caching, and fallback.
+//!
+//! Posture: Computes a reserve buffer in integer units. skye does not call it. The buffer is not cash on a chain and not a send.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "2.1-rust";
-pub const PPM_SCALE: u128 = 1_000_000;
+#[doc = "VERSION."] pub const VERSION: &str = "2.1-rust";
+#[doc = "PPM SCALE."] pub const PPM_SCALE: u128 = 1_000_000;
 
 #[derive(Clone, Debug)]
-pub struct BufferPolicy {
-    pub cache_ttl: Duration,
-    pub stale_ttl: Duration,
-    pub fetch_timeout: Duration,
-    pub journal_timeout: Duration,
-    pub maximum_assets: usize,
+#[doc = "Buffer Policy."] pub struct BufferPolicy {
+    #[doc = "Cache ttl."] pub cache_ttl: Duration,
+    #[doc = "Stale ttl."] pub stale_ttl: Duration,
+    #[doc = "Fetch timeout."] pub fetch_timeout: Duration,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Maximum assets."] pub maximum_assets: usize,
 }
 impl Default for BufferPolicy {
     fn default() -> Self {
@@ -26,45 +28,45 @@ impl Default for BufferPolicy {
     }
 }
 #[derive(Clone, Debug)]
-pub struct AssetConfig {
-    pub price_asset_id: String,
-    pub target_quote_atomic: u128,
-    pub native_scale: u128,
-    pub quote_scale: u128,
-    pub floor_native_atomic: u128,
-    pub ceiling_native_atomic: u128,
-    pub fallback_price_quote_atomic: u128,
+#[doc = "Asset Config."] pub struct AssetConfig {
+    #[doc = "Price asset id."] pub price_asset_id: String,
+    #[doc = "Target quote atomic."] pub target_quote_atomic: u128,
+    #[doc = "Native scale."] pub native_scale: u128,
+    #[doc = "Quote scale."] pub quote_scale: u128,
+    #[doc = "Floor native atomic."] pub floor_native_atomic: u128,
+    #[doc = "Ceiling native atomic."] pub ceiling_native_atomic: u128,
+    #[doc = "Fallback price quote atomic."] pub fallback_price_quote_atomic: u128,
 }
 #[derive(Clone, Debug)]
-pub struct BufferResult {
-    pub symbol: String,
-    pub buffer_native_atomic: u128,
-    pub buffer_quote_atomic: u128,
-    pub price_quote_atomic: u128,
-    pub cached: bool,
-    pub stale: bool,
-    pub fallback: bool,
+#[doc = "Buffer Result."] pub struct BufferResult {
+    #[doc = "Symbol."] pub symbol: String,
+    #[doc = "Buffer native atomic."] pub buffer_native_atomic: u128,
+    #[doc = "Buffer quote atomic."] pub buffer_quote_atomic: u128,
+    #[doc = "Price quote atomic."] pub price_quote_atomic: u128,
+    #[doc = "Cached."] pub cached: bool,
+    #[doc = "Stale."] pub stale: bool,
+    #[doc = "Fallback."] pub fallback: bool,
 }
-#[derive(Clone, Debug)]pub struct BufferError(pub String);
-pub trait PriceSource: Send + Sync + 'static {
-    fn price_quote_atomic(&self, asset_id: &str, quote_scale: u128,
+#[derive(Clone, Debug)]#[doc = "Buffer Error."] pub struct BufferError(pub String);
+#[doc = "Contract for price source."] pub trait PriceSource: Send + Sync + 'static {
+    #[doc = "Price quote atomic."] fn price_quote_atomic(&self, asset_id: &str, quote_scale: u128,
         timeout: Duration) -> Result<u128, BufferError>;
 }
-pub trait Journal: Send + Sync + 'static {
-    fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), BufferError>;
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Append."] fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), BufferError>;
 }
-#[derive(Clone, Debug)]pub enum JournalEvent {
-    AssetRegistered { symbol: String, asset_id: String, wall_ms: u64, mono_ms: u64 },
-    Flushed { stats: BufferStats, wall_ms: u64, mono_ms: u64 },
+#[derive(Clone, Debug)]#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Asset Registered."] AssetRegistered { #[doc = "Symbol."] symbol: String, #[doc = "Asset id."] asset_id: String, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Flushed."] Flushed { #[doc = "Stats."] stats: BufferStats, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
 }
-#[derive(Clone, Debug, Default)]pub struct BufferStats {
-    pub registered_assets: usize, pub cache_size: usize, pub fetch_hits: u64,
-    pub fetch_misses: u64, pub fetch_errors: u64, pub stale_uses: u64,
-    pub fallbacks_used: u64, pub uptime_ms: u64,
+#[derive(Clone, Debug, Default)]#[doc = "Buffer Stats."] pub struct BufferStats {
+    #[doc = "Registered assets."] pub registered_assets: usize, #[doc = "Cache size."] pub cache_size: usize, #[doc = "Fetch hits."] pub fetch_hits: u64,
+    #[doc = "Fetch misses."] pub fetch_misses: u64, #[doc = "Fetch errors."] pub fetch_errors: u64, #[doc = "Stale uses."] pub stale_uses: u64,
+    #[doc = "Fallbacks used."] pub fallbacks_used: u64, #[doc = "Uptime ms."] pub uptime_ms: u64,
 }
-#[derive(Clone, Debug)]pub struct BufferStatus {
-    pub component: &'static str, pub version: &'static str, pub healthy: bool,
-    pub shutting_down: bool, pub stats: BufferStats, pub wall_ms: u64,
+#[derive(Clone, Debug)]#[doc = "Buffer Status."] pub struct BufferStatus {
+    #[doc = "Component."] pub component: &'static str, #[doc = "Version."] pub version: &'static str, #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool, #[doc = "Stats."] pub stats: BufferStats, #[doc = "Wall ms."] pub wall_ms: u64,
 }
 #[derive(Clone)]struct CacheEntry { price: u128, inserted: Instant }
 struct Flight { done: bool, result: Option<Result<(u128,bool,bool),BufferError>> }
@@ -73,12 +75,12 @@ struct State {
     flights: HashMap<String,Arc<(Mutex<Flight>,Condvar)>>, stats: BufferStats,
     shutting_down: bool, flush: Option<Result<(),BufferError>>,
 }
-pub struct DynamicBufferCalculator {
+#[doc = "Dynamic Buffer Calculator."] pub struct DynamicBufferCalculator {
     source: Arc<dyn PriceSource>, journal: Arc<dyn Journal>, policy: BufferPolicy,
     state: Mutex<State>, started: Instant,
 }
 impl DynamicBufferCalculator {
-    pub fn new(source: Arc<dyn PriceSource>, journal: Arc<dyn Journal>,
+    #[doc = "New."] pub fn new(source: Arc<dyn PriceSource>, journal: Arc<dyn Journal>,
         policy: BufferPolicy) -> Result<Self,BufferError> {
         if policy.cache_ttl.is_zero() || policy.stale_ttl < policy.cache_ttl
             || policy.fetch_timeout.is_zero() || policy.maximum_assets == 0 {
@@ -89,7 +91,7 @@ impl DynamicBufferCalculator {
             stats: BufferStats::default(), shutting_down: false, flush: None }),
             started: Instant::now() })
     }
-    pub fn register_asset(&self, symbol: &str, config: AssetConfig) -> Result<(),BufferError> {
+    #[doc = "Register asset."] pub fn register_asset(&self, symbol: &str, config: AssetConfig) -> Result<(),BufferError> {
         let symbol = symbol.trim().to_ascii_uppercase();
         if symbol.is_empty() || config.price_asset_id.trim().is_empty()
             || config.target_quote_atomic == 0 || config.native_scale == 0
@@ -110,7 +112,7 @@ impl DynamicBufferCalculator {
             self.policy.journal_timeout);
         Ok(())
     }
-    pub fn calculate(&self, symbol: &str) -> Result<BufferResult,BufferError> {
+    #[doc = "Calculate."] pub fn calculate(&self, symbol: &str) -> Result<BufferResult,BufferError> {
         let symbol = symbol.trim().to_ascii_uppercase();
         let cfg = self.state.lock().map_err(|_|BufferError("lock poisoned".into()))?
             .assets.get(&symbol).cloned().ok_or_else(||BufferError(format!("unknown asset: {symbol}")))?;
@@ -125,7 +127,7 @@ impl DynamicBufferCalculator {
             buffer_quote_atomic: quote, price_quote_atomic: price,
             cached, stale, fallback })
     }
-    pub fn to_quote(&self, symbol: &str, native_atomic: u128) -> Result<u128,BufferError> {
+    #[doc = "To quote."] pub fn to_quote(&self, symbol: &str, native_atomic: u128) -> Result<u128,BufferError> {
         let symbol = symbol.trim().to_ascii_uppercase();
         let cfg = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).assets.get(&symbol).cloned()
             .ok_or_else(||BufferError(format!("unknown asset: {symbol}")))?;
@@ -133,9 +135,8 @@ impl DynamicBufferCalculator {
         native_atomic.checked_mul(price).map(|v|v/cfg.native_scale)
             .ok_or_else(||BufferError("conversion overflow".into()))
     }
-    pub fn all_prices(&self) -> HashMap<String,u128> {
-        let assets = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).assets.clone();
-        assets.into_iter().filter_map(|(symbol,cfg)|self.get_price(&cfg).ok()
+    #[doc = "All prices."] pub fn all_prices(&self) -> HashMap<String,u128> {
+        let assets = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).assets.clone();        assets.into_iter().filter_map(|(symbol,cfg)|self.get_price(&cfg).ok()
             .map(|(price,_,_,_)|(symbol,price))).collect()
     }
     fn get_price(&self,cfg:&AssetConfig)->Result<(u128,bool,bool,bool),BufferError>{
@@ -156,10 +157,9 @@ impl DynamicBufferCalculator {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).flights.remove(&cfg.price_asset_id);
         result.map(|(price,stale,fallback)|(price,false,stale,fallback))
     }
-    pub fn stats(&self)->BufferStats{let mut s=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());s.stats.cache_size=s.cache.len();s.stats.uptime_ms=ms(self.started.elapsed());s.stats.clone()}
-    pub fn status(&self)->BufferStatus{let mut s=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());s.stats.cache_size=s.cache.len();s.stats.uptime_ms=ms(self.started.elapsed());BufferStatus{component:"DynamicBufferCalculator",version:VERSION,healthy:!s.shutting_down,shutting_down:s.shutting_down,stats:s.stats.clone(),wall_ms:wall()}}
-    pub fn flush(&self)->Result<(),BufferError>{let mut s=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());if let Some(r)=&s.flush{return r.clone()}s.shutting_down=true;let stats=s.stats.clone();drop(s);let r=self.journal.append(&JournalEvent::Flushed{stats,wall_ms:wall(),mono_ms:ms(self.started.elapsed())},self.policy.journal_timeout);self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).flush=Some(r.clone());r}
-}
+    #[doc = "Stats."] pub fn stats(&self)->BufferStats{let mut s=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());s.stats.cache_size=s.cache.len();s.stats.uptime_ms=ms(self.started.elapsed());s.stats.clone()}
+    #[doc = "Status."] pub fn status(&self)->BufferStatus{let mut s=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());s.stats.cache_size=s.cache.len();s.stats.uptime_ms=ms(self.started.elapsed());BufferStatus{component:"DynamicBufferCalculator",version:VERSION,healthy:!s.shutting_down,shutting_down:s.shutting_down,stats:s.stats.clone(),wall_ms:wall()}}
+    #[doc = "Flush."] pub fn flush(&self)->Result<(),BufferError>{let mut s=self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());if let Some(r)=&s.flush{return r.clone()}s.shutting_down=true;let stats=s.stats.clone();drop(s);let r=self.journal.append(&JournalEvent::Flushed{stats,wall_ms:wall(),mono_ms:ms(self.started.elapsed())},self.policy.journal_timeout);self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).flush=Some(r.clone());r}}
 fn ms(d:Duration)->u64{d.as_millis().try_into().unwrap_or(u64::MAX)}fn wall()->u64{SystemTime::now().duration_since(UNIX_EPOCH).map(ms).unwrap_or(0)}
 
 #[cfg(test)]

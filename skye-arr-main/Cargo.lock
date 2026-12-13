@@ -46,14 +46,15 @@ name = "adapter-model"
 version = "0.1.0"
 dependencies = [
  "port-model",
+ "sha2",
 ]
 
 [[package]]
 name = "adapter-observe"
 version = "0.1.0"
 dependencies = [
- "async-trait",
- "tokio",
+ "adapter-integrity",
+ "port-safety",
 ]
 
 [[package]]
@@ -596,6 +597,7 @@ dependencies = [
  "async-trait",
  "domain-foundation",
  "hex",
+ "port-safety",
  "serde",
  "serde_json",
  "sha2",
@@ -1466,6 +1468,8 @@ dependencies = [
  "adapter-solana",
  "adapter-utxo",
  "chain-adapters",
+ "domain-advisory",
+ "domain-foundation",
  "domain-safety",
  "port-chain",
  "port-driving",

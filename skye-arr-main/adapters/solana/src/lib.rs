@@ -1,6 +1,11 @@
+//! Solana broadcast and shred ingest. The shred socket defaults to loopback and refuses a wildcard bind.
+//!
+//! Posture: The shred socket defaults to loopback and refuses a wildcard bind. skye does not open it. Leader-signature verification was not added. SolanaChainAdapter's correlation anchor is FNV-1a, not SHA-256 and not hybrid.
 #![forbid(unsafe_code)]
 
+#[allow(non_snake_case)]
 pub mod SolanaChainAdapter;
+#[allow(non_snake_case)]
 pub mod SolanaShredAdapter;
 
 pub use SolanaChainAdapter::SCHEMA_VERSION;

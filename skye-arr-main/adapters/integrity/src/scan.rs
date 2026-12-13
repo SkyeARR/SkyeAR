@@ -2,6 +2,8 @@
 //!
 //! The file is not executed. A symlink is not followed. A file that
 //! contains a NUL byte is not scanned.
+//!
+//! Posture: Scans text in a changed regular file. A symlink is not followed. A file containing NUL is not scanned. The file is not executed.
 
 use crate::Severity;
 use regex::Regex;

@@ -1,7 +1,13 @@
+//! Bitcoin, Ethereum, and shared chain adapters. A supplied executor can broadcast. `skye` does not supply one.
+//!
+//! Posture: Bitcoinchainadapter and EthChainAdapter in this crate can broadcast when a caller supplies a client and a transaction. The Solana adapter is a different crate and can too. skye does not construct those clients. ChainExecutionAdapter::broadcast_transaction returns not implemented until a concrete type overrides it.
 #![forbid(unsafe_code)]
 
+#[allow(non_snake_case)]
 pub mod Bitcoinchainadapter;
+#[allow(non_snake_case)]
 pub mod ChainExecutionAdapter;
+#[allow(non_snake_case)]
 pub mod EthChainAdapter;
 pub mod priority_lane_strategy_v2;
 

@@ -30,7 +30,6 @@
 //! Payloads and timeouts are bounded. HTLC support is reported only when an injected
 //! builder exists. Endpoint failures are typed. Failed non-broadcast journal events
 //! stay in a bounded queue. Shutdown is terminal and idempotent.
-
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;
@@ -38,30 +37,30 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: &str = "1.7-rust";
-pub const SATOSHIS_PER_BTC: u64 = 100_000_000;
+#[doc = "SCHEMA VERSION."] pub const SCHEMA_VERSION: &str = "1.7-rust";
+#[doc = "SATOSHIS PER BTC."] pub const SATOSHIS_PER_BTC: u64 = 100_000_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BitcoinNetwork { Mainnet, Testnet, Regtest }
+#[doc = "Bitcoin Network."] pub enum BitcoinNetwork { #[doc = "Mainnet."] Mainnet, #[doc = "Testnet."] Testnet, #[doc = "Regtest."] Regtest }
 impl BitcoinNetwork {
-    pub fn as_str(self) -> &'static str {
+    #[doc = "As str."] pub fn as_str(self) -> &'static str {
         match self { Self::Mainnet => "mainnet", Self::Testnet => "testnet", Self::Regtest => "regtest" }
     }
 }
 
 #[derive(Clone, Debug)]
-pub struct AdapterConfig {
-    pub network: BitcoinNetwork,
-    pub rpc_timeout: Duration,
-    pub broadcast_timeout: Duration,
-    pub journal_timeout: Duration,
-    pub confirmation_target_blocks: u16,
-    pub fallback_fee_sat_vb: u64,
-    pub max_fee_sat_vb: u64,
-    pub max_raw_tx_bytes: usize,
-    pub max_psbt_bytes: usize,
-    pub max_emergency_events: usize,
-    pub max_identifier_len: usize,
+#[doc = "Adapter Config."] pub struct AdapterConfig {
+    #[doc = "Network."] pub network: BitcoinNetwork,
+    #[doc = "Rpc timeout."] pub rpc_timeout: Duration,
+    #[doc = "Broadcast timeout."] pub broadcast_timeout: Duration,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Confirmation target blocks."] pub confirmation_target_blocks: u16,
+    #[doc = "Fallback fee sat vb."] pub fallback_fee_sat_vb: u64,
+    #[doc = "Max fee sat vb."] pub max_fee_sat_vb: u64,
+    #[doc = "Max raw tx bytes."] pub max_raw_tx_bytes: usize,
+    #[doc = "Max psbt bytes."] pub max_psbt_bytes: usize,
+    #[doc = "Max emergency events."] pub max_emergency_events: usize,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for AdapterConfig {
     fn default() -> Self {
@@ -89,14 +88,14 @@ impl AdapterConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput, InvalidAddress, PolicyViolation, Unsupported, Rpc, Timeout,
-    Persistence, Capacity, ShuttingDown, Poisoned,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput, #[doc = "Invalid Address."] InvalidAddress, #[doc = "Policy Violation."] PolicyViolation, #[doc = "Unsupported."] Unsupported, #[doc = "Rpc."] Rpc, #[doc = "Timeout."] Timeout,
+    #[doc = "Persistence."] Persistence, #[doc = "Capacity."] Capacity, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned,
 }
 #[derive(Clone, Debug)]
-pub struct ChainError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+#[doc = "Chain Error."] pub struct ChainError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
 impl ChainError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(char_boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -109,116 +108,116 @@ impl fmt::Display for ChainError {
 impl Error for ChainError {}
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub struct BitcoinAddress(String);
+#[doc = "Bitcoin Address."] pub struct BitcoinAddress(String);
 impl BitcoinAddress {
-    pub fn as_str(&self) -> &str { &self.0 }
+    #[doc = "As str."] pub fn as_str(&self) -> &str { &self.0 }
 }
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub struct Txid(String);
+#[doc = "Txid."] pub struct Txid(String);
 impl Txid {
-    pub fn parse(value: impl Into<String>) -> Result<Self, ChainError> {
+    #[doc = "Parse."] pub fn parse(value: impl Into<String>) -> Result<Self, ChainError> {
         let value = value.into();
         if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(ChainError::new(ErrorKind::Rpc, "invalid transaction id returned by provider", false));
         }
         Ok(Self(value.to_ascii_lowercase()))
     }
-    pub fn as_str(&self) -> &str { &self.0 }
+    #[doc = "As str."] pub fn as_str(&self) -> &str { &self.0 }
 }
 
 #[derive(Clone, Debug)]
-pub struct RawTransaction(Vec<u8>);
+#[doc = "Raw Transaction."] pub struct RawTransaction(Vec<u8>);
 impl RawTransaction {
-    pub fn new(bytes: Vec<u8>, max: usize) -> Result<Self, ChainError> {
+    #[doc = "New."] pub fn new(bytes: Vec<u8>, max: usize) -> Result<Self, ChainError> {
         if bytes.is_empty() || bytes.len() > max { return Err(ChainError::invalid("raw transaction size is invalid")); }
         Ok(Self(bytes))
     }
-    pub fn as_bytes(&self) -> &[u8] { &self.0 }
+    #[doc = "As bytes."] pub fn as_bytes(&self) -> &[u8] { &self.0 }
 }
 #[derive(Clone, Debug)]
-pub struct Psbt(Vec<u8>);
+#[doc = "Psbt."] pub struct Psbt(Vec<u8>);
 impl Psbt {
-    pub fn new(bytes: Vec<u8>, max: usize) -> Result<Self, ChainError> {
+    #[doc = "New."] pub fn new(bytes: Vec<u8>, max: usize) -> Result<Self, ChainError> {
         if bytes.len() < 5 || bytes.len() > max || !bytes.starts_with(b"psbt\xff") {
             return Err(ChainError::invalid("invalid PSBT magic or size"));
         }
         Ok(Self(bytes))
     }
-    pub fn as_bytes(&self) -> &[u8] { &self.0 }
+    #[doc = "As bytes."] pub fn as_bytes(&self) -> &[u8] { &self.0 }
 }
 
 #[derive(Clone, Debug)]
-pub struct SpendPolicy {
-    pub expected_inputs: Vec<String>,
-    pub expected_outputs: Vec<(BitcoinAddress, u64)>,
-    pub max_fee_sat: u64,
-    pub absolute_lock_time: Option<u32>,
-    pub required_sequence: Option<u32>,
-    pub allow_rbf: bool,
-    pub allowed_sighash_types: Vec<u32>,
+#[doc = "Spend Policy."] pub struct SpendPolicy {
+    #[doc = "Expected inputs."] pub expected_inputs: Vec<String>,
+    #[doc = "Expected outputs."] pub expected_outputs: Vec<(BitcoinAddress, u64)>,
+    #[doc = "Max fee sat."] pub max_fee_sat: u64,
+    #[doc = "Absolute lock time."] pub absolute_lock_time: Option<u32>,
+    #[doc = "Required sequence."] pub required_sequence: Option<u32>,
+    #[doc = "Allow rbf."] pub allow_rbf: bool,
+    #[doc = "Allowed sighash types."] pub allowed_sighash_types: Vec<u32>,
 }
 #[derive(Clone, Debug)]
-pub struct VerifiedTransaction {
-    pub raw_transaction: RawTransaction,
-    pub policy_digest_hex: String,
-    pub fee_sat: u64,
-    pub lock_time: u32,
+#[doc = "Verified Transaction."] pub struct VerifiedTransaction {
+    #[doc = "Raw transaction."] pub raw_transaction: RawTransaction,
+    #[doc = "Policy digest hex."] pub policy_digest_hex: String,
+    #[doc = "Fee sat."] pub fee_sat: u64,
+    #[doc = "Lock time."] pub lock_time: u32,
 }
-pub trait TransactionPolicyVerifier: Send + Sync + 'static {
-    fn verify_and_finalize(&self, psbt: &Psbt, policy: &SpendPolicy,
+#[doc = "Contract for transaction policy verifier."] pub trait TransactionPolicyVerifier: Send + Sync + 'static {
+    #[doc = "Verify and finalize."] fn verify_and_finalize(&self, psbt: &Psbt, policy: &SpendPolicy,
         network: BitcoinNetwork, timeout: Duration) -> Result<VerifiedTransaction, ChainError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct RpcFeeEstimate { pub sat_per_vb: u64 }
-pub trait BitcoinRpc: Send + Sync + 'static {
-    fn send_raw_transaction(&self, transaction: &RawTransaction, timeout: Duration)
+#[doc = "Rpc Fee Estimate."] pub struct RpcFeeEstimate { #[doc = "Sat per vb."] pub sat_per_vb: u64 }
+#[doc = "Contract for bitcoin rpc."] pub trait BitcoinRpc: Send + Sync + 'static {
+    #[doc = "Send raw transaction."] fn send_raw_transaction(&self, transaction: &RawTransaction, timeout: Duration)
         -> Result<Txid, ChainError>;
-    fn estimate_smart_fee(&self, target_blocks: u16, timeout: Duration)
+    #[doc = "Estimate smart fee."] fn estimate_smart_fee(&self, target_blocks: u16, timeout: Duration)
         -> Result<RpcFeeEstimate, ChainError>;
-    fn blockchain_info(&self, timeout: Duration) -> Result<(), ChainError>;
+    #[doc = "Blockchain info."] fn blockchain_info(&self, timeout: Duration) -> Result<(), ChainError>;
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum EndpointFailure { Timeout, Http, Rpc, InvalidResponse }
-pub trait RpcSelector: Send + Sync + 'static {
-    fn select_for_execution(&self, chain: &str) -> Result<Arc<dyn BitcoinRpc>, ChainError>;
-    fn mark_failure(&self, chain: &str, cause: EndpointFailure);
+#[doc = "Endpoint Failure."] pub enum EndpointFailure { #[doc = "Timeout."] Timeout, #[doc = "Http."] Http, #[doc = "Rpc."] Rpc, #[doc = "Invalid Response."] InvalidResponse }
+#[doc = "Contract for rpc selector."] pub trait RpcSelector: Send + Sync + 'static {
+    #[doc = "Select for execution."] fn select_for_execution(&self, chain: &str) -> Result<Arc<dyn BitcoinRpc>, ChainError>;
+    #[doc = "Mark failure."] fn mark_failure(&self, chain: &str, cause: EndpointFailure);
 }
 
-pub trait AddressCodec: Send + Sync + 'static {
-    fn normalize(&self, value: &str, network: BitcoinNetwork) -> Result<BitcoinAddress, ChainError>;
-}
-
-#[derive(Clone, Debug)]
-pub struct HtlcLockRequest {
-    pub secret_hash: [u8; 32],
-    pub recipient: BitcoinAddress,
-    pub refund_address: BitcoinAddress,
-    pub amount_sat: u64,
-    pub absolute_lock_time: u32,
-}
-#[derive(Clone, Debug)]
-pub struct HtlcRedeemRequest { pub funding_txid: Txid, pub output_index: u32, pub secret: Vec<u8> }
-#[derive(Clone, Debug)]
-pub struct HtlcRefundRequest { pub funding_txid: Txid, pub output_index: u32, pub lock_time: u32 }
-pub trait HtlcBuilder: Send + Sync + 'static {
-    fn lock(&self, request: HtlcLockRequest, timeout: Duration) -> Result<VerifiedTransaction, ChainError>;
-    fn redeem(&self, request: HtlcRedeemRequest, timeout: Duration) -> Result<VerifiedTransaction, ChainError>;
-    fn refund(&self, request: HtlcRefundRequest, timeout: Duration) -> Result<VerifiedTransaction, ChainError>;
+#[doc = "Contract for address codec."] pub trait AddressCodec: Send + Sync + 'static {
+    #[doc = "Normalize."] fn normalize(&self, value: &str, network: BitcoinNetwork) -> Result<BitcoinAddress, ChainError>;
 }
 
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    RawBroadcastIntent { bytes: usize, wall_ms: u64, monotonic_ms: u64 },
-    PsbtBroadcastIntent { bytes: usize, policy_digest_hex: String, fee_sat: u64,
-        lock_time: u32, wall_ms: u64, monotonic_ms: u64 },
-    BroadcastCompleted { txid: String, latency_ms: u64, wall_ms: u64, monotonic_ms: u64 },
-    ArbHopDeferred { action: String, correlation_id: String, wall_ms: u64, monotonic_ms: u64 },
-    Flush { emergency_depth: usize, wall_ms: u64, monotonic_ms: u64 },
+#[doc = "Htlc Lock Request."] pub struct HtlcLockRequest {
+    #[doc = "Secret hash."] pub secret_hash: [u8; 32],
+    #[doc = "Recipient."] pub recipient: BitcoinAddress,
+    #[doc = "Refund address."] pub refund_address: BitcoinAddress,
+    #[doc = "Amount sat."] pub amount_sat: u64,
+    #[doc = "Absolute lock time."] pub absolute_lock_time: u32,
 }
-pub trait Journal: Send + Sync + 'static {
-    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), ChainError>;
-    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
+#[derive(Clone, Debug)]
+#[doc = "Htlc Redeem Request."] pub struct HtlcRedeemRequest { #[doc = "Funding txid."] pub funding_txid: Txid, #[doc = "Output index."] pub output_index: u32, #[doc = "Secret."] pub secret: Vec<u8> }
+#[derive(Clone, Debug)]
+#[doc = "Htlc Refund Request."] pub struct HtlcRefundRequest { #[doc = "Funding txid."] pub funding_txid: Txid, #[doc = "Output index."] pub output_index: u32, #[doc = "Lock time."] pub lock_time: u32 }
+#[doc = "Contract for htlc builder."] pub trait HtlcBuilder: Send + Sync + 'static {
+    #[doc = "Lock."] fn lock(&self, request: HtlcLockRequest, timeout: Duration) -> Result<VerifiedTransaction, ChainError>;
+    #[doc = "Redeem."] fn redeem(&self, request: HtlcRedeemRequest, timeout: Duration) -> Result<VerifiedTransaction, ChainError>;
+    #[doc = "Refund."] fn refund(&self, request: HtlcRefundRequest, timeout: Duration) -> Result<VerifiedTransaction, ChainError>;
+}
+
+#[derive(Clone, Debug)]
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Raw Broadcast Intent."] RawBroadcastIntent { #[doc = "Bytes."] bytes: usize, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Monotonic ms."] monotonic_ms: u64 },
+    #[doc = "Psbt Broadcast Intent."] PsbtBroadcastIntent { #[doc = "Bytes."] bytes: usize, #[doc = "Policy digest hex."] policy_digest_hex: String, #[doc = "Fee sat."] fee_sat: u64,
+        #[doc = "Lock time."] lock_time: u32, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Monotonic ms."] monotonic_ms: u64 },
+    #[doc = "Broadcast Completed."] BroadcastCompleted { #[doc = "Txid."] txid: String, #[doc = "Latency ms."] latency_ms: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Monotonic ms."] monotonic_ms: u64 },
+    #[doc = "Arb Hop Deferred."] ArbHopDeferred { #[doc = "Action."] action: String, #[doc = "Correlation id."] correlation_id: String, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Monotonic ms."] monotonic_ms: u64 },
+    #[doc = "Flush."] Flush { #[doc = "Emergency depth."] emergency_depth: usize, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Monotonic ms."] monotonic_ms: u64 },
+}
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), ChainError>;
+    #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
         -> Result<(), ChainError>;
     /// Look up a broadcast idempotency key before any retry. A lost journal
     /// acknowledgement must resolve here, not by appending a second intent
@@ -255,32 +254,32 @@ pub enum BroadcastReconcile {
 }
 
 #[derive(Clone, Debug)]
-pub struct BroadcastReceipt {
-    pub txid: Txid,
-    pub chain: &'static str,
-    pub status: &'static str,
-    pub latency_ms: u64,
+#[doc = "Broadcast Receipt."] pub struct BroadcastReceipt {
+    #[doc = "Txid."] pub txid: Txid,
+    #[doc = "Chain."] pub chain: &'static str,
+    #[doc = "Status."] pub status: &'static str,
+    #[doc = "Latency ms."] pub latency_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub struct FeeEstimate {
-    pub sat_per_vb: u64,
-    pub confidence: &'static str,
-    pub strategy: &'static str,
+#[doc = "Fee Estimate."] pub struct FeeEstimate {
+    #[doc = "Sat per vb."] pub sat_per_vb: u64,
+    #[doc = "Confidence."] pub confidence: &'static str,
+    #[doc = "Strategy."] pub strategy: &'static str,
 }
 #[derive(Clone, Debug)]
-pub struct Capabilities {
-    pub utxo: bool, pub psbt: bool, pub rbf: bool, pub taproot: bool, pub htlc: bool,
+#[doc = "Capabilities."] pub struct Capabilities {
+    #[doc = "Utxo."] pub utxo: bool, #[doc = "Psbt."] pub psbt: bool, #[doc = "Rbf."] pub rbf: bool, #[doc = "Taproot."] pub taproot: bool, #[doc = "Htlc."] pub htlc: bool,
 }
 #[derive(Clone, Debug)]
-pub struct DeferredHop {
-    pub action: String, pub strategy: &'static str, pub status: &'static str,
-    pub latency_ms: u64, pub correlation_id: String, pub chain: &'static str,
+#[doc = "Deferred Hop."] pub struct DeferredHop {
+    #[doc = "Action."] pub action: String, #[doc = "Strategy."] pub strategy: &'static str, #[doc = "Status."] pub status: &'static str,
+    #[doc = "Latency ms."] pub latency_ms: u64, #[doc = "Correlation id."] pub correlation_id: String, #[doc = "Chain."] pub chain: &'static str,
 }
 #[derive(Clone, Debug)]
-pub struct AdapterStatus {
-    pub component: &'static str, pub version: &'static str, pub network: BitcoinNetwork,
-    pub healthy: bool, pub htlc_supported: bool, pub shutting_down: bool,
-    pub emergency_depth: usize, pub uptime_ms: u64, pub wall_clock_ms: u64,
+#[doc = "Adapter Status."] pub struct AdapterStatus {
+    #[doc = "Component."] pub component: &'static str, #[doc = "Version."] pub version: &'static str, #[doc = "Network."] pub network: BitcoinNetwork,
+    #[doc = "Healthy."] pub healthy: bool, #[doc = "Htlc supported."] pub htlc_supported: bool, #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Emergency depth."] pub emergency_depth: usize, #[doc = "Uptime ms."] pub uptime_ms: u64, #[doc = "Wall clock ms."] pub wall_clock_ms: u64,
 }
 
 struct State {
@@ -294,7 +293,7 @@ struct State {
     sent: HashMap<[u8; 32], Txid>,
 }
 
-pub struct BitcoinChainAdapter<R, S, A, V, J>
+#[doc = "Bitcoin Chain Adapter."] pub struct BitcoinChainAdapter<R, S, A, V, J>
 where
     R: BitcoinRpc,
     S: RpcSelector,
@@ -312,7 +311,7 @@ where
     R: BitcoinRpc, S: RpcSelector, A: AddressCodec,
     V: TransactionPolicyVerifier, J: Journal,
 {
-    pub fn new(fallback_rpc: Arc<R>, selector: Arc<S>, addresses: Arc<A>, verifier: Arc<V>,
+    #[doc = "New."] pub fn new(fallback_rpc: Arc<R>, selector: Arc<S>, addresses: Arc<A>, verifier: Arc<V>,
         journal: Arc<J>, htlc: Option<Arc<dyn HtlcBuilder>>, config: AdapterConfig)
         -> Result<Self, ChainError>
     {
@@ -322,24 +321,23 @@ where
                 emergency: VecDeque::new(), sent: HashMap::new() }), flush_cv: Condvar::new(), started: Instant::now() })
     }
 
-    pub fn chain_id(&self) -> &'static str { "bitcoin" }
-    pub fn native_symbol(&self) -> &'static str { "BTC" }
-    pub fn native_decimals(&self) -> u8 { 8 }
-    pub fn capabilities(&self) -> Capabilities {
+    #[doc = "Chain id."] pub fn chain_id(&self) -> &'static str { "bitcoin" }
+    #[doc = "Native symbol."] pub fn native_symbol(&self) -> &'static str { "BTC" }
+    #[doc = "Native decimals."] pub fn native_decimals(&self) -> u8 { 8 }
+    #[doc = "Capabilities."] pub fn capabilities(&self) -> Capabilities {
         Capabilities { utxo: true, psbt: true, rbf: true, taproot: true, htlc: self.htlc.is_some() }
     }
 
-    pub fn normalize_address(&self, address: &str) -> Result<BitcoinAddress, ChainError> {
+    #[doc = "Normalize address."] pub fn normalize_address(&self, address: &str) -> Result<BitcoinAddress, ChainError> {
         self.addresses.normalize(address.trim(), self.config.network)
     }
 
     pub fn execute_raw(&self, tx: RawTransaction) -> Result<BroadcastReceipt, ChainError> {
         let intent = JournalEvent::RawBroadcastIntent { bytes: tx.0.len(),
             wall_ms: unix_ms(), monotonic_ms: millis(self.started.elapsed()) };
-        self.send_journaled(tx, intent)
-    }
+        self.send_journaled(tx, intent)    }
 
-    pub fn execute_psbt(&self, psbt: Psbt, policy: SpendPolicy)
+    #[doc = "Execute psbt."] pub fn execute_psbt(&self, psbt: Psbt, policy: SpendPolicy)
         -> Result<BroadcastReceipt, ChainError>
     {
         self.ensure_running()?;
@@ -353,7 +351,7 @@ where
         self.send_journaled(verified.raw_transaction, intent)
     }
 
-    pub fn lock_funds(&self, request: HtlcLockRequest) -> Result<BroadcastReceipt, ChainError> {
+    #[doc = "Lock funds."] pub fn lock_funds(&self, request: HtlcLockRequest) -> Result<BroadcastReceipt, ChainError> {
         if request.amount_sat == 0 { return Err(ChainError::invalid("HTLC amount must be positive")); }
         let builder = self.htlc.as_ref().ok_or_else(||
             ChainError::new(ErrorKind::Unsupported, "HTLC builder is not configured", false))?;
@@ -362,7 +360,7 @@ where
             wall_ms: unix_ms(), monotonic_ms: millis(self.started.elapsed()) };
         self.send_journaled(verified.raw_transaction, intent)
     }
-    pub fn redeem_funds(&self, request: HtlcRedeemRequest) -> Result<BroadcastReceipt, ChainError> {
+    #[doc = "Redeem funds."] pub fn redeem_funds(&self, request: HtlcRedeemRequest) -> Result<BroadcastReceipt, ChainError> {
         if request.secret.is_empty() || request.secret.len() > 1024 {
             return Err(ChainError::invalid("HTLC secret size is invalid"));
         }
@@ -373,7 +371,7 @@ where
             wall_ms: unix_ms(), monotonic_ms: millis(self.started.elapsed()) };
         self.send_journaled(verified.raw_transaction, intent)
     }
-    pub fn refund_funds(&self, request: HtlcRefundRequest) -> Result<BroadcastReceipt, ChainError> {
+    #[doc = "Refund funds."] pub fn refund_funds(&self, request: HtlcRefundRequest) -> Result<BroadcastReceipt, ChainError> {
         let builder = self.htlc.as_ref().ok_or_else(||
             ChainError::new(ErrorKind::Unsupported, "HTLC builder is not configured", false))?;
         let verified = builder.refund(request, self.config.broadcast_timeout)?;
@@ -387,17 +385,15 @@ where
         let value = rpc.estimate_smart_fee(
             self.config.confirmation_target_blocks, self.config.rpc_timeout)?;
         if value.sat_per_vb == 0 || value.sat_per_vb > self.config.max_fee_sat_vb {
-            return Err(ChainError::new(ErrorKind::Rpc, "fee estimate is outside policy", false));
-        }
+            return Err(ChainError::new(ErrorKind::Rpc, "fee estimate is outside policy", false));        }
         Ok(FeeEstimate { sat_per_vb: value.sat_per_vb, confidence: "rpc", strategy: "estimatesmartfee" })
     }
 
     pub fn health(&self) -> Result<(), ChainError> {
         let rpc = self.selector.select_for_execution("bitcoin")?;
-        rpc.blockchain_info(self.config.rpc_timeout)
-    }
+        rpc.blockchain_info(self.config.rpc_timeout)    }
 
-    pub fn execute_hop(&self, action: &str, correlation_id: &str)
+    #[doc = "Execute hop."] pub fn execute_hop(&self, action: &str, correlation_id: &str)
         -> Result<DeferredHop, ChainError>
     {
         validate_identifier(action, self.config.max_identifier_len)?;
@@ -410,7 +406,7 @@ where
             latency_ms: millis(t0.elapsed()), correlation_id: correlation_id.to_owned(), chain: "bitcoin" })
     }
 
-    pub fn status(&self) -> AdapterStatus {
+    #[doc = "Status."] pub fn status(&self) -> AdapterStatus {
         let state = match self.state.lock() { Ok(v) => v, Err(e) => e.into_inner() };
         AdapterStatus { component: "BitcoinChainAdapter", version: SCHEMA_VERSION,
             network: self.config.network, healthy: state.healthy && !state.shutting_down,
@@ -419,7 +415,7 @@ where
             wall_clock_ms: unix_ms() }
     }
 
-    pub fn flush(&self) -> Result<(), ChainError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), ChainError> {
         {
             let mut state = self.state.lock().map_err(poison)?;
             while state.flush_in_progress && !state.flushed {

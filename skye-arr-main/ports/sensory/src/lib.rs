@@ -3,6 +3,8 @@
 //! Domains depend only on these traits. Concrete exchange clients, signers,
 //! and record sinks live in adapters. This port carries no cryptography,
 //! no HTTP, and no chain execution types.
+//!
+//! Posture: Market-data port. Sensory must not call a chain method from this contract. skye does not open a venue through it.
 
 #![forbid(unsafe_code)]
 
@@ -11,50 +13,50 @@ use std::time::Duration;
 /// A single order-book observation from a venue or a recorded stream.
 #[derive(Debug, Clone)]
 pub struct OrderBookSnapshot {
-    pub symbol: String,
-    pub bid: f64,
-    pub ask: f64,
-    pub mid: f64,
-    pub volatility_ppm: u32,
-    pub timestamp_ms: u64,
+    #[doc = "Symbol."] pub symbol: String,
+    #[doc = "Bid."] pub bid: f64,
+    #[doc = "Ask."] pub ask: f64,
+    #[doc = "Mid."] pub mid: f64,
+    #[doc = "Volatility ppm."] pub volatility_ppm: u32,
+    #[doc = "Timestamp ms."] pub timestamp_ms: u64,
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum SensoryError {
+#[doc = "Sensory Error."] pub enum SensoryError {
     #[error("rate limited")]
-    RateLimited,
+    #[doc = "Rate Limited."] RateLimited,
     #[error("exchange error: {0}")]
-    Exchange(String),
+    #[doc = "Exchange."] Exchange(String),
     #[error("configuration error: {0}")]
-    Config(String),
+    #[doc = "Config."] Config(String),
     #[error("timeout")]
-    Timeout,
+    #[doc = "Timeout."] Timeout,
     #[error("source unavailable: {0}")]
-    Unavailable(String),
+    #[doc = "Unavailable."] Unavailable(String),
     #[error("sequence gap: expected {expected}, got {got}")]
-    SequenceGap { expected: u64, got: u64 },
+    #[doc = "Sequence Gap."] SequenceGap { #[doc = "Expected."] expected: u64, #[doc = "Got."] got: u64 },
     #[error("journal append failed: {0}")]
-    Journal(String),
+    #[doc = "Journal."] Journal(String),
     #[error("dual-signature failed: {0}")]
-    Signature(String),
+    #[doc = "Signature."] Signature(String),
     #[error("record sink failed: {0}")]
-    Sink(String),
+    #[doc = "Sink."] Sink(String),
     #[error("operator grant required")]
-    OperatorGrantRequired,
+    #[doc = "Operator Grant Required."] OperatorGrantRequired,
 }
 
 /// Live market data. Implementations must use TLS 1.3 and must honor the
 /// venue's rate-limit headers and sequence numbers.
 pub trait SensorySource: Send + Sync + 'static {
-    fn fetch_order_book(&self, symbol: &str, timeout: Duration) -> Result<OrderBookSnapshot, SensoryError>;
+    #[doc = "Fetch order book."] fn fetch_order_book(&self, symbol: &str, timeout: Duration) -> Result<OrderBookSnapshot, SensoryError>;
 }
 
 /// Hex-encoded hybrid signature (Ed25519 + ML-DSA-65) as produced by the
 /// existing integrity scheme. Plain strings keep this port crypto-free.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HybridSignatureHex {
-    pub ed25519: String,
-    pub ml_dsa_65: String,
+    #[doc = "Ed25519."] pub ed25519: String,
+    #[doc = "Ml dsa 65."] pub ml_dsa_65: String,
 }
 
 /// Signs sensory records with the existing dual-signature scheme. The only
@@ -75,19 +77,19 @@ pub trait DualSigner: Send + Sync + 'static {
 /// `O_APPEND` (or an equivalent store) so prior records cannot be rewritten
 /// through this interface.
 pub trait AppendOnlySink: Send + Sync + 'static {
-    fn append(&self, record: &[u8]) -> Result<(), SensoryError>;
+    #[doc = "Append."] fn append(&self, record: &[u8]) -> Result<(), SensoryError>;
 }
 
 /// Recorded snapshot stream for replay. No live venue is touched on this
 /// path; the same stream must produce the same decisions.
 pub trait ReplaySource: Send + Sync + 'static {
-    fn stream(&self) -> Result<Vec<OrderBookSnapshot>, SensoryError>;
+    #[doc = "Stream."] fn stream(&self) -> Result<Vec<OrderBookSnapshot>, SensoryError>;
 }
 
 /// In-memory recorded stream.
 #[derive(Debug, Clone)]
 pub struct RecordedStream {
-    pub snapshots: Vec<OrderBookSnapshot>,
+    #[doc = "Snapshots."] pub snapshots: Vec<OrderBookSnapshot>,
 }
 
 impl ReplaySource for RecordedStream {
@@ -99,7 +101,7 @@ impl ReplaySource for RecordedStream {
 /// Verifies a frozen artifact (for example a learned-policy model) against
 /// the existing dual-signature keys before it may load.
 pub trait ArtifactVerifier: Send + Sync + 'static {
-    fn verify(&self, msg: &[u8], sig: &HybridSignatureHex) -> Result<(), SensoryError>;
+    #[doc = "Verify."] fn verify(&self, msg: &[u8], sig: &HybridSignatureHex) -> Result<(), SensoryError>;
 }
 
 /// Domain separation prefix for dual-signed sensory records. The first line

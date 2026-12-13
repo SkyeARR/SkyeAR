@@ -3,7 +3,7 @@
 > **Safety-first, open-source crypto research desk — written in Rust.**
 
 > [!WARNING]
-> SkyeAR is experimental research software. Crypto markets are volatile, venues fail, and automated systems misbehave. **This repository is not a connected trading desk.** The `skye` process exits until chain transports are injected; the `mission` process exits before it can run a mission. Nothing here is financial, investment, or legal advice. You are responsible for your own keys, configuration, and compliance.
+> SkyeAR is experimental research software. Crypto markets are volatile, venues fail, and automated systems misbehave. **This repository is not a connected trading desk.** `skye` boots in-memory Solana, Bitcoin, and Ethereum factories, binds the five desk roles, runs one safety-pipeline pass, and exits 0. Those adapters refuse broadcast and execute. No role can send. `mission` exits 2 unless it is a dry run with a manifest and a public key, and even then it only verifies and journals. Nothing here is financial, investment, or legal advice. You are responsible for your own keys, configuration, and compliance.
 
 > [!IMPORTANT]
 > **This tree is unfinished. Not everything is wired up.** If you clone it, expect missing wiring: the modules describe what they are *written* to do once transports and a runner exist. Prices, RPC, signing, and model providers are ports — contracts, not bundled implementations. Verify every command, path, exit code, and default against the tree you actually have, and do not assume this repository is accurate for any tree other than the one it ships with. See [What is not implemented as a running desk](#what-is-not-implemented-as-a-running-desk) for the per-gate breakdown.
@@ -36,7 +36,7 @@ SkyeAR is a Rust workspace split into `domains/`, `ports/`, `adapters/`, and `bi
 
 Three rules run through the tree. Advisory modules propose. Risk constrains. Safety authorizes. A chain adapter runs only a plan that safety has already accepted, and the signer is the only place a key is supposed to live. When a check cannot complete, the desk stops or asks a person — it does not guess.
 
-Two of the three binaries are deliberately incomplete. `skye` exits 2 until chain transports are injected. `mission` exits 2 because no runner or manifest is wired. Only `codebase-watchdog` runs end to end today.
+Two of the three binaries now run a closed check. `skye` boots in-memory Solana, Bitcoin, and Ethereum factories, binds the five desk roles (Assess, Pattern, Reflect, Adaptive, Custom), runs one `safety_pipeline::execute` pass, signs the stored SHA-256 digest with Ed25519 + ML-DSA-65, and exits 0. The same boot calls Welford, one state-space tick, core MCP consciousness assess, a dry-run red-team signal, one evolution cycle that must not apply a parameter, and one flat emotion update. `send_transaction` and `execute` on those adapters still refuse, and `wire(None, …)` still refuses, so nothing is broadcast. The roles emit typed artifacts through `adapters/model/src/desk.rs`. They do not chat, and none of them is the source of truth. Free text is refused by `port_model::untrusted_reason` before a model is called and before an artifact is stored. The charter is in [skye-arr-main/docs/desk-roles.md](skye-arr-main/docs/desk-roles.md). The CWE and dead-code triage is in [skye-arr-main/docs/posture-triage.md](skye-arr-main/docs/posture-triage.md). `mission` runs only with `--dry-run`, `--manifest`, and `--public-key`: it verifies an Ed25519 + ML-DSA-65 manifest, journals, and returns. Any other mode is exit 2. It does not open a sandbox or a chain client. `codebase-watchdog` records and checks a dual-signed tree.
 
 ---
 
@@ -57,13 +57,13 @@ Research prototype. Crates are publish = false. Three of the five rows are inten
     </tr>
     <tr>
       <td><strong><code>skye</code> — the desk</strong></td>
-      <td>Exits <code>2</code>: <code>composition root has no injected chain transports</code>.</td>
-      <td>Not a desk yet.</td>
+      <td>Boots three in-memory chains, binds the five roles, runs one safety-pipeline pass, hybrid-signs the quality-report digest, runs the historical math and MCP facades in memory, and exits 0. Broadcast and execute stay refused. No role can send. The backtest cycle does not apply a parameter.</td>
+      <td>Not a live desk.</td>
     </tr>
     <tr>
       <td><strong><code>mission</code> — the agent</strong></td>
-      <td>Exits <code>2</code>: no runner or manifest is wired after argument parsing.</td>
-      <td>Not a mission yet.</td>
+      <td><code>--dry-run</code> with <code>--manifest</code> and <code>--public-key</code> verifies Ed25519 + ML-DSA-65, journals, and returns. Any other invocation exits 2 before a sandbox or a chain client.</td>
+      <td>Dry run only.</td>
     </tr>
     <tr>
       <td><strong><code>codebase-watchdog</code></strong></td>
@@ -78,13 +78,13 @@ Research prototype. Crates are publish = false. Three of the five rows are inten
   </tbody>
 </table>
 
-A binary that builds is not the same as a binary that works. The two that don't are meant not to, for now. The full per-gate breakdown is in Safety model → What is not implemented as a running desk.
+A binary that builds is not a live venue. `skye` exits 0 after one closed pass. `mission` exits 2 unless the dry-run files are present. Live order routing stays off.
 
 ---
 
 ## Closed in this pass
 
-These checks are in the tree. They do not start a desk. `skye` and `mission` still exit 2.
+These checks are in the tree. They do not turn the closed pass into live order routing. `skye` still exits 0 only after that closed pass. `mission` still exits 2 unless the dry-run files are present.
 
 **Bitcoin does not send without a durable intent.** [Bitcoinchainadapter.rs](skye-arr-main/adapters/chain/src/Bitcoinchainadapter.rs) broadcasts only with a `JournaledBroadcast` token from `commit_intent` or `reconcile`. `execute_raw`, `execute_psbt`, and the HTLC lock, redeem, and refund paths all use it. A retry after a lost journal acknowledgement does not append a second intent and does not send twice. A selector error returns before any RPC send, including the fallback client.
 
@@ -104,49 +104,15 @@ Poisoned mutexes on status and flush paths recover with `into_inner` instead of 
 
 ---
 
-### The desk refuses to start without transports
+### The desk boots a closed pass
 
-`bins/skye/src/main.rs`:
-
-```rust
-fn main() {
-    let code = match compose() {
-        Ok(()) => 0,
-        Err(message) => {
-            eprintln!("[skye] {message}");
-            2
-        }
-    };
-    std::process::exit(code);
-}
-
-match wire(None, None, Vec::new()) {
-    Some(()) => Ok(()),
-    None => Err("composition root has no injected chain transports".into()),
-}
-```
-A successful cargo build -p skye produces a binary that compiles, starts, and exits 2. That is the intended behavior of the composition root today, not a bug.
+`bins/skye` calls `memory::boot` after `lineage`. That loads in-memory Solana, Bitcoin, and Ethereum factories, refuses `send_transaction` and `execute` on them, runs `safety_pipeline::execute` once, binds the five roles, stores one quality report, and hybrid-signs that report's SHA-256 digest. `lineage` runs the historical bootstrap, registry, and integration manager, then Welford, one state-space tick, core MCP, a dry-run red-team pass, one evolution cycle, and one flat emotion update. `wire(None, …)` still returns `None`. A refused composition is not the path `main` takes. SHA-256 alone is the digest. Authenticity of that digest at boot is Ed25519 + ML-DSA-65. The Solana correlation anchor is still FNV-1a and is not that signature.
 
 ---
 
-## The mission CLI parses arguments, then refuses to run
+## The mission CLI dry-runs, or it exits 2
 
-bins/mission/src/main.rs:
-
-```rust
-fn dispatch(
-    request: domain_mission::MissionRequest,
-    runner: Option<&domain_mission::MissionRunner>,
-    manifest: Option<domain_mission::IntegrityManifest>,
-) -> i32 {
-    match (runner, manifest) {
-        (Some(runner), Some(manifest)) => process_exit(runner, request, manifest),
-        _ => domain_mission::ExitDisposition::ConfigurationError as i32,
-    }
-}
-```
-
-The binary accepts <mission_id> <objective> [environment] [executor_provider_id] [observer_provider_id] [--dry-run], builds a MissionRequest, and then exits 2 because no runner or manifest is passed to dispatch.
+`bins/mission` always enters `dry_run::run`. Missing `--dry-run`, `--manifest`, or `--public-key` is exit 2, before a sandbox or a chain client. With all three, the hybrid signature over `codebase-watchdog/baseline/v2` is verified, the run journals, and it returns.
 
 ---
 
@@ -496,55 +462,53 @@ Data enters through ports, passes through four domain layers in order, and leave
 
 **Authority**, from [policy/authority.md](skye-arr-main/policy/authority.md): *advisory modules propose, risk constrains, safety authorizes.* That file does not order a journal write relative to a chain call; the sensory layer does. The journal append must succeed, then the dual-signed record, before an outcome may be offered onward. See [policy/sensory.md](skye-arr-main/policy/sensory.md).
 
-**Dependency rule**, documented in [policy/dependency.md](skye-arr-main/policy/dependency.md): a domain crate does not depend on an adapter. Landlock is named only by `adapters/integrity`. `bins/mission` is the one binary that calls a domain crate, because it is the process that starts the mission. The repository has a Landlock lane proof workflow at [.github/workflows/landlock-lanes.yml](.github/workflows/landlock-lanes.yml).
+**Dependency rule**, documented in [policy/dependency.md](skye-arr-main/policy/dependency.md): a domain crate does not depend on an adapter. Landlock is named only by `adapters/integrity`. `bins/mission` calls `domain-mission`. `bins/skye` calls `domain-safety::safety_pipeline` and constructs adapters. The workflows in this tree are [boundaries.yml](.github/workflows/boundaries.yml) and [codeql.yml](.github/workflows/codeql.yml). There is no `landlock-lanes.yml`.
 
 The workspace has 30 members, including `domains/*`, `ports/*`, `adapters/*`, `adapters/integrity/landlock-abi`, and `bins/{skye,integrity,mission}`. The manifest enforces `unsafe_code = "forbid"` workspace-wide.
 
 ---
 
-### What is not implemented as a running desk
-
-Five pieces of the safety model exist in code but are not reachable from the shipping binaries.
+### What is not a live desk
 
 <table>
   <thead>
-    <tr><th>Piece</th><th>Where it lives</th><th>What the binary does today</th><th>Why it is inert</th></tr>
+    <tr><th>Piece</th><th>Where it lives</th><th>What the binary does today</th><th>Why it is not live</th></tr>
   </thead>
   <tbody>
     <tr>
       <td><strong>Chain transports</strong></td>
       <td><code>bins/skye</code></td>
-      <td>Exits 2 with <code>composition root has no injected chain transports</code>.</td>
-      <td>The composition root constructs no adapter.</td>
+      <td>In-memory factories run one authorized pass and exit 0.</td>
+      <td><code>send_transaction</code> and <code>execute</code> refuse. No role is given a send.</td>
     </tr>
     <tr>
-      <td><strong>Operator lock, dual-signed manifest, two distinct model providers</strong></td>
-      <td><code>domains/mission</code></td>
-      <td>Exits 2 with <code>ConfigurationError</code> after parsing arguments.</td>
-      <td>The rules exist on <code>MissionRunner</code>; the binary never builds a runner or a manifest.</td>
+      <td><strong>Five roles</strong></td>
+      <td><code>adapters/model/src/desk.rs</code></td>
+      <td>Boot stores one quality report and refuses live capital.</td>
+      <td>Artifacts are committed and held. They are not orders. See <a href="skye-arr-main/docs/desk-roles.md">desk-roles.md</a>.</td>
     </tr>
     <tr>
-      <td><strong>Dry run</strong></td>
-      <td><code>MissionRequest.dry_run</code></td>
-      <td>Not reachable.</td>
-      <td>A runner mode, not a bypass. The shipping binary never reaches the runner.</td>
+      <td><strong>Mission</strong></td>
+      <td><code>bins/mission</code></td>
+      <td>Dry run with a dual-signed manifest journals and returns. Anything else exits 2.</td>
+      <td>No sandbox and no chain client on that path.</td>
     </tr>
     <tr>
       <td><strong>Post-quantum seal</strong></td>
-      <td><code>adapters/observe</code> (<code>CorePqVerifier</code>)</td>
-      <td>A failed seal forces a failed report.</td>
-      <td>The dashboard is not started by <code>bins/skye</code>.</td>
+      <td><code>adapters/integrity</code> and the mission dry run</td>
+      <td>Ed25519 + ML-DSA-65 over <code>codebase-watchdog/baseline/v2</code>.</td>
+      <td><code>core_pq_adapter</code> verifies Ed25519 + ML-DSA-65 seals. <code>skye</code> runs that check as a self-test through the historical bootstrap and does not start the dashboard. A self-test is not an operator baseline. The desk digest is SHA-256, then the same hybrid scheme over those 32 bytes (<code>sign_sha256_hybrid</code>).</td>
     </tr>
     <tr>
       <td><strong>Landlock + seccomp</strong></td>
       <td><code>adapters/integrity</code></td>
-      <td>Active only for <code>check</code> and <code>watch</code>.</td>
-      <td>Runs after the lock is held and the public keys are loaded. <code>keygen</code>, <code>trap</code>, and <code>baseline</code> are not sandboxed.</td>
+      <td>Active for <code>check</code> and <code>watch</code>.</td>
+      <td><code>keygen</code>, <code>trap</code>, and <code>baseline</code> are not sandboxed. <code>check</code> does not require <code>FS_APPEND_FL</code>.</td>
     </tr>
   </tbody>
 </table>
 
-There is no switch in this repository that turns those gates off.
+There is no switch in this repository that turns broadcast on.
 
 ---
 
@@ -556,7 +520,7 @@ There is no switch in this repository that turns those gates off.
 · Cargo.
 · Linux kernel with Landlock ABI v6 (Linux 6.12) if you intend to run codebase-watchdog check or watch. keygen, trap, and baseline are not sandboxed. A kernel that cannot enforce the ruleset exits; it does not run the check unconfined.
 
-No market-data vendor is bundled. Until a transport is injected, skye will not stay up.
+No market-data vendor is bundled. `skye` does not stay up, and it does not broadcast.
 
 ## Build, test, lint
 
@@ -571,19 +535,18 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo fmt --all --check
 ```
 
-The repository includes a Landlock lane proof workflow at .github/workflows/landlock-lanes.yml. There is no separate boundaries.yml or CodeQL workflow file in .github/workflows/.
+The workflows in `.github/workflows/` are `boundaries.yml` (dependency boundaries and the integrity baseline) and `codeql.yml`. There is no `landlock-lanes.yml`. `cargo clippy -- -D warnings` is not claimed clean: `unwrap_used`, `expect_used`, and `panic` are denied and this tree still has call sites.
 
 ## Run
 
 ```sh
-# Desk composition root. Exits 2 until chain transports are injected.
+# Closed desk pass. Exits 0. Does not broadcast.
 cargo run -p skye
 
-# Mission CLI. Parses arguments, then exits 2 because no runner or manifest is wired.
-# Arguments: <mission_id> <objective> [environment] [executor_provider_id] [observer_provider_id] [--dry-run]
-cargo run -p mission -- demo "describe the book" operator
+# Dry run only. Without --dry-run, --manifest, and --public-key this exits 2.
+cargo run -p mission -- demo "describe the book" operator --dry-run --manifest path --public-key path
 
-# Tree watcher. This binary does run. --help lists the subcommands.
+# Tree watcher.
 cargo run -p integrity --bin codebase-watchdog -- --help
 ```
 
@@ -705,7 +668,7 @@ Commands below are run from `skye-arr-main/`.
     <tr><td>Looking without changing anything</td><td><code>domains/observe/src/passive_auditor_engine.rs</code>, <code>auditor.rs</code></td></tr>
     <tr><td>Prices, replay, continuity</td><td><code>domains/observe/src/poracle.rs</code>, <code>replay.rs</code>, <code>continuity_store.rs</code></td></tr>
     <tr><td>The API</td><td><code>domains/gateway/src/skyear_api.rs</code></td></tr>
-    <tr><td>Post-quantum dashboard check</td><td><code>adapters/observe/src/core_pq_adapter.rs</code></td></tr>
+    <tr><td>Post-quantum check</td><td><code>adapters/observe/src/core_pq_adapter.rs</code> implements <code>port_safety::PqcVerifier</code> with Ed25519 + ML-DSA-65. The dashboard joins that port through <code>PortPqcVerifier</code> in <code>domains/observe/src/skye_ar_dashboard.rs</code>. <code>skye</code> runs a self-test from <code>bins/skye/src/main.rs</code> and does not start the dashboard. <code>sign_sha256_hybrid</code> in <code>adapters/integrity/src/crypto.rs</code> signs a SHA-256 digest with the same two algorithms. SHA-256 is the digest, not the signature.</td></tr>
     <tr><td>Sensory pipeline</td><td><code>domains/sensory</code>, <code>adapters/sensory</code>, <code>policy/sensory.md</code></td></tr>
   </tbody>
 </table>
@@ -744,3 +707,6 @@ Live trading is not enabled by the binaries in this tree. A fork that injects tr
 
 > ## License
 Apache License 2.0. See LICENSE.
+
+
+Posture: skye exits 0 after an in-memory pass. It does not open a venue. SHA-256 on a stored desk artifact is the digest; Ed25519 + ML-DSA-65 over that digest is the boot signature. Clippy -D warnings is not clean. A self-test is not an operator baseline.

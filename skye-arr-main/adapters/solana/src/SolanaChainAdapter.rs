@@ -26,6 +26,8 @@
 //! bounded emergency queue. The original slot anchor included local monotonic time,
 //! making it unreproducible; this rewrite anchors deterministic payload digest and
 //! slot while recording monotonic time separately. Shutdown is terminal/idempotent.
+//!
+//! Posture: A caller that supplies an RPC client can broadcast and can submit a Jito bundle. skye does not construct this adapter. deterministic_anchor is FNV-1a, a correlation id, not a signature. The historical module name stays.
 
 use std::collections::VecDeque;
 use std::error::Error;
@@ -33,25 +35,25 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: &str = "1.0-rust";
-pub const LAMPORTS_PER_SOL: u64 = 1_000_000_000;
+#[doc = "SCHEMA VERSION."] pub const SCHEMA_VERSION: &str = "1.0-rust";
+#[doc = "LAMPORTS PER SOL."] pub const LAMPORTS_PER_SOL: u64 = 1_000_000_000;
 
 #[derive(Clone, Debug)]
-pub struct SolanaConfig {
-    pub rpc_timeout: Duration,
-    pub bundle_timeout: Duration,
-    pub journal_timeout: Duration,
-    pub tip_cache_ttl: Duration,
-    pub base_tip_lamports: u64,
-    pub tip_escalation_lamports: u64,
-    pub max_tip_lamports: u64,
-    pub fallback_fee_lamports: u64,
-    pub max_transactions_per_bundle: usize,
-    pub max_transaction_bytes: usize,
-    pub max_bundle_bytes: usize,
-    pub max_tip_accounts: usize,
-    pub max_emergency_events: usize,
-    pub max_identifier_len: usize,
+#[doc = "Solana Config."] pub struct SolanaConfig {
+    #[doc = "Rpc timeout."] pub rpc_timeout: Duration,
+    #[doc = "Bundle timeout."] pub bundle_timeout: Duration,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Tip cache ttl."] pub tip_cache_ttl: Duration,
+    #[doc = "Base tip lamports."] pub base_tip_lamports: u64,
+    #[doc = "Tip escalation lamports."] pub tip_escalation_lamports: u64,
+    #[doc = "Max tip lamports."] pub max_tip_lamports: u64,
+    #[doc = "Fallback fee lamports."] pub fallback_fee_lamports: u64,
+    #[doc = "Max transactions per bundle."] pub max_transactions_per_bundle: usize,
+    #[doc = "Max transaction bytes."] pub max_transaction_bytes: usize,
+    #[doc = "Max bundle bytes."] pub max_bundle_bytes: usize,
+    #[doc = "Max tip accounts."] pub max_tip_accounts: usize,
+    #[doc = "Max emergency events."] pub max_emergency_events: usize,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for SolanaConfig {
     fn default() -> Self {
@@ -92,14 +94,14 @@ impl SolanaConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput, InvalidAddress, InvalidResponse, Unsupported, Rpc, Jito,
-    Signing, Timeout, Persistence, Capacity, ShuttingDown, Poisoned,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput, #[doc = "Invalid Address."] InvalidAddress, #[doc = "Invalid Response."] InvalidResponse, #[doc = "Unsupported."] Unsupported, #[doc = "Rpc."] Rpc, #[doc = "Jito."] Jito,
+    #[doc = "Signing."] Signing, #[doc = "Timeout."] Timeout, #[doc = "Persistence."] Persistence, #[doc = "Capacity."] Capacity, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned,
 }
 #[derive(Clone, Debug)]
-pub struct SolanaError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+#[doc = "Solana Error."] pub struct SolanaError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
 impl SolanaError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(char_boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -116,128 +118,128 @@ impl fmt::Display for SolanaError {
 impl Error for SolanaError {}
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub struct SolanaAddress(String);
+#[doc = "Solana Address."] pub struct SolanaAddress(String);
 impl SolanaAddress {
-    pub fn as_str(&self) -> &str { &self.0 }
+    #[doc = "As str."] pub fn as_str(&self) -> &str { &self.0 }
 }
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub struct Signature(String);
+#[doc = "Signature."] pub struct Signature(String);
 impl Signature {
-    pub fn parse(value: impl Into<String>) -> Result<Self, SolanaError> {
+    #[doc = "Parse."] pub fn parse(value: impl Into<String>) -> Result<Self, SolanaError> {
         let value = value.into();
         validate_base58(&value, 64, 96)?;
         Ok(Self(value))
     }
-    pub fn as_str(&self) -> &str { &self.0 }
+    #[doc = "As str."] pub fn as_str(&self) -> &str { &self.0 }
 }
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub struct BundleId(String);
+#[doc = "Bundle Id."] pub struct BundleId(String);
 impl BundleId {
-    pub fn parse(value: impl Into<String>, max: usize) -> Result<Self, SolanaError> {
+    #[doc = "Parse."] pub fn parse(value: impl Into<String>, max: usize) -> Result<Self, SolanaError> {
         let value = value.into();
         validate_identifier(&value, max)?;
         Ok(Self(value))
     }
-    pub fn as_str(&self) -> &str { &self.0 }
+    #[doc = "As str."] pub fn as_str(&self) -> &str { &self.0 }
 }
 #[derive(Clone, Debug)]
-pub struct SerializedTransaction(Vec<u8>);
+#[doc = "Serialized Transaction."] pub struct SerializedTransaction(Vec<u8>);
 impl SerializedTransaction {
-    pub fn new(bytes: Vec<u8>, max: usize) -> Result<Self, SolanaError> {
+    #[doc = "New."] pub fn new(bytes: Vec<u8>, max: usize) -> Result<Self, SolanaError> {
         if bytes.is_empty() || bytes.len() > max {
             return Err(SolanaError::invalid("serialized transaction size is invalid"));
         }
         Ok(Self(bytes))
     }
-    pub fn as_bytes(&self) -> &[u8] { &self.0 }
+    #[doc = "As bytes."] pub fn as_bytes(&self) -> &[u8] { &self.0 }
 }
 
-pub trait AddressCodec: Send + Sync + 'static {
-    fn normalize(&self, value: &str) -> Result<SolanaAddress, SolanaError>;
+#[doc = "Contract for address codec."] pub trait AddressCodec: Send + Sync + 'static {
+    #[doc = "Normalize."] fn normalize(&self, value: &str) -> Result<SolanaAddress, SolanaError>;
 }
 #[derive(Clone, Debug)]
-pub struct RpcFeeEstimate { pub lamports: u64 }
-pub trait SolanaRpc: Send + Sync + 'static {
-    fn send_transaction(&self, tx: &SerializedTransaction, timeout: Duration)
+#[doc = "Rpc Fee Estimate."] pub struct RpcFeeEstimate { #[doc = "Lamports."] pub lamports: u64 }
+#[doc = "Contract for solana rpc."] pub trait SolanaRpc: Send + Sync + 'static {
+    #[doc = "Send transaction."] fn send_transaction(&self, tx: &SerializedTransaction, timeout: Duration)
         -> Result<Signature, SolanaError>;
-    fn latest_blockhash(&self, timeout: Duration) -> Result<String, SolanaError>;
-    fn health(&self, timeout: Duration) -> Result<(), SolanaError>;
-    fn estimate_fee(&self, tx: Option<&SerializedTransaction>, timeout: Duration)
+    #[doc = "Latest blockhash."] fn latest_blockhash(&self, timeout: Duration) -> Result<String, SolanaError>;
+    #[doc = "Health."] fn health(&self, timeout: Duration) -> Result<(), SolanaError>;
+    #[doc = "Estimate fee."] fn estimate_fee(&self, tx: Option<&SerializedTransaction>, timeout: Duration)
         -> Result<RpcFeeEstimate, SolanaError>;
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum EndpointFailure { Timeout, Http, Rpc, InvalidResponse }
-pub trait RpcSelector: Send + Sync + 'static {
-    fn select_for_execution(&self, chain: &str) -> Result<Arc<dyn SolanaRpc>, SolanaError>;
-    fn mark_failure(&self, chain: &str, cause: EndpointFailure);
+#[doc = "Endpoint Failure."] pub enum EndpointFailure { #[doc = "Timeout."] Timeout, #[doc = "Http."] Http, #[doc = "Rpc."] Rpc, #[doc = "Invalid Response."] InvalidResponse }
+#[doc = "Contract for rpc selector."] pub trait RpcSelector: Send + Sync + 'static {
+    #[doc = "Select for execution."] fn select_for_execution(&self, chain: &str) -> Result<Arc<dyn SolanaRpc>, SolanaError>;
+    #[doc = "Mark failure."] fn mark_failure(&self, chain: &str, cause: EndpointFailure);
 }
 
-pub trait SecureRandom: Send + Sync + 'static {
-    fn uniform_index(&self, upper_exclusive: usize) -> Result<usize, SolanaError>;
+#[doc = "Contract for secure random."] pub trait SecureRandom: Send + Sync + 'static {
+    #[doc = "Uniform index."] fn uniform_index(&self, upper_exclusive: usize) -> Result<usize, SolanaError>;
 }
-pub trait TipAccountProvider: Send + Sync + 'static {
-    fn fetch_tip_accounts(&self, timeout: Duration) -> Result<Vec<String>, SolanaError>;
+#[doc = "Contract for tip account provider."] pub trait TipAccountProvider: Send + Sync + 'static {
+    #[doc = "Fetch tip accounts."] fn fetch_tip_accounts(&self, timeout: Duration) -> Result<Vec<String>, SolanaError>;
 }
-pub trait TipTransactionSigner: Send + Sync + 'static {
+#[doc = "Contract for tip transaction signer."] pub trait TipTransactionSigner: Send + Sync + 'static {
     /// Signing material stays inside the signer implementation.
     fn build_signed_tip_transaction(&self, account: &SolanaAddress, lamports: u64,
         recent_blockhash: &str, timeout: Duration) -> Result<SerializedTransaction, SolanaError>;
 }
-pub trait JitoClient: Send + Sync + 'static {
-    fn send_bundle(&self, transactions: &[SerializedTransaction], timeout: Duration)
+#[doc = "Contract for jito client."] pub trait JitoClient: Send + Sync + 'static {
+    #[doc = "Send bundle."] fn send_bundle(&self, transactions: &[SerializedTransaction], timeout: Duration)
         -> Result<BundleId, SolanaError>;
 }
-pub trait TransactionReconstructor: Send + Sync + 'static {
-    fn reconstruct(&self, input: &[u8], timeout: Duration)
+#[doc = "Contract for transaction reconstructor."] pub trait TransactionReconstructor: Send + Sync + 'static {
+    #[doc = "Reconstruct."] fn reconstruct(&self, input: &[u8], timeout: Duration)
         -> Result<SerializedTransaction, SolanaError>;
 }
 
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    TransactionIntent { bytes: usize, correlation_id: Option<String>, wall_ms: u64, mono_ms: u64 },
-    BundleIntent { count: usize, total_bytes: usize, tip_lamports: u64,
-        tip_account: Option<String>, correlation_id: Option<String>, wall_ms: u64, mono_ms: u64 },
-    BroadcastCompleted { signature: String, latency_ms: u64, wall_ms: u64, mono_ms: u64 },
-    BundleCompleted { bundle_id: String, latency_ms: u64, wall_ms: u64, mono_ms: u64 },
-    TipFailure { correlation_id: Option<String>, wall_ms: u64, mono_ms: u64 },
-    Flush { emergency_depth: usize, wall_ms: u64, mono_ms: u64 },
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Transaction Intent."] TransactionIntent { #[doc = "Bytes."] bytes: usize, #[doc = "Correlation id."] correlation_id: Option<String>, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Bundle Intent."] BundleIntent { #[doc = "Count."] count: usize, #[doc = "Total bytes."] total_bytes: usize, #[doc = "Tip lamports."] tip_lamports: u64,
+        #[doc = "Tip account."] tip_account: Option<String>, #[doc = "Correlation id."] correlation_id: Option<String>, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Broadcast Completed."] BroadcastCompleted { #[doc = "Signature."] signature: String, #[doc = "Latency ms."] latency_ms: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Bundle Completed."] BundleCompleted { #[doc = "Bundle id."] bundle_id: String, #[doc = "Latency ms."] latency_ms: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Tip Failure."] TipFailure { #[doc = "Correlation id."] correlation_id: Option<String>, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Flush."] Flush { #[doc = "Emergency depth."] emergency_depth: usize, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
 }
-pub trait Journal: Send + Sync + 'static {
-    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), SolanaError>;
-    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), SolanaError>;
+    #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
         -> Result<(), SolanaError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct TransactionReceipt {
-    pub signature: Signature, pub chain: &'static str, pub status: &'static str,
-    pub latency_ms: u64,
+#[doc = "Transaction Receipt."] pub struct TransactionReceipt {
+    #[doc = "Signature."] pub signature: Signature, #[doc = "Chain."] pub chain: &'static str, #[doc = "Status."] pub status: &'static str,
+    #[doc = "Latency ms."] pub latency_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub struct BundleReceipt {
-    pub bundle_id: BundleId, pub chain: &'static str, pub status: &'static str,
-    pub latency_ms: u64, pub correlation_id: Option<String>,
-    pub tip_lamports: u64, pub tip_account: Option<SolanaAddress>,
+#[doc = "Bundle Receipt."] pub struct BundleReceipt {
+    #[doc = "Bundle id."] pub bundle_id: BundleId, #[doc = "Chain."] pub chain: &'static str, #[doc = "Status."] pub status: &'static str,
+    #[doc = "Latency ms."] pub latency_ms: u64, #[doc = "Correlation id."] pub correlation_id: Option<String>,
+    #[doc = "Tip lamports."] pub tip_lamports: u64, #[doc = "Tip account."] pub tip_account: Option<SolanaAddress>,
 }
 #[derive(Clone, Debug)]
-pub struct FeeEstimate {
-    pub fee_lamports: u64, pub confidence: &'static str, pub strategy: &'static str,
+#[doc = "Fee Estimate."] pub struct FeeEstimate {
+    #[doc = "Fee lamports."] pub fee_lamports: u64, #[doc = "Confidence."] pub confidence: &'static str, #[doc = "Strategy."] pub strategy: &'static str,
 }
 #[derive(Clone, Debug)]
-pub struct MevStrategy {
-    pub strategy: &'static str, pub tip_lamports: u64,
-    pub pressure_multiplier_milli: u32, pub routing_preference: &'static str,
-    pub slot_anchor: String, pub slot: u64, pub monotonic_ms: u64,
+#[doc = "Mev Strategy."] pub struct MevStrategy {
+    #[doc = "Strategy."] pub strategy: &'static str, #[doc = "Tip lamports."] pub tip_lamports: u64,
+    #[doc = "Pressure multiplier milli."] pub pressure_multiplier_milli: u32, #[doc = "Routing preference."] pub routing_preference: &'static str,
+    #[doc = "Slot anchor."] pub slot_anchor: String, #[doc = "Slot anchor."] pub slot: u64, #[doc = "Monotonic ms."] pub monotonic_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub struct Capabilities {
-    pub svm: bool, pub jito: bool, pub tpu: bool,
+#[doc = "Capabilities."] pub struct Capabilities {
+    #[doc = "Svm."] pub svm: bool, #[doc = "Jito."] pub jito: bool, #[doc = "Tpu."] pub tpu: bool,
 }
 #[derive(Clone, Debug)]
-pub struct AdapterStatus {
-    pub component: &'static str, pub version: &'static str, pub chain: &'static str,
-    pub healthy: bool, pub jito_bundle_capable: bool, pub shutting_down: bool,
-    pub emergency_depth: usize, pub uptime_ms: u64, pub wall_clock_ms: u64,
+#[doc = "Adapter Status."] pub struct AdapterStatus {
+    #[doc = "Component."] pub component: &'static str, #[doc = "Version."] pub version: &'static str, #[doc = "Chain."] pub chain: &'static str,
+    #[doc = "Healthy."] pub healthy: bool, #[doc = "Jito bundle capable."] pub jito_bundle_capable: bool, #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Emergency depth."] pub emergency_depth: usize, #[doc = "Uptime ms."] pub uptime_ms: u64, #[doc = "Wall clock ms."] pub wall_clock_ms: u64,
 }
 
 struct TipCache { accounts: Vec<SolanaAddress>, written: Option<Instant> }
@@ -250,7 +252,7 @@ struct State {
     tip_cache: TipCache,
 }
 
-pub struct SolanaChainAdapter<R, S, A, T, K, J, Q>
+#[doc = "Solana Chain Adapter."] pub struct SolanaChainAdapter<R, S, A, T, K, J, Q>
 where
     R: SolanaRpc, S: RpcSelector, A: AddressCodec, T: TipAccountProvider,
     K: TipTransactionSigner, J: Journal, Q: SecureRandom,
@@ -267,7 +269,7 @@ where
     R: SolanaRpc, S: RpcSelector, A: AddressCodec, T: TipAccountProvider,
     K: TipTransactionSigner, J: Journal, Q: SecureRandom,
 {
-    pub fn new(fallback_rpc: Arc<R>, selector: Arc<S>, addresses: Arc<A>, tips: Arc<T>,
+    #[doc = "New."] pub fn new(fallback_rpc: Arc<R>, selector: Arc<S>, addresses: Arc<A>, tips: Arc<T>,
         signer: Option<Arc<K>>, jito: Option<Arc<dyn JitoClient>>,
         reconstructor: Option<Arc<dyn TransactionReconstructor>>, journal: Arc<J>,
         random: Arc<Q>, config: SolanaConfig) -> Result<Self, SolanaError>
@@ -280,17 +282,17 @@ where
             started: Instant::now() })
     }
 
-    pub fn chain_id(&self) -> &'static str { "solana" }
-    pub fn native_symbol(&self) -> &'static str { "SOL" }
-    pub fn native_decimals(&self) -> u8 { 9 }
-    pub fn capabilities(&self) -> Capabilities {
+    #[doc = "Chain id."] pub fn chain_id(&self) -> &'static str { "solana" }
+    #[doc = "Native symbol."] pub fn native_symbol(&self) -> &'static str { "SOL" }
+    #[doc = "Native decimals."] pub fn native_decimals(&self) -> u8 { 9 }
+    #[doc = "Capabilities."] pub fn capabilities(&self) -> Capabilities {
         Capabilities { svm: true, jito: self.jito.is_some(), tpu: false }
     }
-    pub fn normalize_address(&self, value: &str) -> Result<SolanaAddress, SolanaError> {
+    #[doc = "Normalize address."] pub fn normalize_address(&self, value: &str) -> Result<SolanaAddress, SolanaError> {
         self.addresses.normalize(value.trim())
     }
 
-    pub fn execute_transaction(&self, tx: SerializedTransaction,
+    #[doc = "Execute transaction."] pub fn execute_transaction(&self, tx: SerializedTransaction,
         correlation_id: Option<&str>) -> Result<TransactionReceipt, SolanaError>
     {
         self.ensure_running()?;
@@ -315,7 +317,7 @@ where
         Ok(TransactionReceipt { signature, chain: "solana", status: "broadcast", latency_ms: latency })
     }
 
-    pub fn send_bundle(&self, user_transactions: Vec<SerializedTransaction>,
+    #[doc = "Send bundle."] pub fn send_bundle(&self, user_transactions: Vec<SerializedTransaction>,
         options: BundleOptions) -> Result<BundleReceipt, SolanaError>
     {
         self.ensure_running()?;
@@ -365,17 +367,15 @@ where
         let rpc = self.selector.select_for_execution("solana")?;
         let value = rpc.estimate_fee(tx, self.config.rpc_timeout)?;
         if value.lamports == 0 {
-            return Err(SolanaError::new(ErrorKind::Rpc, "fee estimate is empty", false));
-        }
+            return Err(SolanaError::new(ErrorKind::Rpc, "fee estimate is empty", false));        }
         Ok(FeeEstimate { fee_lamports: value.lamports, confidence: "rpc", strategy: "priority-fee" })
     }
 
     pub fn health(&self) -> Result<(), SolanaError> {
         let rpc = self.selector.select_for_execution("solana")?;
-        rpc.health(self.config.rpc_timeout)
-    }
+        rpc.health(self.config.rpc_timeout)    }
 
-    pub fn mev_strategy(&self, asset_identifier: &str, slot: u64, attempt: u32,
+    #[doc = "Mev strategy."] pub fn mev_strategy(&self, asset_identifier: &str, slot: u64, attempt: u32,
         high_pressure: bool) -> Result<MevStrategy, SolanaError>
     {
         validate_identifier(asset_identifier, self.config.max_identifier_len)?;
@@ -387,7 +387,7 @@ where
             monotonic_ms: millis(self.started.elapsed()) })
     }
 
-    pub fn reconstruct_transaction(&self, input: &[u8])
+    #[doc = "Reconstruct transaction."] pub fn reconstruct_transaction(&self, input: &[u8])
         -> Result<SerializedTransaction, SolanaError>
     {
         if input.is_empty() || input.len() > self.config.max_bundle_bytes {
@@ -398,7 +398,7 @@ where
             .reconstruct(input, self.config.rpc_timeout)
     }
 
-    pub fn status(&self) -> AdapterStatus {
+    #[doc = "Status."] pub fn status(&self) -> AdapterStatus {
         let state = match self.state.lock() { Ok(v) => v, Err(e) => e.into_inner() };
         AdapterStatus { component: "SolanaChainAdapter", version: SCHEMA_VERSION,
             chain: "solana", healthy: state.healthy && !state.shutting_down,
@@ -407,7 +407,7 @@ where
             uptime_ms: millis(self.started.elapsed()), wall_clock_ms: unix_ms() }
     }
 
-    pub fn flush(&self) -> Result<(), SolanaError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), SolanaError> {
         {
             let mut state = self.state.lock().map_err(poison)?;
             while state.flush_in_progress && !state.flushed {
@@ -495,16 +495,17 @@ where
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct BundleOptions {
-    pub correlation_id: Option<String>,
-    pub attempt: u32,
-    pub tip_lamports: Option<u64>,
-    pub require_tip: bool,
+#[doc = "Bundle Options."] pub struct BundleOptions {
+    #[doc = "Correlation id."] pub correlation_id: Option<String>,
+    #[doc = "Attempt."] pub attempt: u32,
+    #[doc = "Tip lamports."] pub tip_lamports: Option<u64>,
+    #[doc = "Require tip."] pub require_tip: bool,
 }
 
 fn deterministic_anchor(payload: &[u8], slot: u64) -> String {
-    // Stable FNV-1a commitment for std-only portability. Replace with SHA-256 in
-    // the concrete integration if cryptographic collision resistance is required.
+    // Correlation id only. FNV-1a, not SHA-256, and not an Ed25519+ML-DSA-65
+    // signature. Collision resistance is not claimed. Desk authenticity is
+    // `sign_sha256_hybrid` at the composition root, not this anchor.
     let mut hash = 0xcbf29ce484222325_u64;
     for byte in b"sol|".iter().chain(payload).chain(slot.to_le_bytes().iter()) {
         hash ^= u64::from(*byte);

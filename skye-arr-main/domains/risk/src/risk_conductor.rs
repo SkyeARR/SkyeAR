@@ -3,6 +3,8 @@
 //! Aggregates fail-safe equity snapshots from registered execution ports, enforces
 //! global drawdown protection and per-domain exposure limits, journals before halt,
 //! broadcasts idempotent halt commands, and persists state atomically through ports.
+//!
+//! Posture: Global risk decision from injected inputs. A pass is not a send. skye does not call it. Failure should stop the caller, not guess.
 
 use std::collections::{BTreeMap, HashMap};
 use std::error::Error;
@@ -10,21 +12,21 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "2.0-rust";
-pub const PPM_SCALE: i64 = 1_000_000;
+#[doc = "VERSION."] pub const VERSION: &str = "2.0-rust";
+#[doc = "PPM SCALE."] pub const PPM_SCALE: i64 = 1_000_000;
 
 #[derive(Clone, Debug)]
-pub struct RiskPolicy {
-    pub initial_capital_atomic: u128,
-    pub global_drawdown_limit_ppm: i64,
-    pub maximum_domain_exposure_ppm: i64,
-    pub minimum_snapshots_before_halt: u64,
-    pub snapshot_timeout: Duration,
-    pub maximum_snapshot_age: Duration,
-    pub journal_timeout: Duration,
-    pub persistence_timeout: Duration,
-    pub maximum_ports: usize,
-    pub max_identifier_len: usize,
+#[doc = "Risk Policy."] pub struct RiskPolicy {
+    #[doc = "Initial capital atomic."] pub initial_capital_atomic: u128,
+    #[doc = "Global drawdown limit ppm."] pub global_drawdown_limit_ppm: i64,
+    #[doc = "Maximum domain exposure ppm."] pub maximum_domain_exposure_ppm: i64,
+    #[doc = "Minimum snapshots before halt."] pub minimum_snapshots_before_halt: u64,
+    #[doc = "Snapshot timeout."] pub snapshot_timeout: Duration,
+    #[doc = "Maximum snapshot age."] pub maximum_snapshot_age: Duration,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Persistence timeout."] pub persistence_timeout: Duration,
+    #[doc = "Maximum ports."] pub maximum_ports: usize,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for RiskPolicy {
     fn default() -> Self {
@@ -62,14 +64,14 @@ impl RiskPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput, Snapshot, GlobalHalt, Exposure, Persistence,
-    Capacity, ShuttingDown, Poisoned,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput, #[doc = "Snapshot."] Snapshot, #[doc = "Global Halt."] GlobalHalt, #[doc = "Exposure."] Exposure, #[doc = "Persistence."] Persistence,
+    #[doc = "Capacity."] Capacity, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned,
 }
 #[derive(Clone, Debug)]
-pub struct RiskError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+#[doc = "Risk Error."] pub struct RiskError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
 impl RiskError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         Self { kind, message: bounded(message.into(), 512), retryable }
     }
     fn invalid(message: impl Into<String>) -> Self {
@@ -84,24 +86,24 @@ impl fmt::Display for RiskError {
 impl Error for RiskError {}
 
 #[derive(Clone, Debug)]
-pub struct EquitySnapshot {
-    pub domain_id: String,
-    pub equity_atomic: u128,
-    pub observed_wall_ms: u64,
+#[doc = "Equity Snapshot."] pub struct EquitySnapshot {
+    #[doc = "Domain id."] pub domain_id: String,
+    #[doc = "Equity atomic."] pub equity_atomic: u128,
+    #[doc = "Observed wall ms."] pub observed_wall_ms: u64,
 }
-pub trait RiskPort: Send + Sync + 'static {
-    fn snapshot(&self, timeout: Duration) -> Result<EquitySnapshot, RiskError>;
-    fn halt(&self, reason: &str) -> Result<(), RiskError>;
+#[doc = "Contract for risk port."] pub trait RiskPort: Send + Sync + 'static {
+    #[doc = "Snapshot."] fn snapshot(&self, timeout: Duration) -> Result<EquitySnapshot, RiskError>;
+    #[doc = "Halt."] fn halt(&self, reason: &str) -> Result<(), RiskError>;
 }
-pub trait TradeInvariantPort: Send + Sync + 'static {
-    fn set_global_halt(&self, halted: bool, reason: &str) -> Result<(), RiskError>;
+#[doc = "Contract for trade invariant port."] pub trait TradeInvariantPort: Send + Sync + 'static {
+    #[doc = "Set global halt."] fn set_global_halt(&self, halted: bool, reason: &str) -> Result<(), RiskError>;
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct OnlineMoments {
-    pub count: u64,
-    pub mean_atomic: i128,
-    pub m2_atomic_squared: u128,
+#[doc = "Online Moments."] pub struct OnlineMoments {
+    #[doc = "Count."] pub count: u64,
+    #[doc = "Mean atomic."] pub mean_atomic: i128,
+    #[doc = "M2 atomic squared."] pub m2_atomic_squared: u128,
 }
 impl OnlineMoments {
     fn push(&mut self, value: u128) {
@@ -114,77 +116,77 @@ impl OnlineMoments {
         self.m2_atomic_squared = self.m2_atomic_squared.saturating_add(
             delta.saturating_mul(delta2).unsigned_abs());
     }
-    pub fn variance_atomic_squared(&self) -> u128 {
+    #[doc = "Variance atomic squared."] pub fn variance_atomic_squared(&self) -> u128 {
         if self.count < 2 { 0 } else { self.m2_atomic_squared / u128::from(self.count - 1) }
     }
 }
 
 #[derive(Clone, Debug)]
-pub struct StoredRiskState {
-    pub version: &'static str,
-    pub halted: bool,
-    pub halted_wall_ms: Option<u64>,
-    pub halt_drawdown_ppm: i64,
-    pub peak_equity_atomic: u128,
-    pub initial_capital_atomic: u128,
-    pub snapshot_count: u64,
-    pub saved_wall_ms: u64,
+#[doc = "Stored Risk State."] pub struct StoredRiskState {
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Halted."] pub halted: bool,
+    #[doc = "Halted wall ms."] pub halted_wall_ms: Option<u64>,
+    #[doc = "Halt drawdown ppm."] pub halt_drawdown_ppm: i64,
+    #[doc = "Peak equity atomic."] pub peak_equity_atomic: u128,
+    #[doc = "Initial capital atomic."] pub initial_capital_atomic: u128,
+    #[doc = "Snapshot count."] pub snapshot_count: u64,
+    #[doc = "Saved wall ms."] pub saved_wall_ms: u64,
 }
-pub trait RiskStateStore: Send + Sync + 'static {
-    fn load(&self, timeout: Duration) -> Result<Option<StoredRiskState>, RiskError>;
-    fn save_atomic(&self, state: &StoredRiskState, timeout: Duration)
+#[doc = "Contract for risk state store."] pub trait RiskStateStore: Send + Sync + 'static {
+    #[doc = "Load."] fn load(&self, timeout: Duration) -> Result<Option<StoredRiskState>, RiskError>;
+    #[doc = "Save atomic."] fn save_atomic(&self, state: &StoredRiskState, timeout: Duration)
         -> Result<(), RiskError>;
 }
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    Initialized { restored_halt: bool, wall_ms: u64, mono_ms: u64 },
-    Evaluation { total_equity_atomic: u128, peak_equity_atomic: u128,
-        drawdown_ppm: i64, snapshots: u64, evaluation_ms: u64,
-        wall_ms: u64, mono_ms: u64 },
-    ExposureExceeded { domain_id: String, exposure_ppm: i64,
-        limit_ppm: i64, equity_atomic: u128, total_equity_atomic: u128,
-        wall_ms: u64, mono_ms: u64 },
-    GlobalHaltActivated { total_equity_atomic: u128, drawdown_ppm: i64,
-        limit_ppm: i64, peak_equity_atomic: u128, ports: Vec<String>,
-        wall_ms: u64, mono_ms: u64 },
-    HaltBroadcastFailed { port_id: String, detail: String,
-        wall_ms: u64, mono_ms: u64 },
-    GlobalHaltCleared { reason: String, wall_ms: u64, mono_ms: u64 },
-    Flushed { halted: bool, snapshot_count: u64, wall_ms: u64, mono_ms: u64 },
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Initialized."] Initialized { #[doc = "Restored halt."] restored_halt: bool, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Evaluation."] Evaluation { #[doc = "Total equity atomic."] total_equity_atomic: u128, #[doc = "Peak equity atomic."] peak_equity_atomic: u128,
+        #[doc = "Drawdown ppm."] drawdown_ppm: i64, #[doc = "Snapshots."] snapshots: u64, #[doc = "Evaluation ms."] evaluation_ms: u64,
+        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Exposure Exceeded."] ExposureExceeded { #[doc = "Domain id."] domain_id: String, #[doc = "Exposure ppm."] exposure_ppm: i64,
+        #[doc = "Limit ppm."] limit_ppm: i64, #[doc = "Equity atomic."] equity_atomic: u128, #[doc = "Total equity atomic."] total_equity_atomic: u128,
+        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Global Halt Activated."] GlobalHaltActivated { #[doc = "Total equity atomic."] total_equity_atomic: u128, #[doc = "Drawdown ppm."] drawdown_ppm: i64,
+        #[doc = "Limit ppm."] limit_ppm: i64, #[doc = "Peak equity atomic."] peak_equity_atomic: u128, #[doc = "Ports."] ports: Vec<String>,
+        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Halt Broadcast Failed."] HaltBroadcastFailed { #[doc = "Port id."] port_id: String, #[doc = "Detail."] detail: String,
+        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Global Halt Cleared."] GlobalHaltCleared { #[doc = "Reason."] reason: String, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Flushed."] Flushed { #[doc = "Halted."] halted: bool, #[doc = "Snapshot count."] snapshot_count: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
 }
-pub trait Journal: Send + Sync + 'static {
-    fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), RiskError>;
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Append."] fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), RiskError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct EvaluationReport {
-    pub total_equity_atomic: u128,
-    pub peak_equity_atomic: u128,
-    pub drawdown_ppm: i64,
-    pub halted: bool,
-    pub domain_exposure_ppm: BTreeMap<String, i64>,
-    pub exposure_violations: Vec<String>,
-    pub snapshot_failures: Vec<String>,
-    pub evaluation_ms: u64,
+#[doc = "Evaluation Report."] pub struct EvaluationReport {
+    #[doc = "Total equity atomic."] pub total_equity_atomic: u128,
+    #[doc = "Peak equity atomic."] pub peak_equity_atomic: u128,
+    #[doc = "Drawdown ppm."] pub drawdown_ppm: i64,
+    #[doc = "Halted."] pub halted: bool,
+    #[doc = "Domain exposure ppm."] pub domain_exposure_ppm: BTreeMap<String, i64>,
+    #[doc = "Exposure violations."] pub exposure_violations: Vec<String>,
+    #[doc = "Snapshot failures."] pub snapshot_failures: Vec<String>,
+    #[doc = "Evaluation ms."] pub evaluation_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub struct RiskStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub halted: bool,
-    pub shutting_down: bool,
-    pub evaluating: bool,
-    pub halted_wall_ms: Option<u64>,
-    pub halt_drawdown_ppm: i64,
-    pub total_equity_atomic: u128,
-    pub peak_equity_atomic: u128,
-    pub snapshot_count: u64,
-    pub registered_ports: usize,
-    pub equity_moments: OnlineMoments,
-    pub last_evaluation_wall_ms: Option<u64>,
-    pub uptime_ms: u64,
-    pub wall_ms: u64,
+#[doc = "Risk Status."] pub struct RiskStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Halted."] pub halted: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Evaluating."] pub evaluating: bool,
+    #[doc = "Halted wall ms."] pub halted_wall_ms: Option<u64>,
+    #[doc = "Halt drawdown ppm."] pub halt_drawdown_ppm: i64,
+    #[doc = "Total equity atomic."] pub total_equity_atomic: u128,
+    #[doc = "Peak equity atomic."] pub peak_equity_atomic: u128,
+    #[doc = "Snapshot count."] pub snapshot_count: u64,
+    #[doc = "Registered ports."] pub registered_ports: usize,
+    #[doc = "Equity moments."] pub equity_moments: OnlineMoments,
+    #[doc = "Last evaluation wall ms."] pub last_evaluation_wall_ms: Option<u64>,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 
 struct State {
@@ -204,7 +206,7 @@ struct State {
     flush_result: Option<Result<(), RiskError>>,
 }
 
-pub struct RiskConductor {
+#[doc = "Risk Conductor."] pub struct RiskConductor {
     invariant: Arc<dyn TradeInvariantPort>,
     store: Arc<dyn RiskStateStore>,
     journal: Arc<dyn Journal>,
@@ -215,7 +217,7 @@ pub struct RiskConductor {
     started: Instant,
 }
 impl RiskConductor {
-    pub fn new(invariant: Arc<dyn TradeInvariantPort>, store: Arc<dyn RiskStateStore>,
+    #[doc = "New."] pub fn new(invariant: Arc<dyn TradeInvariantPort>, store: Arc<dyn RiskStateStore>,
         journal: Arc<dyn Journal>, policy: RiskPolicy) -> Result<Self, RiskError> {
         let policy = policy.validate()?;
         let restored = store.load(policy.persistence_timeout)?;
@@ -239,7 +241,7 @@ impl RiskConductor {
         Ok(conductor)
     }
 
-    pub fn register_port(&self, id: impl Into<String>, port: Arc<dyn RiskPort>)
+    #[doc = "Register port."] pub fn register_port(&self, id: impl Into<String>, port: Arc<dyn RiskPort>)
         -> Result<(), RiskError> {
         let id = validated(&id.into(), self.policy.max_identifier_len)?;
         let mut state = self.state.lock().map_err(poison)?;
@@ -255,7 +257,7 @@ impl RiskConductor {
         Ok(())
     }
 
-    pub fn deregister_port(&self, id: &str) {
+    #[doc = "Deregister port."] pub fn deregister_port(&self, id: &str) {
         if let Ok(mut state) = self.state.lock() {
             state.ports.remove(id);
             state.domain_equity.remove(id);
@@ -400,7 +402,7 @@ impl RiskConductor {
             && observed_wall_ms.saturating_sub(now) <= limit
     }
 
-    pub fn assert_trade_allowed(&self) -> Result<(), RiskError> {
+    #[doc = "Assert trade allowed."] pub fn assert_trade_allowed(&self) -> Result<(), RiskError> {
         let state = self.state.lock().map_err(poison)?;
         if state.halted {
             Err(RiskError::new(ErrorKind::GlobalHalt,
@@ -409,7 +411,7 @@ impl RiskConductor {
         } else { Ok(()) }
     }
 
-    pub fn clear_halt(&self, reason: &str) -> Result<(), RiskError> {
+    #[doc = "Clear halt."] pub fn clear_halt(&self, reason: &str) -> Result<(), RiskError> {
         let reason = validated(reason, self.policy.max_identifier_len)?;
         let was_halted = {
             let mut state = self.state.lock().map_err(poison)?;
@@ -428,7 +430,7 @@ impl RiskConductor {
         self.persist()
     }
 
-    pub fn status(&self) -> RiskStatus {
+    #[doc = "Status."] pub fn status(&self) -> RiskStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         RiskStatus { component: "RiskConductor", version: VERSION,
             healthy: !state.halted && !state.shutting_down,
@@ -444,7 +446,7 @@ impl RiskConductor {
             uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms() }
     }
 
-    pub fn flush(&self) -> Result<(), RiskError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), RiskError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {
