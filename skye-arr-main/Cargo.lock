@@ -1467,6 +1467,8 @@ dependencies = [
  "adapter-solana",
  "adapter-utxo",
  "chain-adapters",
+ "domain-advisory",
+ "domain-foundation",
  "domain-safety",
  "port-chain",
  "port-driving",

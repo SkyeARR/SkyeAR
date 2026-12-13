@@ -1,5 +1,8 @@
 //! Hardened Rust rewrite of `core/welford-accumulator.js` v1.1.
 //!
+//! `lineage` pushes two finite samples and requires a finite mean. Non-finite
+//! input is an error. This accumulator does not sign and does not send.
+//!
 //! A side-effect-free online sample mean and variance accumulator using Welford's
 //! numerically stable recurrence. Each update is O(1), storage is O(1), and the
 //! variance is the unbiased sample variance (`M2 / (n - 1)`).

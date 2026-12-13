@@ -1,4 +1,10 @@
 //! RedteamMcpAdapter v1.4.0-rust: simulation-only adversarial analysis facade.
+//!
+//! `lineage` wires the required dependencies, enables simulation, submits one
+//! shadow signal with `dry_run = true`, reads the init evidence, and disables
+//! simulation. `dry_run = false` is not called from boot. Optional dependencies
+//! stay unwired, so status mode is `optional_deps_missing`. That is recorded,
+//! not a live send.
 use std::collections::{BTreeMap,HashMap,HashSet,VecDeque};use std::sync::{Arc,Mutex};use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 #[doc = "VERSION."] pub const VERSION:&str="1.4.0-rust";
 #[derive(Clone,Debug)]#[doc = "Value."] pub enum Value{#[doc = "Null."] Null,#[doc = "Bool."] Bool(bool),#[doc = "Integer."] Integer(i128),#[doc = "Decimal Milli."] DecimalMilli(i64),#[doc = "Text."] Text(String),#[doc = "Array."] Array(Vec<Value>),#[doc = "Object."] Object(BTreeMap<String,Value>)}#[derive(Clone,Debug)]#[doc = "Envelope."] pub struct Envelope{#[doc = "Ok."] pub ok:bool,#[doc = "Data."] pub data:Option<Value>,#[doc = "Error."] pub error:Option<String>,#[doc = "Detail."] pub detail:Option<String>,#[doc = "Trace id."] pub trace_id:Option<String>}#[derive(Clone,Debug)]#[doc = "Redteam Error."] pub struct RedteamError(pub String);#[doc = "Dependency."] pub trait Dependency:Send+Sync+'static{#[doc = "Invoke."] fn invoke(&self,method:&str,input:Value,timeout:Duration)->Result<Value,RedteamError>;#[doc = "Status."] fn status(&self)->Value;}#[doc = "Evidence Journal."] pub trait EvidenceJournal:Send+Sync+'static{#[doc = "Log."] fn log(&self,event:&Evidence)->Result<(),RedteamError>;#[doc = "Recent by type."] fn recent_by_type(&self,kind:&str,limit:usize)->Result<Vec<Value>,RedteamError>;}

@@ -269,6 +269,29 @@ pub fn sign_hybrid(pb: &PrivateBundle, msg: &[u8]) -> Result<HybridSignature> {
     Ok(signature)
 }
 
+/// Binds a SHA-256 digest to Ed25519 and ML-DSA-65.
+///
+/// The digest stays SHA-256. It is not an authenticity check by itself.
+/// The signed message is `DOMAIN_CTX`, a fixed label, and the 32 raw digest
+/// bytes. A different digest does not verify under the same signature.
+pub fn sign_sha256_hybrid(pb: &PrivateBundle, digest_hex: &str) -> Result<HybridSignature> {
+    sign_hybrid(pb, &sha256_hybrid_message(digest_hex)?)
+}
+
+/// Accepts `digest_hex` only when both signatures verify over [`sign_sha256_hybrid`]'s message.
+pub fn verify_sha256_hybrid(pk: &PublicBundle, digest_hex: &str, sig: &HybridSignature) -> Result<()> {
+    verify_hybrid(pk, &sha256_hybrid_message(digest_hex)?, sig)
+}
+
+fn sha256_hybrid_message(digest_hex: &str) -> Result<Vec<u8>> {
+    let digest = decode_exact::<32>("SHA-256 digest", digest_hex)?;
+    let mut message = Vec::with_capacity(DOMAIN_CTX.len() + 18 + 32);
+    message.extend_from_slice(DOMAIN_CTX);
+    message.extend_from_slice(b"\nsha256-hybrid/v1\n");
+    message.extend_from_slice(&digest);
+    Ok(message)
+}
+
 /// Accepts `msg` only when both signatures verify and `msg` starts with `DOMAIN_CTX`.
 pub fn verify_hybrid(pk: &PublicBundle, msg: &[u8], sig: &HybridSignature) -> Result<()> {
     require_domain(msg)?;

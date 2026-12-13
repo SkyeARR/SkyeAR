@@ -1,5 +1,9 @@
 //! Hardened Rust rewrite of `domain/emotion.js` v2.0.
 //!
+//! `lineage` records one flat outcome (`profit == 0`) and requires the state
+//! to stay `Neutral`. The size multiplier is not applied to an order. This
+//! engine does not send.
+//!
 //! Implements a deterministic seven-state operational FSM driven by trade outcomes
 //! and idle time. Monetary values use native micro-units. State transitions are
 //! journaled before becoming visible and snapshots are persisted atomically through

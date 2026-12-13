@@ -203,6 +203,23 @@ fn boot_desk() -> Result<(), String> {
     if !report.stored || report.sends || report.producer != adapter_model::OperatingRole::Assess {
         return Err("boot quality report is not a stored assess artifact".into());
     }
+    let (public, private) = adapter_integrity::gen_keypair().map_err(|error| error.to_string())?;
+    let signature = adapter_integrity::sign_sha256_hybrid(&private, &report.commitment)
+        .map_err(|error| error.to_string())?;
+    drop(private);
+    adapter_integrity::verify_sha256_hybrid(&public, &report.commitment, &signature)
+        .map_err(|error| error.to_string())?;
+    let mut flipped = report.commitment.clone().into_bytes();
+    flipped[0] = if flipped[0] == b'a' { b'b' } else { b'a' };
+    let flipped = String::from_utf8(flipped).map_err(|_| "commitment is not utf-8".to_string())?;
+    if adapter_integrity::verify_sha256_hybrid(&public, &flipped, &signature).is_ok() {
+        return Err("a SHA-256 digest verified under the wrong hybrid signature".into());
+    }
+    desk.mark_hybrid(&report.commitment).map_err(|error| error.message)?;
+    let stored = desk.recall(&report.commitment).ok_or("boot artifact was not stored")?;
+    if !stored.hybrid_signed || stored.sends {
+        return Err("boot artifact is not hybrid-signed".into());
+    }
     if desk
         .handle(adapter_model::DeskEvent::LiveCapital {
             producer: adapter_model::OperatingRole::Custom,

@@ -504,8 +504,9 @@ where
 }
 
 fn deterministic_anchor(payload: &[u8], slot: u64) -> String {
-    // Stable FNV-1a commitment for std-only portability. Replace with SHA-256 in
-    // the concrete integration if cryptographic collision resistance is required.
+    // Correlation id only. FNV-1a, not SHA-256, and not an Ed25519+ML-DSA-65
+    // signature. Collision resistance is not claimed. Desk authenticity is
+    // `sign_sha256_hybrid` at the composition root, not this anchor.
     let mut hash = 0xcbf29ce484222325_u64;
     for byte in b"sol|".iter().chain(payload).chain(slot.to_le_bytes().iter()) {
         hash ^= u64::from(*byte);

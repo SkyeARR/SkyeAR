@@ -35,7 +35,7 @@ SkyeAR is a Rust workspace split into `domains/`, `ports/`, `adapters/`, and `bi
 
 Three rules run through the tree. Advisory modules propose. Risk constrains. Safety authorizes. A chain adapter runs only a plan that safety has already accepted, and the signer is the only place a key is supposed to live. When a check cannot complete, the desk stops or asks a person — it does not guess.
 
-Two of the three binaries now run a closed check. `skye` boots in-memory Solana, Bitcoin, and Ethereum factories, binds the five desk roles (Assess, Pattern, Reflect, Adaptive, Custom), runs one `safety_pipeline::execute` pass, and exits 0. `send_transaction` and `execute` on those adapters still refuse, and `wire(None, …)` still refuses, so nothing is broadcast. The roles emit typed artifacts through `adapters/model/src/desk.rs`. They do not chat, and none of them is the source of truth. Free text is refused by `port_model::untrusted_reason` before a model is called and before an artifact is stored. The charter is in [skye-arr-main/docs/desk-roles.md](skye-arr-main/docs/desk-roles.md). The CWE and dead-code triage is in [skye-arr-main/docs/posture-triage.md](skye-arr-main/docs/posture-triage.md). `mission` runs only with `--dry-run`, `--manifest`, and `--public-key`: it verifies an Ed25519 + ML-DSA-65 manifest, journals, and returns. Any other mode is exit 2. It does not open a sandbox or a chain client. `codebase-watchdog` records and checks a dual-signed tree.
+Two of the three binaries now run a closed check. `skye` boots in-memory Solana, Bitcoin, and Ethereum factories, binds the five desk roles (Assess, Pattern, Reflect, Adaptive, Custom), runs one `safety_pipeline::execute` pass, signs the stored SHA-256 digest with Ed25519 + ML-DSA-65, and exits 0. The same boot calls Welford, one state-space tick, core MCP consciousness assess, a dry-run red-team signal, one evolution cycle that must not apply a parameter, and one flat emotion update. `send_transaction` and `execute` on those adapters still refuse, and `wire(None, …)` still refuses, so nothing is broadcast. The roles emit typed artifacts through `adapters/model/src/desk.rs`. They do not chat, and none of them is the source of truth. Free text is refused by `port_model::untrusted_reason` before a model is called and before an artifact is stored. The charter is in [skye-arr-main/docs/desk-roles.md](skye-arr-main/docs/desk-roles.md). The CWE and dead-code triage is in [skye-arr-main/docs/posture-triage.md](skye-arr-main/docs/posture-triage.md). `mission` runs only with `--dry-run`, `--manifest`, and `--public-key`: it verifies an Ed25519 + ML-DSA-65 manifest, journals, and returns. Any other mode is exit 2. It does not open a sandbox or a chain client. `codebase-watchdog` records and checks a dual-signed tree.
 
 ---
 
@@ -56,7 +56,7 @@ Research prototype. Crates are publish = false. Three of the five rows are inten
     </tr>
     <tr>
       <td><strong><code>skye</code> — the desk</strong></td>
-      <td>Boots three in-memory chains, binds the five roles, runs one safety-pipeline pass, and exits 0. Broadcast and execute stay refused. No role can send.</td>
+      <td>Boots three in-memory chains, binds the five roles, runs one safety-pipeline pass, hybrid-signs the quality-report digest, runs the historical math and MCP facades in memory, and exits 0. Broadcast and execute stay refused. No role can send. The backtest cycle does not apply a parameter.</td>
       <td>Not a live desk.</td>
     </tr>
     <tr>
@@ -83,7 +83,7 @@ A binary that builds is not a live venue. `skye` exits 0 after one closed pass. 
 
 ### The desk boots a closed pass
 
-`bins/skye` calls `memory::boot`. That loads in-memory Solana, Bitcoin, and Ethereum factories, refuses `send_transaction` and `execute` on them, runs `safety_pipeline::execute` once, binds the five roles, stores one quality report, and proves live capital is refused. `wire(None, …)` still returns `None`. A refused composition is not the path `main` takes.
+`bins/skye` calls `memory::boot` after `lineage`. That loads in-memory Solana, Bitcoin, and Ethereum factories, refuses `send_transaction` and `execute` on them, runs `safety_pipeline::execute` once, binds the five roles, stores one quality report, and hybrid-signs that report's SHA-256 digest. `lineage` runs the historical bootstrap, registry, and integration manager, then Welford, one state-space tick, core MCP, a dry-run red-team pass, one evolution cycle, and one flat emotion update. `wire(None, …)` still returns `None`. A refused composition is not the path `main` takes. SHA-256 alone is the digest. Authenticity of that digest at boot is Ed25519 + ML-DSA-65. The Solana correlation anchor is still FNV-1a and is not that signature.
 
 ---
 
@@ -474,7 +474,7 @@ The workspace has 30 members, including `domains/*`, `ports/*`, `adapters/*`, `a
       <td><strong>Post-quantum seal</strong></td>
       <td><code>adapters/integrity</code> and the mission dry run</td>
       <td>Ed25519 + ML-DSA-65 over <code>codebase-watchdog/baseline/v2</code>.</td>
-      <td><code>core_pq_adapter</code> verifies Ed25519 + ML-DSA-65 seals. <code>skye</code> runs that check as a self-test through the historical bootstrap and does not start the dashboard. A self-test is not an operator baseline.</td>
+      <td><code>core_pq_adapter</code> verifies Ed25519 + ML-DSA-65 seals. <code>skye</code> runs that check as a self-test through the historical bootstrap and does not start the dashboard. A self-test is not an operator baseline. The desk digest is SHA-256, then the same hybrid scheme over those 32 bytes (<code>sign_sha256_hybrid</code>).</td>
     </tr>
     <tr>
       <td><strong>Landlock + seccomp</strong></td>
@@ -645,7 +645,7 @@ Commands below are run from `skye-arr-main/`.
     <tr><td>Looking without changing anything</td><td><code>domains/observe/src/passive_auditor_engine.rs</code>, <code>auditor.rs</code></td></tr>
     <tr><td>Prices, replay, continuity</td><td><code>domains/observe/src/poracle.rs</code>, <code>replay.rs</code>, <code>continuity_store.rs</code></td></tr>
     <tr><td>The API</td><td><code>domains/gateway/src/skyear_api.rs</code></td></tr>
-    <tr><td>Post-quantum check</td><td><code>adapters/observe/src/core_pq_adapter.rs</code> implements <code>port_safety::PqcVerifier</code> with Ed25519 + ML-DSA-65. The dashboard joins that port through <code>PortPqcVerifier</code> in <code>domains/observe/src/skye_ar_dashboard.rs</code>. <code>skye</code> runs a self-test from <code>bins/skye/src/main.rs</code> and does not start the dashboard.</td></tr>
+    <tr><td>Post-quantum check</td><td><code>adapters/observe/src/core_pq_adapter.rs</code> implements <code>port_safety::PqcVerifier</code> with Ed25519 + ML-DSA-65. The dashboard joins that port through <code>PortPqcVerifier</code> in <code>domains/observe/src/skye_ar_dashboard.rs</code>. <code>skye</code> runs a self-test from <code>bins/skye/src/main.rs</code> and does not start the dashboard. <code>sign_sha256_hybrid</code> in <code>adapters/integrity/src/crypto.rs</code> signs a SHA-256 digest with the same two algorithms. SHA-256 is the digest, not the signature.</td></tr>
     <tr><td>Sensory pipeline</td><td><code>domains/sensory</code>, <code>adapters/sensory</code>, <code>policy/sensory.md</code></td></tr>
   </tbody>
 </table>

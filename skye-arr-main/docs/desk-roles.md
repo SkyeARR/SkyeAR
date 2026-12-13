@@ -17,9 +17,12 @@ number a role invented. `sends` is always false. Live capital is refused even
 when every other gate is true. Broadcast stays on the safety pipeline, which
 this process does not open.
 
-Every stored artifact is committed with SHA-256 (tamper-evident) and kept in
-desk memory. A failed recommendation is not stored. A leakage defect is stored
-as a finding with `discovery = false`, so it is not learned as an edge.
+Every stored artifact is committed with SHA-256 of the canonical bytes. That
+digest is not an authenticity check by itself. `memory::boot` signs it with
+Ed25519 + ML-DSA-65 (`sign_sha256_hybrid`) and sets `hybrid_signed` only after
+`verify_sha256_hybrid` accepts it. A flipped digest does not verify. The desk
+does not hold the key. A failed recommendation is not stored. A leakage defect
+is stored as a finding with `discovery = false`, so it is not learned as an edge.
 
 Authorities named on each charter are existing modules. The charter does not
 replace them.
@@ -113,7 +116,7 @@ Mandate: keep time and the audit link.
 Skills:
 
 - a monotonic schedule (the clock does not move backwards)
-- SHA-256 commitments over stored artifacts
+- SHA-256 digest of the canonical bytes, then Ed25519 + ML-DSA-65 over that digest
 - incident notes for corruption, vendor restatement, chain halt, and API failure
 - red-team and core MCP as tools, never as truth
 - SBOM and sandbox posture recorded, not waived

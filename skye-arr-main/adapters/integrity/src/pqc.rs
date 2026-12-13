@@ -82,4 +82,21 @@ mod tests {
         assert_eq!(bad_report.verified, 0);
         assert!(bad_report.failed >= 1);
     }
+
+    #[test]
+    fn a_sha256_digest_does_not_verify_under_another_digest() {
+        use crate::crypto::{sign_sha256_hybrid, verify_sha256_hybrid};
+        let (public_key, private_key) = match gen_keypair() {
+            Ok(pair) => pair,
+            Err(_) => unreachable!("test keygen must succeed"),
+        };
+        let digest = "ab".repeat(32);
+        let signature = match sign_sha256_hybrid(&private_key, &digest) {
+            Ok(signature) => signature,
+            Err(_) => unreachable!("digest sign must succeed"),
+        };
+        assert!(verify_sha256_hybrid(&public_key, &digest, &signature).is_ok());
+        let other = "ac".repeat(32);
+        assert!(verify_sha256_hybrid(&public_key, &other, &signature).is_err());
+    }
 }

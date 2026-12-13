@@ -31,6 +31,8 @@ pub use crypto::gen_keypair;
 pub use crypto::compute_key_id;
 pub use crypto::sign_hybrid;
 pub use crypto::verify_hybrid;
+pub use crypto::sign_sha256_hybrid;
+pub use crypto::verify_sha256_hybrid;
 pub use crypto::build_sign_message;
 pub use crypto::encrypt_private;
 pub use crypto::decrypt_private;

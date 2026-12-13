@@ -1,4 +1,7 @@
 //! Bootstrap v7.2-rust: idempotent dependency wiring and cohesive shutdown.
+//!
+//! `lineage` in `main.rs` calls this. `allow(dead_code)` covers methods the
+//! boot path does not use. The file is not unused. It does not broadcast.
 #![allow(dead_code)]
 use std::collections::{BTreeMap,HashMap};use std::sync::{Arc,Condvar,Mutex};use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 pub(crate) const BOOTSTRAP_VERSION:&str="7.2-rust";

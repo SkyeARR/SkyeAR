@@ -6,8 +6,9 @@ mod integration_manager;
 mod memory;
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn main() {
     let code = match compose() {
@@ -85,7 +86,300 @@ fn lineage() -> Result<(), String> {
             report.wired, report.skipped, report.failed
         ));
     }
+    legacy()
+}
+
+/// Calls the historical intelligence that `name_adapters` only named.
+///
+/// No new module. Consciousness is `CoreMcpAdapter::assess_signal`. The
+/// emotion engine records a flat outcome and does not size an order. The
+/// backtest is one `SelfEvolutionLoop::run_cycle` (not `start`) that must
+/// not apply a parameter. Red team runs with `dry_run = true` only.
+/// Welford and the state-space worker are the math. None of this sends.
+fn legacy() -> Result<(), String> {
+    let mut welford = domain_foundation::WelfordAccumulator::new();
+    welford.push(1.0).map_err(|error| error.to_string())?;
+    welford.push(3.0).map_err(|error| error.to_string())?;
+    if welford.count() != 2 || (welford.mean() - 2.0).abs() > 1e-9 || !welford.variance().is_finite() {
+        return Err("welford mean is not the two-sample mean".into());
+    }
+
+    let model = domain_foundation::Model {
+        a: domain_foundation::Matrix::identity(1),
+        b: domain_foundation::Matrix::new(1, 1, vec![0.0]).map_err(|error| error.to_string())?,
+        c: domain_foundation::Matrix::new(1, 1, vec![1.0]).map_err(|error| error.to_string())?,
+        d: domain_foundation::Matrix::new(1, 1, vec![0.0]).map_err(|error| error.to_string())?,
+        q: domain_foundation::Matrix::new(1, 1, vec![0.01]).map_err(|error| error.to_string())?,
+        r: domain_foundation::Matrix::new(1, 1, vec![0.01]).map_err(|error| error.to_string())?,
+    };
+    let worker = domain_foundation::StateSpaceWorker::new(
+        model,
+        domain_foundation::FilterState {
+            estimate: vec![0.0],
+            covariance: domain_foundation::Matrix::identity(1),
+        },
+        domain_foundation::WorkerPolicy::default(),
+    )
+    .map_err(|error| error.to_string())?;
+    let tick = worker
+        .process_tick(&domain_foundation::TickInput {
+            tick_id: 1,
+            control: vec![0.0],
+            observation: vec![0.1],
+            wall_ms: 1,
+        })
+        .map_err(|error| error.to_string())?;
+    if !tick.innovation_norm.is_finite() {
+        return Err("state-space innovation was not finite".into());
+    }
+    worker.flush().map_err(|error| error.to_string())?;
+
+    let core_dep = Arc::new(CoreRefusing);
+    if adapter_observe::core_mcp_adapter::Dependency::invoke(
+        core_dep.as_ref(),
+        "send",
+        adapter_observe::core_mcp_adapter::Value::Null,
+        Duration::from_secs(1),
+    )
+    .is_ok()
+    {
+        return Err("core dependency accepted a send".into());
+    }
+    let mut core_deps = HashMap::new();
+    for name in adapter_observe::core_mcp_adapter::CoreMcpAdapter::REQUIRED_DEPS {
+        core_deps.insert((*name).to_owned(), core_dep.clone() as Arc<dyn adapter_observe::core_mcp_adapter::Dependency>);
+    }
+    let core = adapter_observe::CoreMcpAdapter::new(Arc::new(CoreJournal { events: Mutex::new(Vec::new()) }))
+        .map_err(|error| error.0)?;
+    core.wire(core_deps).map_err(|error| error.0)?;
+    let assessed = core.assess_signal(
+        adapter_observe::core_mcp_adapter::Value::Text("memory".into()),
+        None,
+    );
+    let conscious = core.get_consciousness_status(None);
+    let health = core.get_system_health(None);
+    if !assessed.ok || !conscious.ok || !health.ok || !core.get_skye_status().wired {
+        return Err("core mcp did not assess consciousness in memory".into());
+    }
+
+    let red_dep = Arc::new(RedRefusing);
+    if adapter_observe::redteam_mcp_adapter::Dependency::invoke(
+        red_dep.as_ref(),
+        "broadcast",
+        adapter_observe::redteam_mcp_adapter::Value::Null,
+        Duration::from_secs(1),
+    )
+    .is_ok()
+    {
+        return Err("red-team dependency accepted a broadcast".into());
+    }
+    let mut red_deps = HashMap::new();
+    for name in adapter_observe::redteam_mcp_adapter::RedteamMcpAdapter::REQUIRED_DEPS {
+        red_deps.insert((*name).to_owned(), red_dep.clone() as Arc<dyn adapter_observe::redteam_mcp_adapter::Dependency>);
+    }
+    let red = adapter_observe::RedteamMcpAdapter::new(Arc::new(RedJournal { events: Mutex::new(Vec::new()) }))
+        .map_err(|error| error.0)?;
+    red.wire(red_deps).map_err(|error| error.0)?;
+    red.enable_simulation().map_err(|error| error.0)?;
+    let shadow = red.submit_shadow_signal(
+        adapter_observe::redteam_mcp_adapter::Value::Text("memory".into()),
+        true,
+        None,
+    );
+    let evidence = red.query_consciousness_evidence("mcp_redteam_init", 4, None);
+    if !shadow.ok || !evidence.ok || !red.get_skye_status().simulation_active {
+        return Err("red team did not stay in dry-run simulation".into());
+    }
+    red.disable_simulation();
+    if red.simulation_status().active {
+        return Err("red-team simulation stayed on".into());
+    }
+
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(1);
+    let ran = Arc::new(AtomicBool::new(false));
+    let applied = Arc::new(AtomicBool::new(false));
+    let loop_ = domain_advisory::SelfEvolutionLoop::new(
+        Arc::new(RefuseProposal),
+        Arc::new(FlatBacktest { ran: Arc::clone(&ran) }),
+        Arc::new(TenTrades { now }),
+        Arc::new(FrozenConfig { applied: Arc::clone(&applied) }),
+        domain_advisory::EvolutionConfig::default(),
+    )
+    .map_err(|error| error.to_string())?;
+    let disposition = loop_.run_cycle().map_err(|error| error.to_string())?;
+    let refused = !matches!(disposition, domain_advisory::CycleDisposition::ProposalUnavailable)
+        || !ran.load(Ordering::Acquire)
+        || applied.load(Ordering::Acquire)
+        || loop_.status().total_applied != 0;
+    if refused {
+        return Err("backtest applied a parameter or never ran".into());
+    }
+
+    let emotion = domain_advisory::EmotionEngine::new(
+        Arc::new(EmotionMemory),
+        Arc::new(EmotionQuiet),
+        domain_advisory::EmotionConfig::default(),
+    )
+    .map_err(|error| error.to_string())?;
+    let state = emotion.update(0).map_err(|error| error.to_string())?;
+    if state != domain_advisory::EmotionState::Neutral {
+        return Err("a flat outcome moved the emotion state".into());
+    }
+    emotion.flush().map_err(|error| error.to_string())?;
     Ok(())
+}
+
+struct CoreRefusing;
+impl adapter_observe::core_mcp_adapter::Dependency for CoreRefusing {
+    fn invoke(
+        &self,
+        method: &str,
+        _input: adapter_observe::core_mcp_adapter::Value,
+        _timeout: Duration,
+    ) -> Result<adapter_observe::core_mcp_adapter::Value, adapter_observe::core_mcp_adapter::AdapterError> {
+        let folded = method.to_ascii_lowercase();
+        if folded.contains("send") || folded.contains("execute") || folded.contains("broadcast") {
+            return Err(adapter_observe::core_mcp_adapter::AdapterError("refused broadcast".into()));
+        }
+        Ok(adapter_observe::core_mcp_adapter::Value::Object(BTreeMap::from([
+            ("refusedBroadcast".into(), adapter_observe::core_mcp_adapter::Value::Bool(true)),
+            ("method".into(), adapter_observe::core_mcp_adapter::Value::Text(method.to_owned())),
+        ])))
+    }
+    fn status(&self) -> adapter_observe::core_mcp_adapter::Value {
+        adapter_observe::core_mcp_adapter::Value::Text("memory".into())
+    }
+}
+
+struct CoreJournal {
+    events: Mutex<Vec<adapter_observe::core_mcp_adapter::Evidence>>,
+}
+impl adapter_observe::core_mcp_adapter::EvidenceJournal for CoreJournal {
+    fn log(&self, event: &adapter_observe::core_mcp_adapter::Evidence) -> Result<(), adapter_observe::core_mcp_adapter::AdapterError> {
+        self.events.lock().map_err(|_| adapter_observe::core_mcp_adapter::AdapterError("poison".into()))?.push(event.clone());
+        Ok(())
+    }
+    fn recent_by_type(&self, kind: &str, limit: usize) -> Result<Vec<adapter_observe::core_mcp_adapter::Value>, adapter_observe::core_mcp_adapter::AdapterError> {
+        let events = self.events.lock().map_err(|_| adapter_observe::core_mcp_adapter::AdapterError("poison".into()))?;
+        Ok(events.iter().filter(|event| event.kind == kind).take(limit).map(|event| {
+            adapter_observe::core_mcp_adapter::Value::Text(event.kind.clone())
+        }).collect())
+    }
+}
+
+struct RedRefusing;
+impl adapter_observe::redteam_mcp_adapter::Dependency for RedRefusing {
+    fn invoke(
+        &self,
+        method: &str,
+        _input: adapter_observe::redteam_mcp_adapter::Value,
+        _timeout: Duration,
+    ) -> Result<adapter_observe::redteam_mcp_adapter::Value, adapter_observe::redteam_mcp_adapter::RedteamError> {
+        let folded = method.to_ascii_lowercase();
+        if folded.contains("send") || folded.contains("execute") || folded.contains("broadcast") {
+            return Err(adapter_observe::redteam_mcp_adapter::RedteamError("refused broadcast".into()));
+        }
+        Ok(adapter_observe::redteam_mcp_adapter::Value::Object(BTreeMap::from([
+            ("dryRun".into(), adapter_observe::redteam_mcp_adapter::Value::Bool(true)),
+            ("method".into(), adapter_observe::redteam_mcp_adapter::Value::Text(method.to_owned())),
+        ])))
+    }
+    fn status(&self) -> adapter_observe::redteam_mcp_adapter::Value {
+        adapter_observe::redteam_mcp_adapter::Value::Text("simulation".into())
+    }
+}
+
+struct RedJournal {
+    events: Mutex<Vec<adapter_observe::redteam_mcp_adapter::Evidence>>,
+}
+impl adapter_observe::redteam_mcp_adapter::EvidenceJournal for RedJournal {
+    fn log(&self, event: &adapter_observe::redteam_mcp_adapter::Evidence) -> Result<(), adapter_observe::redteam_mcp_adapter::RedteamError> {
+        self.events.lock().map_err(|_| adapter_observe::redteam_mcp_adapter::RedteamError("poison".into()))?.push(event.clone());
+        Ok(())
+    }
+    fn recent_by_type(&self, kind: &str, limit: usize) -> Result<Vec<adapter_observe::redteam_mcp_adapter::Value>, adapter_observe::redteam_mcp_adapter::RedteamError> {
+        let events = self.events.lock().map_err(|_| adapter_observe::redteam_mcp_adapter::RedteamError("poison".into()))?;
+        Ok(events.iter().filter(|event| event.kind == kind).take(limit).map(|event| {
+            adapter_observe::redteam_mcp_adapter::Value::Text(event.kind.clone())
+        }).collect())
+    }
+}
+
+struct RefuseProposal;
+impl domain_advisory::ProposalAgent for RefuseProposal {
+    fn propose(&self, _request: domain_advisory::ProposalRequest, _timeout: Duration) -> Result<String, domain_advisory::EvolutionError> {
+        Err(domain_advisory::EvolutionError::new(
+            domain_advisory::selfelvloop::ErrorKind::Proposal,
+            "no proposal without a capacity edge",
+            false,
+        ))
+    }
+}
+
+struct FlatBacktest {
+    ran: Arc<AtomicBool>,
+}
+impl domain_advisory::BacktestHarness for FlatBacktest {
+    fn run(&self, _request: domain_advisory::BacktestRequest, _timeout: Duration) -> Result<domain_advisory::BacktestResult, domain_advisory::EvolutionError> {
+        self.ran.store(true, Ordering::Release);
+        Ok(domain_advisory::BacktestResult { sharpe_ratio: 0.0 })
+    }
+}
+
+struct TenTrades {
+    now: u64,
+}
+impl domain_advisory::TradeJournal for TenTrades {
+    fn recent_trade_outcomes(&self, limit: usize, _timeout: Duration) -> Result<Vec<domain_advisory::TradeOutcome>, domain_advisory::EvolutionError> {
+        Ok((0..limit.min(10)).map(|_| domain_advisory::TradeOutcome {
+            timestamp_ms: self.now,
+            won: false,
+            pnl: 0.0,
+        }).collect())
+    }
+    fn log(&self, _event: &domain_advisory::EvolutionEvent, _timeout: Duration) -> Result<(), domain_advisory::EvolutionError> {
+        Ok(())
+    }
+}
+
+struct FrozenConfig {
+    applied: Arc<AtomicBool>,
+}
+impl domain_advisory::ConfigStore for FrozenConfig {
+    fn parameter_policies(&self) -> Result<HashMap<String, domain_advisory::ParameterPolicy>, domain_advisory::EvolutionError> {
+        Ok(HashMap::new())
+    }
+    fn current_value(&self, _key: &str) -> Result<f64, domain_advisory::EvolutionError> {
+        Ok(0.0)
+    }
+    fn compare_and_set(&self, _key: &str, _expected: f64, _next: f64) -> Result<(), domain_advisory::EvolutionError> {
+        self.applied.store(true, Ordering::Release);
+        Err(domain_advisory::EvolutionError::new(
+            domain_advisory::selfelvloop::ErrorKind::Conflict,
+            "configuration is frozen",
+            false,
+        ))
+    }
+}
+
+struct EmotionMemory;
+impl domain_advisory::StateStore for EmotionMemory {
+    fn load_primary_or_backup(&self, _timeout: Duration) -> Result<Option<domain_advisory::StoredEmotionState>, domain_advisory::EmotionError> {
+        Ok(None)
+    }
+    fn save_atomic(&self, _state: &domain_advisory::StoredEmotionState, _timeout: Duration) -> Result<(), domain_advisory::EmotionError> {
+        Ok(())
+    }
+}
+
+struct EmotionQuiet;
+impl domain_advisory::emotion_engine::Journal for EmotionQuiet {
+    fn log(&self, _event: &domain_advisory::emotion_engine::JournalEvent, _timeout: Duration) -> Result<(), domain_advisory::EmotionError> {
+        Ok(())
+    }
+    fn persist_emergency_atomic(&self, _events: &[domain_advisory::emotion_engine::JournalEvent], _timeout: Duration) -> Result<(), domain_advisory::EmotionError> {
+        Ok(())
+    }
 }
 
 fn refusing(name: &'static str) -> (String, Arc<dyn adapter_registry::ManagedAdapter>) {

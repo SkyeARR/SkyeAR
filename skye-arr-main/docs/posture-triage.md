@@ -15,12 +15,20 @@ it.
   `port-model`, so the desk store cannot call safety, risk, or the watchdog.
 - `bins/skye` already composes those crates. `app.rs` is the chain-port surface
   `memory.rs` uses. `adapter_registry.rs`, `bootstrap.rs`, and
-  `integration_manager.rs` are the retained refuse surface (`allow(dead_code)`
-  because the binary does not call every method). They are not unused files
-  and they were not deleted.
+  `integration_manager.rs` are called from `lineage`. `allow(dead_code)` covers
+  methods the boot path does not call. They were not deleted.
+- `lineage` also calls the historical bodies that used to be name-only:
+  Welford (two finite samples), one 1×1 state-space tick, `CoreMcpAdapter`
+  consciousness assess, `RedteamMcpAdapter` with `dry_run = true` then
+  simulation off, one `SelfEvolutionLoop::run_cycle` (not `start`), and one
+  flat `EmotionEngine` update that must stay `Neutral`. None of those send.
+  A backtest cycle that applies a parameter fails boot. The Solana
+  `deterministic_anchor` is still FNV-1a. It is a correlation id, not a
+  hybrid signature, and the comment now says that.
 - `domains/observe/src/metrics_e.rs` and `domains/execution/src/transm.rs` each
   keep an unused `unix_ms`. Those are duplicate clocks, not logic worth
-  wiring. Left in place.
+  wiring. Left in place. The rest of the 135 sources were not rewritten in
+  this pass. Rewriting them for appearance would not make them called.
 - `desk.rs` stays the event store, the monotonic clock, and the artifact
   budget. The free-text policy that used to live only there is now
   `port_model::untrusted_reason`. The mind router, mind adapter, advisor,
@@ -47,6 +55,11 @@ it.
   `skye` runs that verifier from the historical bootstrap, registry, and
   integration manager. The boot check is a self-test, not an operator
   baseline, and it still does not send. Shred leader signatures were not added.
+- Desk `signed` means the SHA-256 digest exists. `hybrid_signed` is set by
+  `mark_hybrid` only after the composition root has verified Ed25519 +
+  ML-DSA-65 over that digest (`sign_sha256_hybrid` / `verify_sha256_hybrid`).
+  The desk does not check the signature itself, because it does not hold a key.
+  A caller that marks without verifying would be lying. Boot verifies first.
 - Pattern filters do not catch a paraphrase that avoids the needles. That residual is recorded, not claimed solved. The model is still not the source of truth: Reflect must say `APPROVE` exactly, and a role cannot send.
 
 ## Prompt injection

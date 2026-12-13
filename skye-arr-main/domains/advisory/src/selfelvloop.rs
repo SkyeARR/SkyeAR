@@ -1,5 +1,10 @@
 //! Hardened Rust rewrite of `domain/SelfEvolutionLoop.js` v1.0.
 //!
+//! `lineage` calls `run_cycle` once. It does not call `start`, so no scheduler
+//! thread is spawned at boot. The boot harness returns Sharpe 0 and the
+//! proposal agent refuses, so the disposition is `ProposalUnavailable`.
+//! `compare_and_set` is frozen. A cycle that applies a parameter fails boot.
+//!
 //! Intended behavior
 //! -----------------
 //! Periodically reviews recent completed trades, runs a baseline backtest, asks an

@@ -1,5 +1,9 @@
 //! Runtime-neutral linear state-space estimator worker.
 //!
+//! `lineage` runs one 1×1 tick and then `flush`. The tick is a numeric check.
+//! It is not a price and it does not authorize a trade. Numerical uncertainty
+//! fails closed.
+//!
 //! Performs Kalman prediction and Joseph-form covariance updates behind typed input
 //! and output structures. Thread signaling, shared-memory layout, and telemetry
 //! transport belong to adapters. Numerical uncertainty fails closed.

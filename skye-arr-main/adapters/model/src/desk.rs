@@ -308,8 +308,10 @@ pub struct Artifact {
     pub snapshot_id: String,
     /// The commitment was computed from the canonical bytes.
     pub reproducible: bool,
-    /// The commitment is present, so the record is tamper-evident.
+    /// SHA-256 of the canonical bytes is present. This is not the hybrid signature.
     pub signed: bool,
+    /// Set only after the composition root has verified Ed25519 + ML-DSA-65 over the SHA-256 digest.
+    pub hybrid_signed: bool,
     /// A different role acknowledged it, when required.
     pub second_ack: Option<OperatingRole>,
     /// It is in the desk memory.
@@ -410,6 +412,18 @@ impl Desk {
     /// Recall one stored commitment. This is the memory tool.
     pub fn recall(&self, commitment: &str) -> Option<&Artifact> {
         self.memory.get(commitment)
+    }
+
+    /// Records that the composition root verified a hybrid signature over this digest.
+    ///
+    /// The desk does not hold a key and does not check the signature. The caller
+    /// must have already called `verify_sha256_hybrid`.
+    pub fn mark_hybrid(&mut self, commitment: &str) -> Result<(), DeskError> {
+        let artifact = self.memory.get_mut(commitment).ok_or_else(|| {
+            DeskError::new("missing_subject", "nothing stored under that commitment")
+        })?;
+        artifact.hybrid_signed = true;
+        Ok(())
     }
 
     /// How many artifacts are stored.
@@ -730,6 +744,7 @@ impl Desk {
             snapshot_id: snapshot_id.to_owned(),
             reproducible: !snapshot_id.is_empty() || matches!(kind, ArtifactKind::Incident | ArtifactKind::Sweep | ArtifactKind::Kill),
             signed: true,
+            hybrid_signed: false,
             second_ack,
             stored: true,
             sends: false,
