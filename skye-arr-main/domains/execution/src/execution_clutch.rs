@@ -3,24 +3,26 @@
 //! Selects HOT, YIELD_ARB, COOL, DEFENSIVE, or HOLD from regime,
 //! confidence, yield opportunity, and leverage. It performs no blocking I/O
 //! except a bounded best-effort journal write supplied through a port.
+//!
+//! Posture: Selects HOT, YIELD_ARB, COOL, DEFENSIVE, or HOLD. The selection does not broadcast. skye does not call it.
 
 use std::error::Error;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "3.0-rust";
-pub const PPM_SCALE: u128 = 1_000_000;
+#[doc = "VERSION."] pub const VERSION: &str = "3.0-rust";
+#[doc = "PPM SCALE."] pub const PPM_SCALE: u128 = 1_000_000;
 
 #[derive(Clone, Debug)]
-pub struct ClutchPolicy {
-    pub hot_min_ppm: u32,
-    pub yield_min_ppm: u32,
-    pub cool_min_ppm: u32,
-    pub risk_off_max_ppm: u32,
-    pub maximum_multiplier_ppm: u32,
-    pub journal_timeout: Duration,
-    pub max_identifier_len: usize,
+#[doc = "Clutch Policy."] pub struct ClutchPolicy {
+    #[doc = "Hot min ppm."] pub hot_min_ppm: u32,
+    #[doc = "Yield min ppm."] pub yield_min_ppm: u32,
+    #[doc = "Cool min ppm."] pub cool_min_ppm: u32,
+    #[doc = "Risk off max ppm."] pub risk_off_max_ppm: u32,
+    #[doc = "Maximum multiplier ppm."] pub maximum_multiplier_ppm: u32,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for ClutchPolicy {
     fn default() -> Self {
@@ -52,13 +54,13 @@ impl ClutchPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Pathway { Hot, YieldArb, Cool, Defensive, Hold }
+#[doc = "Pathway."] pub enum Pathway { #[doc = "Hot."] Hot, #[doc = "Yield Arb."] YieldArb, #[doc = "Cool."] Cool, #[doc = "Defensive."] Defensive, #[doc = "Hold."] Hold }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind { InvalidInput, Persistence, Poisoned }
+#[doc = "Error Kind."] pub enum ErrorKind { #[doc = "Invalid Input."] InvalidInput, #[doc = "Persistence."] Persistence, #[doc = "Poisoned."] Poisoned }
 #[derive(Clone, Debug)]
-pub struct ClutchError { pub kind: ErrorKind, pub message: String }
+#[doc = "Clutch Error."] pub struct ClutchError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String }
 impl ClutchError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self { kind, message: bounded(message.into(), 512) }
     }
     fn invalid(message: impl Into<String>) -> Self {
@@ -73,20 +75,20 @@ impl fmt::Display for ClutchError {
 impl Error for ClutchError {}
 
 #[derive(Clone, Debug)]
-pub struct YieldStatus {
-    pub explicit_opportunity: bool,
-    pub has_early_source_path: bool,
+#[doc = "Yield Status."] pub struct YieldStatus {
+    #[doc = "Explicit opportunity."] pub explicit_opportunity: bool,
+    #[doc = "Has early source path."] pub has_early_source_path: bool,
 }
-pub trait YieldOpportunitySource: Send + Sync + 'static {
-    fn status(&self) -> Result<YieldStatus, ClutchError>;
+#[doc = "Contract for yield opportunity source."] pub trait YieldOpportunitySource: Send + Sync + 'static {
+    #[doc = "Status."] fn status(&self) -> Result<YieldStatus, ClutchError>;
 }
 #[derive(Clone, Debug)]
-pub struct EngageContext {
-    pub regime: String,
-    pub confidence_ppm: u32,
-    pub yield_opportunity: Option<bool>,
-    pub dynamic_leverage_ppm: u32,
-    pub correlation_id: Option<String>,
+#[doc = "Engage Context."] pub struct EngageContext {
+    #[doc = "Regime."] pub regime: String,
+    #[doc = "Confidence ppm."] pub confidence_ppm: u32,
+    #[doc = "Yield opportunity."] pub yield_opportunity: Option<bool>,
+    #[doc = "Dynamic leverage ppm."] pub dynamic_leverage_ppm: u32,
+    #[doc = "Correlation id."] pub correlation_id: Option<String>,
 }
 impl Default for EngageContext {
     fn default() -> Self {
@@ -96,44 +98,44 @@ impl Default for EngageContext {
     }
 }
 #[derive(Clone, Debug)]
-pub struct Decision {
-    pub pathway: Pathway,
-    pub confidence_ppm: u32,
-    pub reason: String,
-    pub recommended_multiplier_ppm: u32,
-    pub regime: String,
-    pub decision_micros: u64,
-    pub wall_ms: u64,
-    pub mono_ms: u64,
-    pub correlation_id: Option<String>,
+#[doc = "Decision."] pub struct Decision {
+    #[doc = "Pathway."] pub pathway: Pathway,
+    #[doc = "Confidence ppm."] pub confidence_ppm: u32,
+    #[doc = "Reason."] pub reason: String,
+    #[doc = "Recommended multiplier ppm."] pub recommended_multiplier_ppm: u32,
+    #[doc = "Regime."] pub regime: String,
+    #[doc = "Decision micros."] pub decision_micros: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
+    #[doc = "Mono ms."] pub mono_ms: u64,
+    #[doc = "Correlation id."] pub correlation_id: Option<String>,
 }
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    Initialized { wall_ms: u64, mono_ms: u64 },
-    ExecutionPathSelected { decision: Decision, wall_ms: u64, mono_ms: u64 },
-    Flushed { total_decisions: u64, uptime_ms: u64, wall_ms: u64, mono_ms: u64 },
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Initialized."] Initialized { #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Execution Path Selected."] ExecutionPathSelected { #[doc = "Decision."] decision: Decision, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Flushed."] Flushed { #[doc = "Total decisions."] total_decisions: u64, #[doc = "Uptime ms."] uptime_ms: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
 }
-pub trait Journal: Send + Sync + 'static {
-    fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), ClutchError>;
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Append."] fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), ClutchError>;
 }
 #[derive(Clone, Debug, Default)]
-pub struct ClutchStats {
-    pub total_decisions: u64,
-    pub last_pathway: Option<Pathway>,
-    pub last_reason: Option<String>,
-    pub uptime_ms: u64,
+#[doc = "Clutch Stats."] pub struct ClutchStats {
+    #[doc = "Total decisions."] pub total_decisions: u64,
+    #[doc = "Last pathway."] pub last_pathway: Option<Pathway>,
+    #[doc = "Last reason."] pub last_reason: Option<String>,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
 }
 #[derive(Clone, Debug)]
-pub struct ClutchStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub shutting_down: bool,
-    pub decisions: u64,
-    pub last_pathway: Option<Pathway>,
-    pub uptime_ms: u64,
-    pub wall_ms: u64,
-    pub mono_ms: u64,
+#[doc = "Clutch Status."] pub struct ClutchStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Decisions."] pub decisions: u64,
+    #[doc = "Last pathway."] pub last_pathway: Option<Pathway>,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
+    #[doc = "Mono ms."] pub mono_ms: u64,
 }
 
 struct State {
@@ -142,7 +144,7 @@ struct State {
     shutting_down: bool,
     flush_result: Option<Result<(), ClutchError>>,
 }
-pub struct ExecutionClutch {
+#[doc = "Execution Clutch."] pub struct ExecutionClutch {
     yield_source: Option<Arc<dyn YieldOpportunitySource>>,
     journal: Arc<dyn Journal>,
     policy: ClutchPolicy,
@@ -150,7 +152,7 @@ pub struct ExecutionClutch {
     started: Instant,
 }
 impl ExecutionClutch {
-    pub fn new(yield_source: Option<Arc<dyn YieldOpportunitySource>>,
+    #[doc = "New."] pub fn new(yield_source: Option<Arc<dyn YieldOpportunitySource>>,
         journal: Arc<dyn Journal>, policy: ClutchPolicy) -> Result<Self, ClutchError> {
         let policy = policy.validate()?;
         let clutch = Self { yield_source, journal, policy,
@@ -162,7 +164,7 @@ impl ExecutionClutch {
         Ok(clutch)
     }
 
-    pub fn engage(&self, context: &EngageContext) -> Decision {
+    #[doc = "Engage."] pub fn engage(&self, context: &EngageContext) -> Decision {
         let started = Instant::now();
         let mut state = match self.state.lock() {
             Ok(value) => value,
@@ -209,14 +211,14 @@ impl ExecutionClutch {
         decision
     }
 
-    pub fn stats(&self) -> ClutchStats {
+    #[doc = "Stats."] pub fn stats(&self) -> ClutchStats {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         ClutchStats { total_decisions: state.decision_count,
             last_pathway: state.last_decision.as_ref().map(|value| value.pathway),
             last_reason: state.last_decision.as_ref().map(|value| value.reason.clone()),
             uptime_ms: millis(self.started.elapsed()) }
     }
-    pub fn status(&self) -> ClutchStatus {
+    #[doc = "Status."] pub fn status(&self) -> ClutchStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         ClutchStatus { component: "ExecutionClutch", version: VERSION,
             healthy: !state.shutting_down, shutting_down: state.shutting_down,
@@ -225,7 +227,7 @@ impl ExecutionClutch {
             uptime_ms: millis(self.started.elapsed()), wall_ms: unix_ms(),
             mono_ms: millis(self.started.elapsed()) }
     }
-    pub fn flush(&self) -> Result<(), ClutchError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), ClutchError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         state.shutting_down = true;

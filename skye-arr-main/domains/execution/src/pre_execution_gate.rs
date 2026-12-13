@@ -3,6 +3,8 @@
 //! Evaluates signals through an ordered fail-closed pipeline. External judgments are
 //! injected as typed guard steps; the gate owns validation, freshness, deduplication,
 //! stage ordering, bounded statistics, journaling, and terminal shutdown.
+//!
+//! Posture: Fail-closed checks on a signal. A pass is not a seal and not a send. skye does not call it.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::error::Error;
@@ -10,21 +12,21 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "4.0-rust";
-pub const PPM_SCALE: i64 = 1_000_000;
+#[doc = "VERSION."] pub const VERSION: &str = "4.0-rust";
+#[doc = "PPM SCALE."] pub const PPM_SCALE: i64 = 1_000_000;
 
 #[derive(Clone, Debug)]
-pub struct GatePolicy {
-    pub maximum_signal_age: Duration,
-    pub deduplication_window: Duration,
-    pub maximum_signal_size_bytes: usize,
-    pub maximum_adversarial_pressure_ppm: i64,
-    pub forbidden_regimes: Vec<String>,
-    pub default_network: Option<String>,
-    pub deduplication_capacity: usize,
-    pub history_capacity: usize,
-    pub journal_timeout: Duration,
-    pub max_identifier_len: usize,
+#[doc = "Gate Policy."] pub struct GatePolicy {
+    #[doc = "Maximum signal age."] pub maximum_signal_age: Duration,
+    #[doc = "Deduplication window."] pub deduplication_window: Duration,
+    #[doc = "Maximum signal size bytes."] pub maximum_signal_size_bytes: usize,
+    #[doc = "Maximum adversarial pressure ppm."] pub maximum_adversarial_pressure_ppm: i64,
+    #[doc = "Forbidden regimes."] pub forbidden_regimes: Vec<String>,
+    #[doc = "Default network."] pub default_network: Option<String>,
+    #[doc = "Deduplication capacity."] pub deduplication_capacity: usize,
+    #[doc = "History capacity."] pub history_capacity: usize,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for GatePolicy {
     fn default() -> Self {
@@ -53,19 +55,19 @@ impl GatePolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub enum GateStage {
-    MathematicalSafety,
-    SignalValidation,
-    SignalAge,
-    Duplicate,
-    Regime,
-    Quorum,
-    AdaptiveAssessment,
-    Drawdown,
-    OperationViability,
-    FeeViability,
-    AdversarialOrdering,
-    NetworkHealth,
+#[doc = "Gate Stage."] pub enum GateStage {
+    #[doc = "Mathematical Safety."] MathematicalSafety,
+    #[doc = "Signal Validation."] SignalValidation,
+    #[doc = "Signal Age."] SignalAge,
+    #[doc = "Duplicate."] Duplicate,
+    #[doc = "Regime."] Regime,
+    #[doc = "Quorum."] Quorum,
+    #[doc = "Adaptive Assessment."] AdaptiveAssessment,
+    #[doc = "Drawdown."] Drawdown,
+    #[doc = "Operation Viability."] OperationViability,
+    #[doc = "Fee Viability."] FeeViability,
+    #[doc = "Adversarial Ordering."] AdversarialOrdering,
+    #[doc = "Network Health."] NetworkHealth,
 }
 
 const REQUIRED_STAGES: &[GateStage] = &[
@@ -80,36 +82,36 @@ const REQUIRED_STAGES: &[GateStage] = &[
     GateStage::NetworkHealth,
 ];
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Verdict { Approved, Rejected }
+#[doc = "Verdict."] pub enum Verdict { #[doc = "Approved."] Approved, #[doc = "Rejected."] Rejected }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ReasonCode {
-    AllGatesPassed,
-    MathematicalVeto,
-    SignalInvalid,
-    SignalStale,
-    SignalDuplicate,
-    RegimeForbidden,
-    RegimeUnavailable,
-    QuorumUnhealthy,
-    AdaptiveVeto,
-    AdaptiveUnavailable,
-    DrawdownBreached,
-    KillSwitchActive,
-    OperationFailureLimit,
-    FeeLimitExceeded,
-    FeeGuardUnavailable,
-    AdversarialPressureHigh,
-    AdversarialCheckFailed,
-    NetworkUnavailable,
-    UnexpectedGateError,
-    ShuttingDown,
+#[doc = "Reason Code."] pub enum ReasonCode {
+    #[doc = "All Gates Passed."] AllGatesPassed,
+    #[doc = "Mathematical Veto."] MathematicalVeto,
+    #[doc = "Signal Invalid."] SignalInvalid,
+    #[doc = "Signal Stale."] SignalStale,
+    #[doc = "Signal Duplicate."] SignalDuplicate,
+    #[doc = "Regime Forbidden."] RegimeForbidden,
+    #[doc = "Regime Unavailable."] RegimeUnavailable,
+    #[doc = "Quorum Unhealthy."] QuorumUnhealthy,
+    #[doc = "Adaptive Veto."] AdaptiveVeto,
+    #[doc = "Adaptive Unavailable."] AdaptiveUnavailable,
+    #[doc = "Drawdown Breached."] DrawdownBreached,
+    #[doc = "Kill Switch Active."] KillSwitchActive,
+    #[doc = "Operation Failure Limit."] OperationFailureLimit,
+    #[doc = "Fee Limit Exceeded."] FeeLimitExceeded,
+    #[doc = "Fee Guard Unavailable."] FeeGuardUnavailable,
+    #[doc = "Adversarial Pressure High."] AdversarialPressureHigh,
+    #[doc = "Adversarial Check Failed."] AdversarialCheckFailed,
+    #[doc = "Network Unavailable."] NetworkUnavailable,
+    #[doc = "Unexpected Gate Error."] UnexpectedGateError,
+    #[doc = "Shutting Down."] ShuttingDown,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind { InvalidInput, Dependency, Persistence, Capacity, ShuttingDown, Poisoned }
+#[doc = "Error Kind."] pub enum ErrorKind { #[doc = "Invalid Input."] InvalidInput, #[doc = "Dependency."] Dependency, #[doc = "Persistence."] Persistence, #[doc = "Capacity."] Capacity, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned }
 #[derive(Clone, Debug)]
-pub struct GateError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+#[doc = "Gate Error."] pub struct GateError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
 impl GateError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         Self { kind, message: bounded(message.into(), 512), retryable }
     }
     fn invalid(message: impl Into<String>) -> Self {
@@ -124,83 +126,83 @@ impl fmt::Display for GateError {
 impl Error for GateError {}
 
 #[derive(Clone, Debug)]
-pub struct Signal {
-    pub signal_id: String,
-    pub signal_type: String,
-    pub asset_id: Option<String>,
-    pub network_id: Option<String>,
-    pub observed_wall_ms: u64,
-    pub serialized_size_bytes: usize,
-    pub historical: bool,
-    pub attributes: BTreeMap<String, String>,
+#[doc = "Signal."] pub struct Signal {
+    #[doc = "Signal id."] pub signal_id: String,
+    #[doc = "Signal type."] pub signal_type: String,
+    #[doc = "Asset id."] pub asset_id: Option<String>,
+    #[doc = "Network id."] pub network_id: Option<String>,
+    #[doc = "Observed wall ms."] pub observed_wall_ms: u64,
+    #[doc = "Serialized size bytes."] pub serialized_size_bytes: usize,
+    #[doc = "Historical."] pub historical: bool,
+    #[doc = "Attributes."] pub attributes: BTreeMap<String, String>,
 }
 #[derive(Clone, Debug, Default)]
-pub struct EvaluationContext {
-    pub network_id: Option<String>,
-    pub elapsed: Duration,
-    pub attributes: BTreeMap<String, String>,
+#[doc = "Evaluation Context."] pub struct EvaluationContext {
+    #[doc = "Network id."] pub network_id: Option<String>,
+    #[doc = "Elapsed."] pub elapsed: Duration,
+    #[doc = "Attributes."] pub attributes: BTreeMap<String, String>,
 }
 #[derive(Clone, Debug)]
-pub struct StageDecision {
-    pub approved: bool,
-    pub reason: ReasonCode,
-    pub detail: String,
-    pub metadata: BTreeMap<String, String>,
+#[doc = "Stage Decision."] pub struct StageDecision {
+    #[doc = "Approved."] pub approved: bool,
+    #[doc = "Reason."] pub reason: ReasonCode,
+    #[doc = "Detail."] pub detail: String,
+    #[doc = "Metadata."] pub metadata: BTreeMap<String, String>,
 }
 impl StageDecision {
-    pub fn approved() -> Self {
+    #[doc = "Approved."] pub fn approved() -> Self {
         Self { approved: true, reason: ReasonCode::AllGatesPassed,
             detail: String::new(), metadata: BTreeMap::new() }
     }
-    pub fn rejected(reason: ReasonCode, detail: impl Into<String>) -> Self {
+    #[doc = "Rejected."] pub fn rejected(reason: ReasonCode, detail: impl Into<String>) -> Self {
         Self { approved: false, reason, detail: bounded(detail.into(), 512),
             metadata: BTreeMap::new() }
     }
 }
 
-pub trait GateCheck: Send + Sync + 'static {
-    fn stage(&self) -> GateStage;
-    fn evaluate(&self, signal: &Signal, context: &EvaluationContext)
+#[doc = "Contract for gate check."] pub trait GateCheck: Send + Sync + 'static {
+    #[doc = "Stage."] fn stage(&self) -> GateStage;
+    #[doc = "Evaluate."] fn evaluate(&self, signal: &Signal, context: &EvaluationContext)
         -> Result<StageDecision, GateError>;
 }
 #[derive(Clone, Debug)]
-pub struct GateResult {
-    pub verdict: Verdict,
-    pub reason: ReasonCode,
-    pub passed: Vec<GateStage>,
-    pub failed: Vec<GateStage>,
-    pub metadata: BTreeMap<String, String>,
-    pub evaluation_ms: u64,
+#[doc = "Gate Result."] pub struct GateResult {
+    #[doc = "Verdict."] pub verdict: Verdict,
+    #[doc = "Reason."] pub reason: ReasonCode,
+    #[doc = "Passed."] pub passed: Vec<GateStage>,
+    #[doc = "Failed."] pub failed: Vec<GateStage>,
+    #[doc = "Metadata."] pub metadata: BTreeMap<String, String>,
+    #[doc = "Evaluation ms."] pub evaluation_ms: u64,
 }
 #[derive(Clone, Debug, Default)]
-pub struct GateStats {
-    pub approved: u64,
-    pub rejected: u64,
-    pub by_reason: BTreeMap<String, u64>,
-    pub by_stage: BTreeMap<String, u64>,
+#[doc = "Gate Stats."] pub struct GateStats {
+    #[doc = "Approved."] pub approved: u64,
+    #[doc = "Rejected."] pub rejected: u64,
+    #[doc = "By reason."] pub by_reason: BTreeMap<String, u64>,
+    #[doc = "By stage."] pub by_stage: BTreeMap<String, u64>,
 }
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    Initialized { stage_count: usize, wall_ms: u64, mono_ms: u64 },
-    Evaluated { signal_id: String, result: GateResult,
-        wall_ms: u64, mono_ms: u64 },
-    Flushed { stats: GateStats, wall_ms: u64, mono_ms: u64 },
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Initialized."] Initialized { #[doc = "Stage count."] stage_count: usize, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Evaluated."] Evaluated { #[doc = "Signal id."] signal_id: String, #[doc = "Result."] result: GateResult,
+        #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Flushed."] Flushed { #[doc = "Stats."] stats: GateStats, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
 }
-pub trait Journal: Send + Sync + 'static {
-    fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), GateError>;
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Append."] fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), GateError>;
 }
 #[derive(Clone, Debug)]
-pub struct GateStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub shutting_down: bool,
-    pub evaluating: bool,
-    pub deduplication_entries: usize,
-    pub stage_count: usize,
-    pub stats: GateStats,
-    pub uptime_ms: u64,
-    pub wall_ms: u64,
+#[doc = "Gate Status."] pub struct GateStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Evaluating."] pub evaluating: bool,
+    #[doc = "Deduplication entries."] pub deduplication_entries: usize,
+    #[doc = "Stage count."] pub stage_count: usize,
+    #[doc = "Stats."] pub stats: GateStats,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 
 struct State {
@@ -215,7 +217,7 @@ struct State {
     flush_result: Option<Result<(), GateError>>,
 }
 
-pub struct PreExecutionGate {
+#[doc = "Pre Execution Gate."] pub struct PreExecutionGate {
     checks: Vec<Arc<dyn GateCheck>>,
     journal: Arc<dyn Journal>,
     policy: GatePolicy,
@@ -225,7 +227,7 @@ pub struct PreExecutionGate {
     started: Instant,
 }
 impl PreExecutionGate {
-    pub fn new(mut checks: Vec<Arc<dyn GateCheck>>, journal: Arc<dyn Journal>,
+    #[doc = "New."] pub fn new(mut checks: Vec<Arc<dyn GateCheck>>, journal: Arc<dyn Journal>,
         policy: GatePolicy) -> Result<Self, GateError> {
         let policy = policy.validate()?;
         checks.sort_by_key(|check| check.stage());
@@ -249,7 +251,7 @@ impl PreExecutionGate {
         Ok(gate)
     }
 
-    pub fn is_duplicate(&self, signal: &Signal) -> bool {
+    #[doc = "Is duplicate."] pub fn is_duplicate(&self, signal: &Signal) -> bool {
         let Some(asset) = signal.asset_id.as_ref() else { return false; };
         let key = format!("{}:{}", signal.signal_type, asset);
         let Ok(mut state) = self.state.lock() else { return true; };
@@ -257,7 +259,7 @@ impl PreExecutionGate {
         state.recent.contains_key(&key)
     }
 
-    pub fn evaluate(&self, signal: &Signal, context: &EvaluationContext)
+    #[doc = "Evaluate."] pub fn evaluate(&self, signal: &Signal, context: &EvaluationContext)
         -> Result<GateResult, GateError> {
         self.ensure_running()?;
         validate_signal(signal, &self.policy)?;
@@ -374,7 +376,7 @@ impl PreExecutionGate {
         None
     }
 
-    pub fn status(&self) -> GateStatus {
+    #[doc = "Status."] pub fn status(&self) -> GateStatus {
         let mut state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         prune_recent(&mut state, self.policy.deduplication_window);
         GateStatus { component: "PreExecutionGate", version: VERSION,
@@ -385,7 +387,7 @@ impl PreExecutionGate {
             wall_ms: unix_ms() }
     }
 
-    pub fn flush(&self) -> Result<(), GateError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), GateError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {

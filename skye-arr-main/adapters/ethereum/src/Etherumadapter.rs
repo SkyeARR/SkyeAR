@@ -25,6 +25,8 @@
 //! responses, fee caps, hold IDs, timestamps, and cache cardinality are validated.
 //! Stale fee fallback is bounded, endpoint credentials are not stored here, journal
 //! failures are retained in a bounded queue, and shutdown is terminal/idempotent.
+//!
+//! Posture: Ethereum identity, address checks, and fee estimates. It does not broadcast unless an injected executor is called, and skye does not inject one. The historical file name stays.
 
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;
@@ -32,24 +34,24 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: &str = "1.1-rust";
-pub const WEI_PER_ETH: u128 = 1_000_000_000_000_000_000;
+#[doc = "SCHEMA VERSION."] pub const SCHEMA_VERSION: &str = "1.1-rust";
+#[doc = "WEI PER ETH."] pub const WEI_PER_ETH: u128 = 1_000_000_000_000_000_000;
 
 #[derive(Clone, Debug)]
-pub struct EthereumConfig {
-    pub rpc_timeout: Duration,
-    pub journal_timeout: Duration,
-    pub fee_cache_ttl: Duration,
-    pub stale_fee_ttl: Duration,
-    pub max_hold: Duration,
-    pub hold_capacity: usize,
-    pub fee_cache_capacity: usize,
-    pub emergency_capacity: usize,
-    pub max_fee_per_gas_wei: u128,
-    pub fallback_base_fee_wei: u128,
-    pub fallback_priority_fee_wei: u128,
-    pub fallback_price_microusd: u128,
-    pub max_identifier_len: usize,
+#[doc = "Ethereum Config."] pub struct EthereumConfig {
+    #[doc = "Rpc timeout."] pub rpc_timeout: Duration,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Fee cache ttl."] pub fee_cache_ttl: Duration,
+    #[doc = "Stale fee ttl."] pub stale_fee_ttl: Duration,
+    #[doc = "Max hold."] pub max_hold: Duration,
+    #[doc = "Hold capacity."] pub hold_capacity: usize,
+    #[doc = "Fee cache capacity."] pub fee_cache_capacity: usize,
+    #[doc = "Emergency capacity."] pub emergency_capacity: usize,
+    #[doc = "Max fee per gas wei."] pub max_fee_per_gas_wei: u128,
+    #[doc = "Fallback base fee wei."] pub fallback_base_fee_wei: u128,
+    #[doc = "Fallback priority fee wei."] pub fallback_priority_fee_wei: u128,
+    #[doc = "Fallback price microusd."] pub fallback_price_microusd: u128,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for EthereumConfig {
     fn default() -> Self {
@@ -88,14 +90,14 @@ impl EthereumConfig {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput, InvalidAddress, Unsupported, Rpc, Timeout, Persistence,
-    Capacity, HoldBreach, ShuttingDown, Poisoned, Arithmetic,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput, #[doc = "Invalid Address."] InvalidAddress, #[doc = "Unsupported."] Unsupported, #[doc = "Rpc."] Rpc, #[doc = "Timeout."] Timeout, #[doc = "Persistence."] Persistence,
+    #[doc = "Capacity."] Capacity, #[doc = "Hold Breach."] HoldBreach, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned, #[doc = "Arithmetic."] Arithmetic,
 }
 #[derive(Clone, Debug)]
-pub struct EthereumError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+#[doc = "Ethereum Error."] pub struct EthereumError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
 impl EthereumError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         let mut message = message.into();
         if message.len() > 512 { message.truncate(char_boundary(&message, 512)); }
         Self { kind, message, retryable }
@@ -112,104 +114,104 @@ impl fmt::Display for EthereumError {
 impl Error for EthereumError {}
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub struct EthereumAddress(String);
-impl EthereumAddress { pub fn as_str(&self) -> &str { &self.0 } }
+#[doc = "Ethereum Address."] pub struct EthereumAddress(String);
+impl EthereumAddress { #[doc = "As str."] pub fn as_str(&self) -> &str { &self.0 } }
 
-pub trait AddressCodec: Send + Sync + 'static {
+#[doc = "Contract for address codec."] pub trait AddressCodec: Send + Sync + 'static {
     /// Validates network/address syntax and returns a canonical representation.
     fn normalize(&self, value: &str) -> Result<EthereumAddress, EthereumError>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum Urgency { Low, Normal, High, Urgent }
+#[doc = "Urgency."] pub enum Urgency { #[doc = "Low."] Low, #[doc = "Normal."] Normal, #[doc = "High."] High, #[doc = "Urgent."] Urgent }
 impl Urgency {
     fn multiplier(self) -> u128 {
         match self { Self::Low => 1, Self::Normal => 2, Self::High => 3, Self::Urgent => 5 }
     }
 }
 #[derive(Clone, Debug)]
-pub struct FeeEstimate {
-    pub max_fee_per_gas_wei: u128,
-    pub max_priority_fee_per_gas_wei: u128,
-    pub base_fee_per_gas_wei: u128,
-    pub source: &'static str,
-    pub stale: bool,
+#[doc = "Fee Estimate."] pub struct FeeEstimate {
+    #[doc = "Max fee per gas wei."] pub max_fee_per_gas_wei: u128,
+    #[doc = "Max priority fee per gas wei."] pub max_priority_fee_per_gas_wei: u128,
+    #[doc = "Base fee per gas wei."] pub base_fee_per_gas_wei: u128,
+    #[doc = "Source."] pub source: &'static str,
+    #[doc = "Stale."] pub stale: bool,
 }
 #[derive(Clone, Debug)]
-pub struct RpcFeeData { pub base_fee_per_gas_wei: u128 }
-pub trait EthereumRpc: Send + Sync + 'static {
-    fn latest_fee_data(&self, timeout: Duration) -> Result<RpcFeeData, EthereumError>;
-    fn health(&self, timeout: Duration) -> Result<(), EthereumError>;
-}
-
-#[derive(Clone, Debug)]
-pub struct ExecutionProfile {
-    pub max_hold_sec: u64,
-    pub slippage_bps: u16,
-    pub explore_size_wei: u128,
-    pub latency_tax_millionths: u32,
-    pub max_escalation_steps: u8,
-}
-#[derive(Clone, Debug)]
-pub struct MevStrategy {
-    pub strategy: &'static str,
-    pub tip_native_wei: u128,
-    pub fragment_threshold_wei: u128,
-    pub pressure_multiplier_milli: u32,
-    pub routing_preference: &'static str,
-}
-#[derive(Clone, Debug)]
-pub struct MempoolConfig {
-    pub kind: &'static str,
-    pub websocket_capable: bool,
-    pub block_time_ms: u64,
-    pub private_routing: bool,
+#[doc = "Rpc Fee Data."] pub struct RpcFeeData { #[doc = "Base fee per gas wei."] pub base_fee_per_gas_wei: u128 }
+#[doc = "Contract for ethereum rpc."] pub trait EthereumRpc: Send + Sync + 'static {
+    #[doc = "Latest fee data."] fn latest_fee_data(&self, timeout: Duration) -> Result<RpcFeeData, EthereumError>;
+    #[doc = "Health."] fn health(&self, timeout: Duration) -> Result<(), EthereumError>;
 }
 
 #[derive(Clone, Debug)]
-pub enum UnwindReason { MaxHoldExceeded }
+#[doc = "Execution Profile."] pub struct ExecutionProfile {
+    #[doc = "Max hold sec."] pub max_hold_sec: u64,
+    #[doc = "Slippage bps."] pub slippage_bps: u16,
+    #[doc = "Explore size wei."] pub explore_size_wei: u128,
+    #[doc = "Latency tax millionths."] pub latency_tax_millionths: u32,
+    #[doc = "Max escalation steps."] pub max_escalation_steps: u8,
+}
 #[derive(Clone, Debug)]
-pub struct Exposure {
-    pub id: String,
-    pub asset: EthereumAddress,
-    pub opened_wall_ms: u64,
+#[doc = "Mev Strategy."] pub struct MevStrategy {
+    #[doc = "Strategy."] pub strategy: &'static str,
+    #[doc = "Tip native wei."] pub tip_native_wei: u128,
+    #[doc = "Fragment threshold wei."] pub fragment_threshold_wei: u128,
+    #[doc = "Pressure multiplier milli."] pub pressure_multiplier_milli: u32,
+    #[doc = "Routing preference."] pub routing_preference: &'static str,
+}
+#[derive(Clone, Debug)]
+#[doc = "Mempool Config."] pub struct MempoolConfig {
+    #[doc = "Kind."] pub kind: &'static str,
+    #[doc = "Websocket capable."] pub websocket_capable: bool,
+    #[doc = "Block time ms."] pub block_time_ms: u64,
+    #[doc = "Private routing."] pub private_routing: bool,
+}
+
+#[derive(Clone, Debug)]
+#[doc = "Unwind Reason."] pub enum UnwindReason { #[doc = "Max Hold Exceeded."] MaxHoldExceeded }
+#[derive(Clone, Debug)]
+#[doc = "Exposure."] pub struct Exposure {
+    #[doc = "Id."] pub id: String,
+    #[doc = "Asset."] pub asset: EthereumAddress,
+    #[doc = "Opened wall ms."] pub opened_wall_ms: u64,
     opened_mono: Instant,
 }
-pub trait ForcedUnwindExecutor: Send + Sync + 'static {
-    fn force_unwind(&self, exposure: &Exposure, reason: UnwindReason, timeout: Duration)
+#[doc = "Contract for forced unwind executor."] pub trait ForcedUnwindExecutor: Send + Sync + 'static {
+    #[doc = "Force unwind."] fn force_unwind(&self, exposure: &Exposure, reason: UnwindReason, timeout: Duration)
         -> Result<(), EthereumError>;
 }
 
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    Initialized { version: &'static str, max_hold_sec: u64, wall_ms: u64, mono_ms: u64 },
-    ExposureOpened { id: String, asset: String, wall_ms: u64, mono_ms: u64 },
-    ExposureClosed { id: String, wall_ms: u64, mono_ms: u64 },
-    HoldBreach { id: String, asset: String, age_ms: u64, wall_ms: u64, mono_ms: u64 },
-    UnwindCompleted { id: String, wall_ms: u64, mono_ms: u64 },
-    Flush { open_exposures: usize, emergency_depth: usize, wall_ms: u64, mono_ms: u64 },
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Initialized."] Initialized { #[doc = "Version."] version: &'static str, #[doc = "Max hold sec."] max_hold_sec: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Exposure Opened."] ExposureOpened { #[doc = "Id."] id: String, #[doc = "Asset."] asset: String, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Exposure Closed."] ExposureClosed { #[doc = "Id."] id: String, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Hold Breach."] HoldBreach { #[doc = "Id."] id: String, #[doc = "Asset."] asset: String, #[doc = "Age ms."] age_ms: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Unwind Completed."] UnwindCompleted { #[doc = "Id."] id: String, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Flush."] Flush { #[doc = "Open exposures."] open_exposures: usize, #[doc = "Emergency depth."] emergency_depth: usize, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
 }
-pub trait Journal: Send + Sync + 'static {
-    fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), EthereumError>;
-    fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Log."] fn log(&self, event: &JournalEvent, timeout: Duration) -> Result<(), EthereumError>;
+    #[doc = "Persist emergency atomic."] fn persist_emergency_atomic(&self, events: &[JournalEvent], timeout: Duration)
         -> Result<(), EthereumError>;
 }
 
 #[derive(Clone, Debug)]
-pub struct AdapterStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub chain: &'static str,
-    pub native_symbol: &'static str,
-    pub max_hold_sec: u64,
-    pub private_routing: bool,
-    pub open_exposures: usize,
-    pub emergency_depth: usize,
-    pub shutting_down: bool,
-    pub uptime_ms: u64,
-    pub wall_clock_ms: u64,
-    pub monotonic_ms: u64,
+#[doc = "Adapter Status."] pub struct AdapterStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Chain."] pub chain: &'static str,
+    #[doc = "Native symbol."] pub native_symbol: &'static str,
+    #[doc = "Max hold sec."] pub max_hold_sec: u64,
+    #[doc = "Private routing."] pub private_routing: bool,
+    #[doc = "Open exposures."] pub open_exposures: usize,
+    #[doc = "Emergency depth."] pub emergency_depth: usize,
+    #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall clock ms."] pub wall_clock_ms: u64,
+    #[doc = "Monotonic ms."] pub monotonic_ms: u64,
 }
 
 #[derive(Clone)]
@@ -224,7 +226,7 @@ struct State {
     emergency: VecDeque<JournalEvent>,
 }
 
-pub struct EthereumAdapter<R, A, U, J>
+#[doc = "Ethereum Adapter."] pub struct EthereumAdapter<R, A, U, J>
 where
     R: EthereumRpc,
     A: AddressCodec,
@@ -240,7 +242,7 @@ impl<R, A, U, J> EthereumAdapter<R, A, U, J>
 where
     R: EthereumRpc, A: AddressCodec, U: ForcedUnwindExecutor, J: Journal,
 {
-    pub fn new(rpc: Arc<R>, addresses: Arc<A>, unwind: Arc<U>, journal: Arc<J>,
+    #[doc = "New."] pub fn new(rpc: Arc<R>, addresses: Arc<A>, unwind: Arc<U>, journal: Arc<J>,
         config: EthereumConfig, explore_size_wei: u128) -> Result<Self, EthereumError>
     {
         let config = config.validate()?;
@@ -261,10 +263,10 @@ where
         Ok(adapter)
     }
 
-    pub fn chain_id(&self) -> &'static str { "ethereum" }
-    pub fn native_symbol(&self) -> &'static str { "ETH" }
-    pub fn native_decimals(&self) -> u8 { 18 }
-    pub fn normalize_address(&self, value: Option<&str>)
+    #[doc = "Chain id."] pub fn chain_id(&self) -> &'static str { "ethereum" }
+    #[doc = "Native symbol."] pub fn native_symbol(&self) -> &'static str { "ETH" }
+    #[doc = "Native decimals."] pub fn native_decimals(&self) -> u8 { 18 }
+    #[doc = "Normalize address."] pub fn normalize_address(&self, value: Option<&str>)
         -> Result<Option<EthereumAddress>, EthereumError>
     {
         let Some(value) = value else { return Ok(None) };
@@ -272,19 +274,19 @@ where
         if value.is_empty() { return Ok(None); }
         self.addresses.normalize(value).map(Some)
     }
-    pub fn execution_profile(&self) -> &ExecutionProfile { &self.profile }
-    pub fn mev_strategy(&self) -> MevStrategy {
+    #[doc = "Execution profile."] pub fn execution_profile(&self) -> &ExecutionProfile { &self.profile }
+    #[doc = "Mev strategy."] pub fn mev_strategy(&self) -> MevStrategy {
         MevStrategy { strategy: "flashbots_bundle", tip_native_wei: 0,
             fragment_threshold_wei: 5 * WEI_PER_ETH,
             pressure_multiplier_milli: 1_000, routing_preference: "PRIVATE" }
     }
-    pub fn mempool_config(&self) -> MempoolConfig {
+    #[doc = "Mempool config."] pub fn mempool_config(&self) -> MempoolConfig {
         MempoolConfig { kind: "evm", websocket_capable: true,
             block_time_ms: 12_000, private_routing: true }
     }
-    pub fn price_fallback_microusd(&self) -> u128 { self.config.fallback_price_microusd }
+    #[doc = "Price fallback microusd."] pub fn price_fallback_microusd(&self) -> u128 { self.config.fallback_price_microusd }
 
-    pub fn estimate_fee(&self, urgency: Urgency) -> FeeEstimate {
+    #[doc = "Estimate fee."] pub fn estimate_fee(&self, urgency: Urgency) -> FeeEstimate {
         let cached = self.state.lock().ok().and_then(|state| state.fee_cache.get(&urgency).cloned());
         if let Some(entry) = &cached {
             if entry.written.elapsed() <= self.config.fee_cache_ttl { return entry.value.clone(); }
@@ -327,7 +329,7 @@ where
         }
     }
 
-    pub fn register_exposure(&self, id: &str, asset: EthereumAddress) -> Result<(), EthereumError> {
+    #[doc = "Register exposure."] pub fn register_exposure(&self, id: &str, asset: EthereumAddress) -> Result<(), EthereumError> {
         self.ensure_running()?;
         validate_identifier(id, self.config.max_identifier_len)?;
         self.enforce_hold_covenant()?;
@@ -347,7 +349,7 @@ where
             mono_ms: millis(self.started.elapsed()) })
     }
 
-    pub fn close_exposure(&self, id: &str) -> Result<bool, EthereumError> {
+    #[doc = "Close exposure."] pub fn close_exposure(&self, id: &str) -> Result<bool, EthereumError> {
         validate_identifier(id, self.config.max_identifier_len)?;
         let removed = {
             let mut state = self.state.lock().map_err(poison)?;
@@ -362,7 +364,7 @@ where
         Ok(removed)
     }
 
-    pub fn enforce_hold_covenant(&self) -> Result<usize, EthereumError> {
+    #[doc = "Enforce hold covenant."] pub fn enforce_hold_covenant(&self) -> Result<usize, EthereumError> {
         let breached: Vec<_> = {
             let state = self.state.lock().map_err(poison)?;
             state.exposures.iter().filter(|value| value.opened_mono.elapsed() > self.config.max_hold)
@@ -381,18 +383,18 @@ where
         Ok(breached.len())
     }
 
-    pub fn execute_psbt_order(&self) -> Result<(), EthereumError> {
+    #[doc = "Execute psbt order."] pub fn execute_psbt_order(&self) -> Result<(), EthereumError> {
         Err(EthereumError::new(ErrorKind::Unsupported, "PSBT is not an Ethereum transaction format", false))
     }
-    pub fn execute_versioned_transaction(&self) -> Result<(), EthereumError> {
+    #[doc = "Execute versioned transaction."] pub fn execute_versioned_transaction(&self) -> Result<(), EthereumError> {
         Err(EthereumError::new(ErrorKind::Unsupported, "Solana versioned transactions are unsupported", false))
     }
-    pub fn execute_swap(&self) -> Result<(), EthereumError> {
+    #[doc = "Execute swap."] pub fn execute_swap(&self) -> Result<(), EthereumError> {
         Err(EthereumError::new(ErrorKind::Unsupported,
             "swap execution requires an injected EVM executor", false))
     }
 
-    pub fn status(&self) -> AdapterStatus {
+    #[doc = "Status."] pub fn status(&self) -> AdapterStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         AdapterStatus { component: "EthereumAdapter", version: SCHEMA_VERSION,
             healthy: state.healthy && !state.shutting_down,
@@ -403,7 +405,7 @@ where
             wall_clock_ms: unix_ms(), monotonic_ms: millis(self.started.elapsed()) }
     }
 
-    pub fn flush(&self) -> Result<(), EthereumError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), EthereumError> {
         {
             let mut state = self.state.lock().map_err(poison)?;
             while state.flush_in_progress && !state.flushed {

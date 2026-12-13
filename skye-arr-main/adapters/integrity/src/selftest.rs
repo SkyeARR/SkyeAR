@@ -6,6 +6,8 @@
 //! and the canaries, plus a second child that is granted `MakeDir` on the
 //! same path. Anything else is a non-zero exit. A green build that never
 //! reaches `restrict_self` is not an enforce pass.
+//!
+//! Posture: The deny lane passes only by exiting after confine returns ENOSYS. It does not claim the process was restricted when the kernel lacks the call.
 
 use crate::abi_registry::{
     self, EX_LANE_KERNEL_MISMATCH, EX_SANDBOX_MISCONFIGURED, EX_SANDBOX_UNAVAILABLE, Lane,

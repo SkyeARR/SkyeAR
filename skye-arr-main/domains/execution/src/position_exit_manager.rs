@@ -4,6 +4,8 @@
 //! volatility and time exits, hard stops, creator risk, migration progress, and
 //! crowding signals. Execution, price discovery, balances, risk monitoring,
 //! persistence, and event delivery are injected ports.
+//!
+//! Posture: Decides an exit from the position it is given. skye does not call it. The decision does not broadcast by itself.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::error::Error;
@@ -11,27 +13,27 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "2.0-rust";
-pub const PPM_SCALE: i64 = 1_000_000;
+#[doc = "VERSION."] pub const VERSION: &str = "2.0-rust";
+#[doc = "PPM SCALE."] pub const PPM_SCALE: i64 = 1_000_000;
 
 #[derive(Clone, Debug)]
-pub struct ExitPolicy {
-    pub enabled: bool,
-    pub position_capacity: usize,
-    pub history_capacity: usize,
-    pub trailing_activation_ppm: i64,
-    pub trailing_drawdown_ppm: i64,
-    pub promoted_drawdown_ppm: i64,
-    pub stable_time_limit: Duration,
-    pub stable_minimum_gain_ppm: i64,
-    pub hard_stop_loss_ppm: i64,
-    pub creator_sale_threshold_ppm: i64,
-    pub balance_drift_threshold_ppm: i64,
-    pub migration_hold_threshold_ppm: i64,
-    pub crowding_threshold_ppm: i64,
-    pub crowding_minimum_gain_ppm: i64,
-    pub journal_timeout: Duration,
-    pub max_identifier_len: usize,
+#[doc = "Exit Policy."] pub struct ExitPolicy {
+    #[doc = "Enabled."] pub enabled: bool,
+    #[doc = "Position capacity."] pub position_capacity: usize,
+    #[doc = "History capacity."] pub history_capacity: usize,
+    #[doc = "Trailing activation ppm."] pub trailing_activation_ppm: i64,
+    #[doc = "Trailing drawdown ppm."] pub trailing_drawdown_ppm: i64,
+    #[doc = "Promoted drawdown ppm."] pub promoted_drawdown_ppm: i64,
+    #[doc = "Stable time limit."] pub stable_time_limit: Duration,
+    #[doc = "Stable minimum gain ppm."] pub stable_minimum_gain_ppm: i64,
+    #[doc = "Hard stop loss ppm."] pub hard_stop_loss_ppm: i64,
+    #[doc = "Creator sale threshold ppm."] pub creator_sale_threshold_ppm: i64,
+    #[doc = "Balance drift threshold ppm."] pub balance_drift_threshold_ppm: i64,
+    #[doc = "Migration hold threshold ppm."] pub migration_hold_threshold_ppm: i64,
+    #[doc = "Crowding threshold ppm."] pub crowding_threshold_ppm: i64,
+    #[doc = "Crowding minimum gain ppm."] pub crowding_minimum_gain_ppm: i64,
+    #[doc = "Journal timeout."] pub journal_timeout: Duration,
+    #[doc = "Max identifier len."] pub max_identifier_len: usize,
 }
 impl Default for ExitPolicy {
     fn default() -> Self {
@@ -69,14 +71,14 @@ impl ExitPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    InvalidInput, Pricing, Balance, Risk, Routing, Execution,
-    Persistence, Capacity, ShuttingDown, Poisoned,
+#[doc = "Error Kind."] pub enum ErrorKind {
+    #[doc = "Invalid Input."] InvalidInput, #[doc = "Pricing."] Pricing, #[doc = "Balance."] Balance, #[doc = "Risk."] Risk, #[doc = "Routing."] Routing, #[doc = "Execution."] Execution,
+    #[doc = "Persistence."] Persistence, #[doc = "Capacity."] Capacity, #[doc = "Shutting Down."] ShuttingDown, #[doc = "Poisoned."] Poisoned,
 }
 #[derive(Clone, Debug)]
-pub struct ExitError { pub kind: ErrorKind, pub message: String, pub retryable: bool }
+#[doc = "Exit Error."] pub struct ExitError { #[doc = "Kind."] pub kind: ErrorKind, #[doc = "Message."] pub message: String, #[doc = "Retryable."] pub retryable: bool }
 impl ExitError {
-    pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
+    #[doc = "New."] pub fn new(kind: ErrorKind, message: impl Into<String>, retryable: bool) -> Self {
         Self { kind, message: bounded(message.into(), 512), retryable }
     }
     fn invalid(message: impl Into<String>) -> Self {
@@ -91,143 +93,143 @@ impl fmt::Display for ExitError {
 impl Error for ExitError {}
 
 #[derive(Clone, Debug)]
-pub struct TakeProfitLevel {
-    pub target_multiple_ppm: i64,
-    pub quantity_atomic: u128,
-    pub triggered: bool,
+#[doc = "Take Profit Level."] pub struct TakeProfitLevel {
+    #[doc = "Target multiple ppm."] pub target_multiple_ppm: i64,
+    #[doc = "Quantity atomic."] pub quantity_atomic: u128,
+    #[doc = "Triggered."] pub triggered: bool,
 }
 #[derive(Clone, Debug)]
-pub struct Position {
-    pub position_id: String,
-    pub asset_id: String,
-    pub symbol: String,
-    pub creator_id: Option<String>,
-    pub entry_price_atomic: u128,
-    pub quantity_atomic: u128,
-    pub cost_atomic: u128,
-    pub entered_wall_ms: u64,
-    pub promoted: bool,
-    pub highest_price_atomic: u128,
-    pub take_profit_levels: Vec<TakeProfitLevel>,
-    pub creator_last_balance_atomic: Option<u128>,
-    pub last_sequence: u64,
+#[doc = "Position."] pub struct Position {
+    #[doc = "Position id."] pub position_id: String,
+    #[doc = "Asset id."] pub asset_id: String,
+    #[doc = "Symbol."] pub symbol: String,
+    #[doc = "Creator id."] pub creator_id: Option<String>,
+    #[doc = "Entry price atomic."] pub entry_price_atomic: u128,
+    #[doc = "Quantity atomic."] pub quantity_atomic: u128,
+    #[doc = "Cost atomic."] pub cost_atomic: u128,
+    #[doc = "Entered wall ms."] pub entered_wall_ms: u64,
+    #[doc = "Promoted."] pub promoted: bool,
+    #[doc = "Highest price atomic."] pub highest_price_atomic: u128,
+    #[doc = "Take profit levels."] pub take_profit_levels: Vec<TakeProfitLevel>,
+    #[doc = "Creator last balance atomic."] pub creator_last_balance_atomic: Option<u128>,
+    #[doc = "Last sequence."] pub last_sequence: u64,
 }
 #[derive(Clone, Debug)]
-pub struct TrackPositionRequest {
-    pub position_id: String,
-    pub asset_id: String,
-    pub symbol: String,
-    pub creator_id: Option<String>,
-    pub entry_price_atomic: u128,
-    pub quantity_atomic: u128,
-    pub cost_atomic: u128,
-    pub entered_wall_ms: u64,
-    pub promoted: bool,
+#[doc = "Track Position Request."] pub struct TrackPositionRequest {
+    #[doc = "Position id."] pub position_id: String,
+    #[doc = "Asset id."] pub asset_id: String,
+    #[doc = "Symbol."] pub symbol: String,
+    #[doc = "Creator id."] pub creator_id: Option<String>,
+    #[doc = "Entry price atomic."] pub entry_price_atomic: u128,
+    #[doc = "Quantity atomic."] pub quantity_atomic: u128,
+    #[doc = "Cost atomic."] pub cost_atomic: u128,
+    #[doc = "Entered wall ms."] pub entered_wall_ms: u64,
+    #[doc = "Promoted."] pub promoted: bool,
 }
 #[derive(Clone, Debug)]
-pub struct MarketSnapshot {
-    pub price_atomic: u128,
-    pub migration_progress_ppm: i64,
-    pub crowding_score_ppm: i64,
-    pub sequence: u64,
-    pub observed_wall_ms: u64,
+#[doc = "Market Snapshot."] pub struct MarketSnapshot {
+    #[doc = "Price atomic."] pub price_atomic: u128,
+    #[doc = "Migration progress ppm."] pub migration_progress_ppm: i64,
+    #[doc = "Crowding score ppm."] pub crowding_score_ppm: i64,
+    #[doc = "Sequence."] pub sequence: u64,
+    #[doc = "Observed wall ms."] pub observed_wall_ms: u64,
 }
-pub trait MarketMonitor: Send + Sync + 'static {
-    fn snapshot(&self, asset_id: &str) -> Result<MarketSnapshot, ExitError>;
+#[doc = "Contract for market monitor."] pub trait MarketMonitor: Send + Sync + 'static {
+    #[doc = "Snapshot."] fn snapshot(&self, asset_id: &str) -> Result<MarketSnapshot, ExitError>;
 }
 #[derive(Clone, Debug)]
-pub struct RiskSnapshot {
-    pub liquidity_removed: bool,
-    pub creator_balance_atomic: Option<u128>,
-    pub creator_sale_ppm: Option<i64>,
-    pub transaction_id: Option<String>,
+#[doc = "Risk Snapshot."] pub struct RiskSnapshot {
+    #[doc = "Liquidity removed."] pub liquidity_removed: bool,
+    #[doc = "Creator balance atomic."] pub creator_balance_atomic: Option<u128>,
+    #[doc = "Creator sale ppm."] pub creator_sale_ppm: Option<i64>,
+    #[doc = "Transaction id."] pub transaction_id: Option<String>,
 }
-pub trait CreatorRiskMonitor: Send + Sync + 'static {
-    fn subscribe(&self, creator_id: &str, asset_id: &str) -> Result<(), ExitError>;
-    fn unsubscribe(&self, creator_id: &str, asset_id: &str) -> Result<(), ExitError>;
-    fn snapshot(&self, position: &Position) -> Result<RiskSnapshot, ExitError>;
+#[doc = "Contract for creator risk monitor."] pub trait CreatorRiskMonitor: Send + Sync + 'static {
+    #[doc = "Subscribe."] fn subscribe(&self, creator_id: &str, asset_id: &str) -> Result<(), ExitError>;
+    #[doc = "Unsubscribe."] fn unsubscribe(&self, creator_id: &str, asset_id: &str) -> Result<(), ExitError>;
+    #[doc = "Snapshot."] fn snapshot(&self, position: &Position) -> Result<RiskSnapshot, ExitError>;
 }
-pub trait BalanceVerifier: Send + Sync + 'static {
-    fn position_balance(&self, asset_id: &str) -> Result<u128, ExitError>;
+#[doc = "Contract for balance verifier."] pub trait BalanceVerifier: Send + Sync + 'static {
+    #[doc = "Position balance."] fn position_balance(&self, asset_id: &str) -> Result<u128, ExitError>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ExitReason {
-    TakeProfit,
-    TrailingStop,
-    Volatility,
-    TimeLimit,
-    HardStop,
-    CreatorSale,
-    LiquidityRemoved,
-    Crowding,
+#[doc = "Exit Reason."] pub enum ExitReason {
+    #[doc = "Take Profit."] TakeProfit,
+    #[doc = "Trailing Stop."] TrailingStop,
+    #[doc = "Volatility."] Volatility,
+    #[doc = "Time Limit."] TimeLimit,
+    #[doc = "Hard Stop."] HardStop,
+    #[doc = "Creator Sale."] CreatorSale,
+    #[doc = "Liquidity Removed."] LiquidityRemoved,
+    #[doc = "Crowding."] Crowding,
 }
 #[derive(Clone, Debug)]
-pub struct ExitIntent {
-    pub operation_id: String,
-    pub position_id: String,
-    pub asset_id: String,
-    pub quantity_atomic: u128,
-    pub observed_price_atomic: u128,
-    pub reason: ExitReason,
+#[doc = "Exit Intent."] pub struct ExitIntent {
+    #[doc = "Operation id."] pub operation_id: String,
+    #[doc = "Position id."] pub position_id: String,
+    #[doc = "Asset id."] pub asset_id: String,
+    #[doc = "Quantity atomic."] pub quantity_atomic: u128,
+    #[doc = "Observed price atomic."] pub observed_price_atomic: u128,
+    #[doc = "Reason."] pub reason: ExitReason,
 }
 #[derive(Clone, Debug)]
-pub struct ExitReceipt {
-    pub transaction_id: String,
-    pub sold_quantity_atomic: u128,
-    pub proceeds_atomic: u128,
-    pub fee_atomic: u128,
-    pub confirmed: bool,
+#[doc = "Exit Receipt."] pub struct ExitReceipt {
+    #[doc = "Transaction id."] pub transaction_id: String,
+    #[doc = "Sold quantity atomic."] pub sold_quantity_atomic: u128,
+    #[doc = "Proceeds atomic."] pub proceeds_atomic: u128,
+    #[doc = "Fee atomic."] pub fee_atomic: u128,
+    #[doc = "Confirmed."] pub confirmed: bool,
 }
-pub trait ExitExecutor: Send + Sync + 'static {
-    fn execute(&self, intent: &ExitIntent) -> Result<ExitReceipt, ExitError>;
+#[doc = "Contract for exit executor."] pub trait ExitExecutor: Send + Sync + 'static {
+    #[doc = "Execute."] fn execute(&self, intent: &ExitIntent) -> Result<ExitReceipt, ExitError>;
 }
-pub trait ExitSink: Send + Sync + 'static {
-    fn exited(&self, position: &Position, intent: &ExitIntent,
+#[doc = "Contract for exit sink."] pub trait ExitSink: Send + Sync + 'static {
+    #[doc = "Exited."] fn exited(&self, position: &Position, intent: &ExitIntent,
         receipt: &ExitReceipt, pnl_atomic: i128) -> Result<(), ExitError>;
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct ExitStats {
-    pub tracked: u64,
-    pub evaluations: u64,
-    pub total_exits: u64,
-    pub total_profit_atomic: u128,
-    pub total_loss_atomic: u128,
-    pub threats_detected: u64,
-    pub errors: u64,
+#[doc = "Exit Stats."] pub struct ExitStats {
+    #[doc = "Tracked."] pub tracked: u64,
+    #[doc = "Evaluations."] pub evaluations: u64,
+    #[doc = "Total exits."] pub total_exits: u64,
+    #[doc = "Total profit atomic."] pub total_profit_atomic: u128,
+    #[doc = "Total loss atomic."] pub total_loss_atomic: u128,
+    #[doc = "Threats detected."] pub threats_detected: u64,
+    #[doc = "Errors."] pub errors: u64,
 }
 #[derive(Clone, Debug)]
-pub enum EvaluationOutcome {
-    Held,
-    Exited { reason: ExitReason, receipt: ExitReceipt },
-    Missing,
+#[doc = "Evaluation Outcome."] pub enum EvaluationOutcome {
+    #[doc = "Held."] Held,
+    #[doc = "Exited."] Exited { #[doc = "Reason."] reason: ExitReason, #[doc = "Receipt."] receipt: ExitReceipt },
+    #[doc = "Missing."] Missing,
 }
 #[derive(Clone, Debug)]
-pub enum JournalEvent {
-    Initialized { enabled: bool, wall_ms: u64, mono_ms: u64 },
-    PositionTracked { position_id: String, asset_id: String,
-        quantity_atomic: u128, cost_atomic: u128, wall_ms: u64, mono_ms: u64 },
-    ExitIntent { intent: ExitIntent, wall_ms: u64, mono_ms: u64 },
-    ExitCompleted { intent: ExitIntent, receipt: ExitReceipt,
-        pnl_atomic: i128, latency_ms: u64, wall_ms: u64, mono_ms: u64 },
-    Flushed { stats: ExitStats, wall_ms: u64, mono_ms: u64 },
+#[doc = "Journal Event."] pub enum JournalEvent {
+    #[doc = "Initialized."] Initialized { #[doc = "Enabled."] enabled: bool, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Position Tracked."] PositionTracked { #[doc = "Position id."] position_id: String, #[doc = "Asset id."] asset_id: String,
+        #[doc = "Quantity atomic."] quantity_atomic: u128, #[doc = "Cost atomic."] cost_atomic: u128, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Exit Intent."] ExitIntent { #[doc = "Exit Intent."] intent: ExitIntent, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Exit Completed."] ExitCompleted { #[doc = "Intent."] intent: ExitIntent, #[doc = "Receipt."] receipt: ExitReceipt,
+        #[doc = "Pnl atomic."] pnl_atomic: i128, #[doc = "Latency ms."] latency_ms: u64, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
+    #[doc = "Flushed."] Flushed { #[doc = "Stats."] stats: ExitStats, #[doc = "Wall ms."] wall_ms: u64, #[doc = "Mono ms."] mono_ms: u64 },
 }
-pub trait Journal: Send + Sync + 'static {
-    fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), ExitError>;
+#[doc = "Contract for journal."] pub trait Journal: Send + Sync + 'static {
+    #[doc = "Append."] fn append(&self, event: &JournalEvent, timeout: Duration) -> Result<(), ExitError>;
 }
 #[derive(Clone, Debug)]
-pub struct ExitManagerStatus {
-    pub component: &'static str,
-    pub version: &'static str,
-    pub healthy: bool,
-    pub enabled: bool,
-    pub shutting_down: bool,
-    pub positions: usize,
-    pub active_exits: usize,
-    pub stats: ExitStats,
-    pub uptime_ms: u64,
-    pub wall_ms: u64,
+#[doc = "Exit Manager Status."] pub struct ExitManagerStatus {
+    #[doc = "Component."] pub component: &'static str,
+    #[doc = "Version."] pub version: &'static str,
+    #[doc = "Healthy."] pub healthy: bool,
+    #[doc = "Enabled."] pub enabled: bool,
+    #[doc = "Shutting down."] pub shutting_down: bool,
+    #[doc = "Positions."] pub positions: usize,
+    #[doc = "Active exits."] pub active_exits: usize,
+    #[doc = "Stats."] pub stats: ExitStats,
+    #[doc = "Uptime ms."] pub uptime_ms: u64,
+    #[doc = "Wall ms."] pub wall_ms: u64,
 }
 
 struct State {
@@ -241,7 +243,7 @@ struct State {
     flush_result: Option<Result<(), ExitError>>,
 }
 
-pub struct PositionExitManager {
+#[doc = "Position Exit Manager."] pub struct PositionExitManager {
     market: Arc<dyn MarketMonitor>,
     creator_risk: Arc<dyn CreatorRiskMonitor>,
     balances: Arc<dyn BalanceVerifier>,
@@ -255,7 +257,7 @@ pub struct PositionExitManager {
     started: Instant,
 }
 impl PositionExitManager {
-    pub fn new(market: Arc<dyn MarketMonitor>, creator_risk: Arc<dyn CreatorRiskMonitor>,
+    #[doc = "New."] pub fn new(market: Arc<dyn MarketMonitor>, creator_risk: Arc<dyn CreatorRiskMonitor>,
         balances: Arc<dyn BalanceVerifier>, executor: Arc<dyn ExitExecutor>,
         sink: Arc<dyn ExitSink>, journal: Arc<dyn Journal>, policy: ExitPolicy)
         -> Result<Self, ExitError> {
@@ -274,7 +276,7 @@ impl PositionExitManager {
         Ok(manager)
     }
 
-    pub fn track(&self, request: TrackPositionRequest) -> Result<bool, ExitError> {
+    #[doc = "Track."] pub fn track(&self, request: TrackPositionRequest) -> Result<bool, ExitError> {
         self.ensure_running()?;
         validate_track(&request, &self.policy)?;
         if !self.policy.enabled { return Ok(false); }
@@ -305,14 +307,14 @@ impl PositionExitManager {
         Ok(true)
     }
 
-    pub fn evaluate_all(&self) -> Result<Vec<EvaluationOutcome>, ExitError> {
+    #[doc = "Evaluate all."] pub fn evaluate_all(&self) -> Result<Vec<EvaluationOutcome>, ExitError> {
         self.ensure_running()?;
         let assets: Vec<String> = self.state.lock().map_err(poison)?
             .positions.keys().cloned().collect();
         assets.into_iter().map(|asset| self.evaluate(&asset)).collect()
     }
 
-    pub fn evaluate(&self, asset_id: &str) -> Result<EvaluationOutcome, ExitError> {
+    #[doc = "Evaluate."] pub fn evaluate(&self, asset_id: &str) -> Result<EvaluationOutcome, ExitError> {
         self.ensure_running()?;
         let asset_id = validated(asset_id, self.policy.max_identifier_len)?;
         let mut position = match self.state.lock().map_err(poison)?
@@ -477,7 +479,7 @@ impl PositionExitManager {
         state.history.push_back(outcome.clone());
         Ok(outcome)
     }
-    pub fn status(&self) -> ExitManagerStatus {
+    #[doc = "Status."] pub fn status(&self) -> ExitManagerStatus {
         let state = match self.state.lock() { Ok(value) => value, Err(error) => error.into_inner() };
         ExitManagerStatus { component: "PositionExitManager", version: VERSION,
             healthy: state.healthy && !state.shutting_down,
@@ -486,7 +488,7 @@ impl PositionExitManager {
             stats: state.stats.clone(), uptime_ms: millis(self.started.elapsed()),
             wall_ms: unix_ms() }
     }
-    pub fn flush(&self) -> Result<(), ExitError> {
+    #[doc = "Flush."] pub fn flush(&self) -> Result<(), ExitError> {
         let mut state = self.state.lock().map_err(poison)?;
         if let Some(result) = &state.flush_result { return result.clone(); }
         while state.flush_in_progress {
