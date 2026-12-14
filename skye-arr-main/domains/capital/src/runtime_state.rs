@@ -296,13 +296,14 @@ impl RuntimeState {
 
     pub fn add_position(&self, position: Position) -> Result<(), StateError> {
         let asset = validated(&position.asset_id, self.policy.max_identifier_len)?;
+        let asset_for_event = asset.clone();
         self.mutate_with_event("add_position", "position_opened", |state| {
             if !state.positions.contains_key(&asset)
                 && state.positions.len() >= self.policy.position_capacity {
                 return Err(StateError::new(ErrorKind::Capacity, "position capacity exceeded", false));
             }
             state.positions.insert(asset.clone(), position); Ok(())
-        }, |now, mono| JournalEvent::PositionOpened { asset_id: asset, wall_ms: now, mono_ms: mono })
+        }, |now, mono| JournalEvent::PositionOpened { asset_id: asset_for_event, wall_ms: now, mono_ms: mono })
     }
     pub fn update_position(&self, asset_id: &str, quantity: u128,
         cost: u128, attributes: BTreeMap<String,String>) -> Result<bool, StateError> {
@@ -320,6 +321,7 @@ impl RuntimeState {
     pub fn remove_position(&self, asset_id: &str,
         trade: Option<ClosedTrade>) -> Result<bool, StateError> {
         let asset = validated(asset_id, self.policy.max_identifier_len)?;
+        let asset_for_event = asset.clone();
         let pnl = trade.as_ref().map(|value| value.pnl_atomic);
         let mut removed = false;
         self.mutate_with_event("remove_position", "position_closed", |state| {
@@ -330,7 +332,7 @@ impl RuntimeState {
             }
             Ok(())
         }, |now, mono| JournalEvent::PositionClosed {
-            asset_id: asset, pnl_atomic: pnl, wall_ms: now, mono_ms: mono })?;
+            asset_id: asset_for_event, pnl_atomic: pnl, wall_ms: now, mono_ms: mono })?;
         Ok(removed)
     }
 

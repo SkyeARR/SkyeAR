@@ -8,6 +8,9 @@ publish.workspace = true
 
 [dependencies]
 domain-foundation = { workspace = true }
+port-chain = { workspace = true }
+port-driving = { workspace = true }
+port-signer = { path = "../../ports/signer" }
 
 [lints]
 workspace = true

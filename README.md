@@ -71,8 +71,8 @@ Research prototype. Crates are publish = false. Three of the five rows are inten
     </tr>
     <tr>
       <td><strong>Live order routing</strong></td>
-      <td>Not enabled by the composition root.</td>
-      <td>Off by design.</td>
+      <td>Off unless <code>skye --live</code> is passed with <code>SKYE_LIVE_CONFIRM=yes</code>, a signer passphrase, and an RPC URL. The no-argument process still runs the in-memory desk and does not broadcast. <code>--dry-run</code> signs and does not send. The trading path is Landlock-confined and exits if the kernel cannot enforce it.</td>
+      <td>Explicit opt-in only.</td>
     </tr>
   </tbody>
 </table>

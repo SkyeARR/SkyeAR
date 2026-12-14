@@ -1,0 +1,27 @@
+[package]
+name = "skyear-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[dependencies]
+libfuzzer-sys = "0.4"
+adapter-price = { path = "../adapters/price" }
+adapter-jsonrpc = { path = "../adapters/jsonrpc" }
+
+[[bin]]
+name = "parse_price"
+path = "fuzz_targets/parse_price.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_rpc"
+path = "fuzz_targets/parse_rpc.rs"
+test = false
+doc = false
+bench = false
+
+# Separate workspace so `cargo test --workspace` does not build libfuzzer.
+[workspace]

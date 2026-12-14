@@ -1,0 +1,45 @@
+name: security-gates
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+jobs:
+  clippy:
+    name: cargo clippy -D warnings
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: cargo clippy -D warnings
+        working-directory: skye-arr-main
+        run: cargo clippy -p port-signer -p port-price -p adapter-signer -p adapter-price -p adapter-jsonrpc --all-targets --locked -- -D warnings
+
+  audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: cargo audit
+        working-directory: skye-arr-main
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
+
+  deny:
+    name: cargo deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: cargo deny
+        working-directory: skye-arr-main
+        run: |
+          cargo install cargo-deny --locked
+          cargo deny check

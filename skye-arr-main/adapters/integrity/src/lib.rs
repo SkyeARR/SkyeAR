@@ -1,6 +1,8 @@
 //! Integrity adapter: hybrid signatures, the signed baseline, decoys, and Landlock confinement.
 //!
-//! The binary in `bins/integrity` is the only caller of confinement. This crate does not open a network socket.
+//! `bins/integrity` calls confinement for `check` and `watch`. `bins/skye` calls
+//! [`trading_sandbox::confine_trading`] before a trading run. This crate does not
+//! open a network socket.
 
 #![forbid(unsafe_code)]
 
@@ -15,6 +17,7 @@ mod seccomp_comp;
 mod selftest;
 pub mod lifecycle;
 pub mod trap;
+pub mod trading_sandbox;
 pub mod watchdog;
 
 pub(crate) use watchdog::Severity;

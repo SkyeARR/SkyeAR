@@ -1,8 +1,13 @@
 #![forbid(unsafe_code)]
 
+pub mod live_capital;
 pub mod runtime_state;
 pub mod portfolio_state_tracker;
 
+pub use live_capital::BroadcastRecord;
+pub use live_capital::ExecutionMode;
+pub use live_capital::LiveCapital;
+pub use live_capital::execution_mode;
 pub use runtime_state::StatePolicy;
 pub use runtime_state::Phase;
 pub use runtime_state::StateError;

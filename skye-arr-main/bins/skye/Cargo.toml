@@ -9,15 +9,24 @@ publish.workspace = true
 [dependencies]
 port-driving = { workspace = true }
 domain-safety = { workspace = true }
+domain-capital = { path = "../../domains/capital" }
 port-chain = { workspace = true }
+port-signer = { workspace = true }
+port-price = { workspace = true }
+adapter-signer = { workspace = true }
+adapter-price = { workspace = true }
 chain-adapters = { workspace = true }
 adapter-ethereum = { workspace = true }
 adapter-solana = { workspace = true }
 adapter-utxo = { workspace = true }
 adapter-rpc = { workspace = true }
+adapter-jsonrpc = { workspace = true }
 adapter-integrity = { workspace = true }
 adapter-model = { workspace = true }
 adapter-observe = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

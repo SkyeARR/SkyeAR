@@ -19,17 +19,22 @@ members = [
     "ports/model",
     "ports/bot",
     "ports/sensory",
+    "ports/signer",
+    "ports/price",
     "adapters/chain",
     "adapters/ethereum",
     "adapters/solana",
     "adapters/utxo",
     "adapters/rpc",
+    "adapters/jsonrpc",
     "adapters/integrity",
     "adapters/integrity/landlock-abi",
     "adapters/integrity/signal-lane",
     "adapters/model",
     "adapters/observe",
     "adapters/sensory",
+    "adapters/signer",
+    "adapters/price",
     "bins/skye",
     "bins/integrity",
     "bins/mission",
@@ -53,14 +58,19 @@ port-journal = { path = "ports/journal" }
 port-safety = { path = "ports/safety" }
 port-model = { path = "ports/model" }
 port-sensory = { path = "ports/sensory" }
+port-signer = { path = "ports/signer" }
+port-price = { path = "ports/price" }
 chain-adapters = { path = "adapters/chain" }
 adapter-ethereum = { path = "adapters/ethereum" }
 adapter-solana = { path = "adapters/solana" }
 adapter-utxo = { path = "adapters/utxo" }
 adapter-rpc = { path = "adapters/rpc" }
+adapter-jsonrpc = { path = "adapters/jsonrpc" }
 adapter-integrity = { path = "adapters/integrity" }
 adapter-model = { path = "adapters/model" }
 adapter-observe = { path = "adapters/observe" }
+adapter-signer = { path = "adapters/signer" }
+adapter-price = { path = "adapters/price" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
